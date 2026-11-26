@@ -166,7 +166,12 @@ namespace RcloneMount
                     // AutoMount drives self-heal without user action; others get the
                     // "try Unmount + Mount" nudge so the toast still says something
                     // useful.
-                    if (m.AutoMount)
+                    if (MountStartError(m) is { } why)
+                    {
+                        Notify("Mount detached", $"{m.RemoteName} → {m.DriveLetter} isn't responding. {why}",
+                            ToolTipIcon.Warning, 5000);
+                    }
+                    else if (m.AutoMount)
                     {
                         Notify("Mount detached — auto-recovering",
                             sample.UploadsPending > 0

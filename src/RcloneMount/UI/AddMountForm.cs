@@ -52,7 +52,7 @@ namespace RcloneMount.UI
             var lblRemote = new Label { Text = "Remote:", Location = new Point(12, 18), AutoSize = true };
             cbRemote = new ThemedDropDown { Location = new Point(140, 15), Width = 300 };
             foreach (var r in remotes)
-                cbRemote.AddItem($"{r.Name} ({ProviderVisuals.FriendlyType(r.Type)})");
+                cbRemote.AddItem(r.Type.Length == 0 ? r.Name : $"{r.Name} ({ProviderVisuals.FriendlyType(r.Type)})");
 
             var lblRemotePath = new Label { Text = "Remote sub-path:", Location = new Point(12, 55), AutoSize = true };
             txtRemotePath = new TextBox { Location = new Point(140, 52), Width = 300, Text = existing?.RemotePath ?? "" };

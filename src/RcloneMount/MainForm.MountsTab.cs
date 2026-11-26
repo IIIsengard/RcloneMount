@@ -372,29 +372,42 @@ namespace RcloneMount
             foreach (Control c in railList.Controls) c.Dispose();
             railList.Controls.Clear();
 
-            foreach (var r in remotes)
+            var entries = RailRemotes();
+            foreach (var r in entries)
             {
                 var forRemote = mounts.Where(m => string.Equals(m.RemoteName, r.Name, StringComparison.Ordinal)).ToList();
                 var running = forRemote.Count(m => mountService is not null && mountService.IsMounted(m));
                 var row = new RemoteRow();
                 // From Width, not ClientSize: the same result whether or not the scrollbar is showing yet.
                 row.Width = railList.Width - SystemInformation.VerticalScrollBarWidth - row.Margin.Horizontal;
-                row.Bind(r, forRemote.Count, running);
+                row.Bind(r, forRemote.Count, running, RailNote(forRemote));
                 var captured = r.Name;
                 row.Clicked += (_, _) => { selectedRemoteName = captured; RebuildRailSelection(); RefreshDetail(); };
                 railList.Controls.Add(row);
             }
+            FilterRail(railQuery); // new rows start visible
             railList.ResumeLayout();
 
             railCountLabel.Text = remotes.Count.ToString();
-            if (selectedRemoteName is not null && !remotes.Any(r => r.Name == selectedRemoteName))
+            if (selectedRemoteName is not null && !entries.Any(r => r.Name == selectedRemoteName))
                 selectedRemoteName = null;
-            if (selectedRemoteName is null && remotes.Count > 0)
-                selectedRemoteName = remotes[0].Name;
+            if (selectedRemoteName is null && entries.Count > 0)
+                selectedRemoteName = entries[0].Name;
 
             RebuildRailSelection();
             RefreshDetail();
         }
+
+        // The configured remotes, then a stand-in for each other name a mount uses, so every mount has a row.
+        // Only configured ones can be edited, tested or given new mounts (GetSelectedRemote).
+        private IReadOnlyList<RcloneRemote> RailRemotes() =>
+            remotes.Concat(mounts.Select(m => m.RemoteName ?? "").Distinct()
+                .Where(name => !remotes.Any(r => r.Name == name))
+                .Select(name => RcloneRemote.FromEnvironment(name) ?? new RcloneRemote { Name = name }))
+            .ToList();
+
+        private string? RailNote(IEnumerable<Mount> forRemote) =>
+            forRemote.Any(MountRemoteLost) ? "Not in rclone config" : null;
 
         private void RebuildRailSelection()
         {
@@ -414,7 +427,7 @@ namespace RcloneMount
             detailStack.SuspendLayout();
             try
             {
-                var remote = GetSelectedRemote();
+                var remote = GetSelectedRailRemote();
 
                 if (remote is null)
                 {
@@ -435,16 +448,18 @@ namespace RcloneMount
                 // Unconditionally re-enabling here would let it flash back on for every
                 // mount-state tick or stats poll.
 
-                clientIdWarning.Visible = remote.UsesSharedGoogleClientId;
+                var configured = GetSelectedRemote() is not null;
+                detailTestRemoteBtn.Visible = detailDuplicateRemoteBtn.Visible = configured;
+                detailEditRemoteBtn.Visible = detailDeleteRemoteBtn.Visible = configured;
+                clientIdWarning.Visible = configured && remote.UsesSharedGoogleClientId;
                 detailBadge.Invalidate();
                 detailTitleLabel.Text = remote.Name;
 
                 var forRemote = mounts.Where(m => string.Equals(m.RemoteName, remote.Name, StringComparison.Ordinal)).ToList();
                 var running = forRemote.Count(m => mountService is not null && mountService.IsMounted(m));
-                var typeLabel = ProviderVisuals.FriendlyType(remote.Type);
-                detailSubtitleLabel.Text = forRemote.Count == 0
-                    ? $"{typeLabel} · no mounts yet"
-                    : $"{typeLabel} · {running} of {forRemote.Count} mount(s) running";
+                var typeLabel = RailNote(forRemote) ?? ProviderVisuals.FriendlyType(remote.Type);
+                var summary = forRemote.Count == 0 ? "no mounts yet" : $"{running} of {forRemote.Count} mount(s) running";
+                detailSubtitleLabel.Text = typeLabel.Length == 0 ? summary : $"{typeLabel} · {summary}";
 
                 // Only rebuild the settings card and collapse it when the SELECTED remote
                 // changes. Rebuilding on every mount-state tick was a big flicker source
@@ -601,7 +616,8 @@ namespace RcloneMount
                     row.TransferRequested += (_, args) => OpenTransferDialog(captured, args.Operation);
                     mountsListFlow.Controls.Add(row);
                 }
-                row.Bind(m, GetMountStatusEnum(m));
+                row.Bind(m, GetMountStatusEnum(m),
+                    MountRemoteLost(m) ? "Remote not in rclone configuration. Edit to pick one." : null);
             }
 
             // Drop rows for mounts that are no longer present.
@@ -658,8 +674,13 @@ namespace RcloneMount
         private void DoRefreshMountList()
         {
             // Legacy name — now updates rail counts/dots and repaints the detail pane.
-            UpdateRailStatus();
-            RefreshDetail();
+            // An edited or removed mount can add or drop a stand-in rail entry.
+            if (railList.Controls.OfType<RemoteRow>().Select(r => r.Remote?.Name).SequenceEqual(RailRemotes().Select(r => r.Name)))
+            {
+                UpdateRailStatus();
+                RefreshDetail();
+            }
+            else RebuildRail();
             UpdateStatusBar();
         }
 
@@ -670,12 +691,15 @@ namespace RcloneMount
                 if (c is not RemoteRow row || row.Remote is null) continue;
                 var forRemote = mounts.Where(m => string.Equals(m.RemoteName, row.Remote.Name, StringComparison.Ordinal)).ToList();
                 var running = forRemote.Count(m => mountService is not null && mountService.IsMounted(m));
-                row.Bind(row.Remote, forRemote.Count, running);
+                row.Bind(row.Remote, forRemote.Count, running, RailNote(forRemote));
             }
         }
 
-        private void FilterRail(string query)
+        private string? railQuery;
+
+        private void FilterRail(string? query)
         {
+            railQuery = query;
             query = (query ?? "").Trim();
             foreach (Control c in railList.Controls)
             {
@@ -687,6 +711,9 @@ namespace RcloneMount
             }
         }
 
-        private string CurrentRemoteType() => GetSelectedRemote()?.Type ?? "";
+        private RcloneRemote? GetSelectedRailRemote() =>
+            RailRemotes().FirstOrDefault(r => string.Equals(r.Name, selectedRemoteName, StringComparison.Ordinal));
+
+        private string CurrentRemoteType() => GetSelectedRailRemote()?.Type ?? "";
     }
 }
