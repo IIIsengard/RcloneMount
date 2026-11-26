@@ -125,7 +125,7 @@ namespace RcloneMount
 
             foreach (var m in candidates)
             {
-                if (!remotes.Any(r => r.Name == m.RemoteName)) continue;
+                if (!MountRemoteExists(m)) continue;
                 if (RcloneMountService.IsDriveMountedExternally(m.DriveLetter)) continue;
 
                 var isMounted = mountService.IsMounted(m);
