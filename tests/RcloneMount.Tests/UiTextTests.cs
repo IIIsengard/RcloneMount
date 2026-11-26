@@ -1434,10 +1434,30 @@ public class UiTextTests
         Assert.Equal("'nightly': permanent delete not applied to " + rest, Assert.Single(NotApplied(log)));
     });
 
-    // The window follows the run: no flag for a --config while rclone's path is unknown. It redraws on
-    // every keystroke, so it must not start a rclone that has failed to answer again.
+    // A run is an explicit action: it asks rclone where its config is before judging a --config.
     [Fact]
-    public void TransferDialog_WithTheConfigPathUnknown_OffersNoPermanentDelete_AndAsksRcloneOnce() => Sta(() =>
+    public void PreRunCheck_AsksForTheConfigPath_BeforeJudgingANamedConfig() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("");
+        var exe = FakeRclone(TypedDump("mg", "mega"), "");
+        var real = Path.Combine(Path.GetDirectoryName(exe)!, "real.conf");
+        File.WriteAllText(exe, "@echo off\r\nif \"%1 %2\"==\"config file\" (echo " + real + "& exit /b 0)\r\ntype \"%~dp0out.txt\"\r\n");
+        Set(form, "configService", new RcloneConfigService(exe));
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            var run = CheckedRun(form, HardSync("mg", "--config", real));
+
+            Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+            Assert.Empty(NotApplied(log));
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
+    // The window follows the run: no flag for a --config while rclone's path is unknown. It redraws on
+    // every keystroke, on the UI thread, so it must never start rclone to find out.
+    [Fact]
+    public void TransferDialog_WithTheConfigPathUnknown_OffersNoPermanentDelete_AndNeverStartsRclone() => Sta(() =>
     {
         var exe = FakeRclone("", "");
         File.WriteAllText(exe, "@echo off\r\necho %*>>\"%~dp0calls.log\"\r\nexit /b 1\r\n");
@@ -1454,7 +1474,7 @@ public class UiTextTests
             text.Text += " --transfers 8";
 
             Assert.False(box.Enabled);
-            Assert.Single(File.ReadAllLines(Path.Combine(Path.GetDirectoryName(exe)!, "calls.log")));
+            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "calls.log")), "rclone was started");
         }
         finally { SettingsService.SetRcloneExePath(null); }
     });

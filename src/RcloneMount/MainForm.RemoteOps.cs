@@ -599,10 +599,11 @@ namespace RcloneMount
 
         // Where permanent delete is concerned the app's list says nothing about a run with another --config, or
         // with any --config while rclone has not said where its own is. Asked on each keystroke in the
-        // transfer window, so it never starts an rclone that has failed to answer.
+        // transfer window, so it never starts rclone: the unknown path is judged first, and ends it there.
+        // A run asks for the path before it gets here (Refusal).
         internal static bool UsesUncheckableConfig(IReadOnlyCollection<string> flags) =>
-            UsesOtherConfig(flags, askAgain: false)
-                || (RcloneRemote.ConfigFlag(flags) is not null && SettingsService.RcloneConfigPathUnknown);
+            (RcloneRemote.ConfigFlag(flags) is not null && SettingsService.RcloneConfigPathUnknown)
+                || UsesOtherConfig(flags, askAgain: false);
 
         private static IEnumerable<string> FlagsOf(TransferJob job) => RcloneMountService.SplitFlags(job.ExtraFlags ?? "");
 

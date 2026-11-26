@@ -453,21 +453,32 @@ public class HardDeleteTests
         Assert.Equal("Applies to Mega at the source. Dropbox has no permanent delete in rclone.", window.Note);
     });
 
-    // A part that cannot be determined may be the type the run's flag is for. Unticked, no flag goes
-    // into the run, so the sentence has to be true then too.
+    // A part that cannot be determined may be the type the run's flag is for. Only a ticked box puts a
+    // flag into the run.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Window_UnknownPartBesideAFlag_SaysTickingMayDeleteItForGood(bool ticked) => Sta(() =>
+    public void Window_UnknownPartBesideAFlag_SaysItMayBeDeletedForGood_OnlyWhileTicked(bool ticked) => Sta(() =>
     {
         using var window = new Window(WindowJob(dest: "un", hard: ticked), Remote("un", "union", "upstreams", "mg: db: ut:"),
             Remote("mg", "mega"), Remote("db", "dropbox"), Remote("ut", ""));
+        void Check(bool on)
+        {
+            Assert.True(window.Box.Enabled);
+            Assert.StartsWith("Applies to Mega at the destination.", window.Note);
+            Assert.Contains("Dropbox has no permanent delete in rclone.", window.Note);
+            Assert.Contains(on ? "The type of \"un\" could not be determined: its files may also be deleted for good."
+                : "The type of \"un\" could not be determined.", window.Note);
+            Assert.Equal(on, window.Note.Contains("for good"));
+            Assert.DoesNotContain("normal", window.Note);
+            Assert.Equal(window.Note, window.Box.AccessibleDescription);
+        }
 
-        Assert.True(window.Box.Enabled);
-        Assert.StartsWith("Applies to Mega at the destination.", window.Note);
-        Assert.Contains("Dropbox has no permanent delete in rclone.", window.Note);
-        Assert.Contains("The type of \"un\" could not be determined: if ticked, its files may also be deleted for good.", window.Note);
-        Assert.DoesNotContain("normal", window.Note);
+        Check(ticked);
+        window.Box.Checked = !ticked;
+        Check(!ticked);
+        window.Box.Checked = ticked;
+        Check(ticked);
     });
 
     [Theory]
@@ -606,6 +617,7 @@ public class HardDeleteTests
     {
         using var window = new Window(WindowJob("Sync"));
         window.Op = op;
+        window.Box.Checked = true; // the box is hidden: nothing may come of a tick set on it
 
         window.Save();
         window.Start();
@@ -751,13 +763,32 @@ public class HardDeleteTests
         Assert.Equal("a", Assert.Single(window.Started).JobId);
     });
 
+    // The positions move when a remote goes: an old snapshot would then match another choice.
+    [Fact]
+    public void Window_ForgettingARemoteWithEditsPending_NeverCreditsAShiftedChoice() => Sta(() =>
+    {
+        using var window = new Window(WindowJob(hard: false),
+            Remote("xx", "box"), Remote("mg", "mega"), Remote("db", "dropbox"));
+        window.DryRun = true;
+
+        window.Dialog.ForgetRemote("xx");
+        window.Dest = 2; // "db" now sits where "mg" was
+        window.DryRun = false;
+        window.Start();
+
+        Assert.Equal("db", Assert.Single(window.Started).Spec.DestRemote);
+        Assert.Equal("", window.Started[0].JobId);
+    });
+
     // The app can delete a remote while the box is up: the answer was about the window as it was.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Window_RemoteDeletedWhileAsking_DoesNothing(bool save) => Sta(() =>
+    [InlineData(false, "mg")]
+    [InlineData(true, "mg")]
+    [InlineData(false, "cr")] // "cr" wraps "mg": it stays selected while the box under it goes
+    [InlineData(true, "cr")]
+    public void Window_RemoteDeletedWhileAsking_DoesNothing(bool save, string dest) => Sta(() =>
     {
-        using var window = new Window(WindowJob());
+        using var window = new Window(WindowJob(dest: dest), Remote("mg", "mega"), Remote("cr", "crypt", "remote", "mg:x"));
         window.Schedule = "daily 03:00";
         window.WhileAsking = () => window.Dialog.ForgetRemote("mg");
 

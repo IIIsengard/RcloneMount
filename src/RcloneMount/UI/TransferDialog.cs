@@ -326,6 +326,7 @@ namespace RcloneMount.UI
             cbSourceRemote.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
             cbDestRemote.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
             txtExtraFlags.TextChanged += (_, _) => UpdateHardDelete();
+            chkHardDelete.CheckedChanged += (_, _) => UpdateHardDelete(); // the note says what the tick may reach
             SyncOptionVisibility();
             ShowScheduleError();
 
@@ -376,8 +377,9 @@ namespace RcloneMount.UI
             // A tick must not pass to whatever replaces a deleted remote. Otherwise it stays: the drop-downs are
             // refilled one at a time, and the half-filled state may have dropped it.
             chkHardDelete.Checked = hardDelete && !used && chkHardDelete.Enabled;
-            // List positions moved, the choices did not, unless the tick went: that is an unsaved change.
-            if (matched) savedInputs = chkHardDelete.Checked == hardDelete ? InputSnapshot() : null;
+            // List positions moved, the choices did not, unless the tick went: that is an unsaved change. A snapshot
+            // with old positions is dropped, or undoing other edits could match it with another remote picked.
+            savedInputs = matched && chkHardDelete.Checked == hardDelete ? InputSnapshot() : null;
         }
 
         // -1 (nothing selected) for a name that is not in the list: never substitute another remote.
@@ -503,7 +505,7 @@ namespace RcloneMount.UI
                     _ when !Picked(side) => $"Pick a {SideName(side)} remote to see whether this applies.",
                     // A flag covers its type on the whole run, and this part may be of that type.
                     _ => $"The type of \"{side.Remote}\" could not be determined"
-                        + (applied.Count > 0 ? ": if ticked, its files may also be deleted for good." : "."),
+                        + (applied.Count > 0 && chkHardDelete.Checked ? ": its files may also be deleted for good." : "."),
                 });
 
             permanentSides = sides.Where(s => s.Support == DeleteSupport.AlreadyPermanent || applied.Contains(s))
@@ -530,14 +532,17 @@ namespace RcloneMount.UI
         }
 
         // Every Yes/No box here, each guarding a delete, so Enter answers No. The app can rename or delete a
-        // remote, or close this window, while one is up: a Yes about what is no longer shown counts as No.
+        // remote, even one only wrapped by a selected one, or close this window, while a box is up: a Yes about
+        // what is no longer shown counts as No.
         private bool Confirm(string message, string title)
         {
-            var shown = (ResolveRemoteName(cbSourceRemote), ResolveRemoteName(cbDestRemote));
+            // The list is replaced by every rename and delete.
+            (object, string?, string?, bool) Shown() =>
+                (remotes, ResolveRemoteName(cbSourceRemote), ResolveRemoteName(cbDestRemote), chkHardDelete.Checked);
+            var shown = Shown();
             var answer = confirm?.Invoke(message) ?? showBox(this, message, title,
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            return answer == DialogResult.Yes && !IsDisposed
-                && shown == (ResolveRemoteName(cbSourceRemote), ResolveRemoteName(cbDestRemote));
+            return answer == DialogResult.Yes && !IsDisposed && shown == Shown();
         }
 
         // Build the JobSpec from the current form state, hand it to the queue,
@@ -691,7 +696,7 @@ namespace RcloneMount.UI
                 FilterMaxSize = filters.MaxSize,
                 FilterMinAge = filters.MinAge,
                 FilterMaxAge = filters.MaxAge,
-                HardDelete = chkHardDelete.Checked,
+                HardDelete = HardDeletePolicy.Applies(SelectedOp) && chkHardDelete.Checked,
             };
             // Scheduled runs ask nothing, so saving one is the moment to ask.
             if (job.HardDelete && job.Schedule.Length > 0 && !Confirm(
