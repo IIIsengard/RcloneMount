@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
@@ -207,8 +208,8 @@ public class CliMountTests
         // Nothing to start it with: no rclone for the button (without WinFsp it opens a dialog), no WinFsp for the others.
         Field(mount == "MountAsync" ? "mountService" : "winFspInfo").SetValue(rig.Form, null);
 
-        await Invoke<Task>(rig.Form, mount,
-            mount == "CliMountAsync" ? new object[] { "r", CancellationToken.None } : new object[] { rig.Mount });
+        await CloseMessageBox(() => Invoke<Task>(rig.Form, mount,
+            mount == "CliMountAsync" ? new object[] { "r", CancellationToken.None } : new object[] { rig.Mount }));
 
         Assert.False(rig.Mount.UnmountedByUser);
     }
@@ -263,6 +264,164 @@ public class CliMountTests
 
         Assert.Equal(0, starts);
     }
+
+    // Waiting on would mount whatever storage a later remote of that name points at.
+    [Fact]
+    public async Task Remount_OfAMountWhoseRemoteIsGone_Ends()
+    {
+        var rig = NewRig(new Mount { RemoteName = "gone", DriveLetter = UnusedLetter(), AutoMount = true });
+        using var service = rig.Service;
+        var retries = (Dictionary<string, CancellationTokenSource>)Field("retryCts").GetValue(rig.Form)!;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        retries[rig.Mount!.Id] = new CancellationTokenSource();
+        var clock = Stopwatch.StartNew();
+
+        await Invoke<Task>(rig.Form, "RetryLoopAsync", rig.Mount, stop.Token);
+
+        Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+        Assert.Empty(retries);
+
+        Invoke<object>(rig.Form, "ScheduleRetry", rig.Mount); // a drop that arrives while the remote is gone
+        Assert.Empty(retries);
+    }
+
+    [Fact]
+    public async Task Remount_KeepsWaiting_WhileThereIsNoList()
+    {
+        var rig = NewRig(new Mount { RemoteName = "r", DriveLetter = UnusedLetter(), AutoMount = true });
+        using var service = rig.Service;
+        Field("remotes").SetValue(rig.Form, Array.Empty<RcloneRemote>());
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+        var starts = await CountStarts(() => Invoke<Task>(rig.Form, "RetryLoopAsync", rig.Mount!, stop.Token));
+
+        Assert.Equal(0, starts);
+        Assert.True(stop.IsCancellationRequested, "the remount gave up");
+    }
+
+    // The retry sleeps between attempts, so the list read that loses the remote must end it: the name
+    // may be back, as another storage, before the next attempt.
+    [Fact]
+    public async Task ListWithoutTheRemote_EndsAWaitingRemount_EvenIfTheNameComesBack()
+    {
+        var rig = NewRig(new Mount { RemoteName = "r", DriveLetter = UnusedLetter(), AutoMount = true });
+        using var service = rig.Service;
+        var retries = (Dictionary<string, CancellationTokenSource>)Field("retryCts").GetValue(rig.Form)!;
+
+        var starts = await CountStarts(async () =>
+        {
+            Invoke<object>(rig.Form, "ScheduleRetry", rig.Mount!);
+            Assert.Single(retries);
+
+            Field("remotes").SetValue(rig.Form, new[] { new RcloneRemote { Name = "other" } });
+            Invoke<object>(rig.Form, "ReportMountsWithLostRemotes");
+            Field("remotes").SetValue(rig.Form, new[] { new RcloneRemote { Name = "r" } });
+            await Task.Delay(3000); // the first attempt was due after 2 s
+        });
+
+        Assert.Equal(0, starts);
+        Assert.Empty(retries);
+    }
+
+    [Fact]
+    public async Task ManualMount_WithoutRclone_SaysItWasNotFound()
+    {
+        var rig = NewRig(new Mount { RemoteName = "r", DriveLetter = UnusedLetter() });
+        using var service = rig.Service;
+        Field("mountService").SetValue(rig.Form, null);
+
+        var shown = await CloseMessageBox(() => Invoke<Task>(rig.Form, "MountAsync", rig.Mount!));
+        await Invoke<Task>(rig.Form, "MountFromTrayAsync", rig.Mount!);
+
+        Assert.Contains("rclone.exe was not found", shown);
+        Assert.Contains("rclone.exe was not found", Assert.Single(rig.Logged).Message);
+    }
+
+    // Redraws ask where rclone.conf is for every mount that names its own --config. After a failure they
+    // must not start rclone again, which can block the window for 10 s each time; an action still asks.
+    [Fact]
+    public async Task FailedConfigLookup_IsRepeatedByActions_NotByRedraws()
+    {
+        static (string Exe, Func<int> Calls) FailingRclone()
+        {
+            var dir = Directory.CreateTempSubdirectory("rm-noconf-").FullName;
+            var exe = Path.Combine(dir, "rclone.cmd");
+            File.WriteAllText(exe, "@echo off\r\necho x>>\"%~dp0calls.log\"\r\nexit /b 1\r\n");
+            var log = Path.Combine(dir, "calls.log");
+            return (exe, () => File.Exists(log) ? File.ReadAllLines(log).Length : 0);
+        }
+        var first = FailingRclone();
+        var second = FailingRclone();
+        var rig = NewRig(new Mount { RemoteName = "elsewhere", DriveLetter = UnusedLetter(), ExtraFlags = "--config other.conf" });
+        using var service = rig.Service;
+        using var menu = new ContextMenuStrip();
+        Field("trayMenu").SetValue(rig.Form, menu);
+        void Redraw() => Invoke<object>(rig.Form, "TrayMenu_Opening", null!, new System.ComponentModel.CancelEventArgs());
+        var saved = SettingsService.RcloneConfigPathOverride;
+        SettingsService.SetRcloneExePath(first.Exe);
+        try
+        {
+            Redraw();
+            Redraw();
+            Assert.Equal(1, first.Calls());
+
+            await Assert.ThrowsAnyAsync<Exception>(() => Invoke<Task>(rig.Form, "StartMountAsync", rig.Mount!));
+            var afterStart = first.Calls();
+            Assert.True(afterStart > 1, "the start did not ask again");
+            Redraw();
+            Assert.Equal(afterStart, first.Calls());
+
+            SettingsService.SetRcloneExePath(second.Exe);
+            Redraw();
+            Redraw();
+            Assert.Equal(1, second.Calls());
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    }
+
+    // Closes the message box that `act` opens on this thread, and returns the text it showed ("" for none).
+    private static async Task<string> CloseMessageBox(Func<Task> act)
+    {
+        var thread = GetCurrentThreadId();
+        var shown = new System.Text.StringBuilder();
+        using var done = new CancellationTokenSource();
+        var closer = Task.Run(() =>
+        {
+            while (!done.IsCancellationRequested)
+            {
+                EnumThreadWindows(thread, (window, _) =>
+                {
+                    if (Read(GetClassName, window) != "#32770") return true;
+                    var text = "";
+                    EnumChildWindows(window, (child, _) => { text += Read(GetWindowText, child) + " "; return true; }, IntPtr.Zero);
+                    if (text.Trim().Length == 0) return true; // still being built
+                    shown.Append(text);
+                    PostMessage(window, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                    return true;
+                }, IntPtr.Zero);
+                Thread.Sleep(50);
+            }
+        });
+        try { await act(); }
+        finally { done.Cancel(); }
+        await closer;
+        return shown.ToString();
+
+        static string Read(Func<IntPtr, System.Text.StringBuilder, int, int> get, IntPtr window)
+        {
+            var buffer = new System.Text.StringBuilder(1024);
+            get(window, buffer, buffer.Capacity);
+            return buffer.ToString();
+        }
+    }
+
+    private delegate bool WindowVisitor(IntPtr window, IntPtr data);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, WindowVisitor visit, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowVisitor visit, IntPtr data);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int max);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     // rclone takes these from somewhere the app's list does not show: environment variables, or the file
     // that the mount's own --config names.
@@ -404,7 +563,7 @@ public class CliMountTests
     }
 
     // A running mount needs a process: a cmd.exe waiting on its input stands in for rclone.
-    private static void PretendMounted(RcloneMountService service, Mount mount)
+    internal static void PretendMounted(RcloneMountService service, Mount mount, int rcPort = 0)
     {
         var process = Process.Start(new ProcessStartInfo("cmd.exe", "/c set /p x=")
         {
@@ -412,7 +571,7 @@ public class CliMountTests
         })!;
         var type = typeof(RcloneMountService).GetNestedType("MountProcess", BindingFlags.NonPublic)!;
         var processes = (IDictionary)typeof(RcloneMountService).GetField("processes", Private)!.GetValue(service)!;
-        processes[mount.Id] = Activator.CreateInstance(type, process, 1, 0); // port 0: no rclone to ask
+        processes[mount.Id] = Activator.CreateInstance(type, process, 1, rcPort); // port 0: no rclone to ask
         Assert.True(service.IsMounted(mount));
     }
 

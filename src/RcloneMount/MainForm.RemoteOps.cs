@@ -91,16 +91,20 @@ namespace RcloneMount
 
         // Whether rclone can find the mount's remote: in the last list read, in environment variables, or in
         // the other file the mount's own --config names (the list says nothing about that one).
-        private bool MountRemoteExists(Mount m) =>
+        private bool MountRemoteExists(Mount m, bool askAgain = true) =>
             !string.IsNullOrEmpty(m.RemoteName)
-            && (!RcloneRemote.IsMissing(m.RemoteName, remotes) || UsesOtherConfig(RcloneMountService.SplitFlags(m.ExtraFlags ?? "")));
+            && (!RcloneRemote.IsMissing(m.RemoteName, remotes) || UsesOtherConfig(MountFlags(m), askAgain));
+
+        private static IEnumerable<string> MountFlags(Mount m) => RcloneMountService.SplitFlags(m.ExtraFlags ?? "");
 
         // What rows and the tray show. Never from an empty list: that points at the config file, not at the mount.
-        private bool MountRemoteLost(Mount m) => remotes.Count > 0 && !MountRemoteExists(m);
+        private bool MountRemoteLost(Mount m) => remotes.Count > 0 && !MountRemoteExists(m, askAgain: false);
 
         // Why the mount cannot be started now; null when it can.
         private string? MountStartError(Mount m) =>
-            MountRemoteExists(m) ? null
+            mountService is null
+                ? "rclone.exe was not found, so nothing can be mounted. Install rclone or locate it on the Settings tab."
+            : MountRemoteExists(m) ? null
             : remotes.Count == 0
                 ? $"Remote \"{m.RemoteName}\" cannot be checked: the rclone remote list is empty or could not be read. "
                     + "Check the rclone config file, then click Refresh."
@@ -114,6 +118,7 @@ namespace RcloneMount
         {
             if (remotes.Count == 0) return; // proves nothing, and must not make the next list report again
             var lost = mounts.Where(MountRemoteLost).ToList();
+            foreach (var m in lost) CancelRetry(m.Id); // a sleeping remount would take whatever gets the name next
             var news = lost.Where(m => reportedLostRemotes?.Contains(m.RemoteName) != true)
                 .Select(m => $"{m.DriveLetter} (\"{m.RemoteName}\")").ToList();
             reportedLostRemotes = lost.Select(m => m.RemoteName).ToHashSet(StringComparer.Ordinal);
@@ -357,7 +362,7 @@ namespace RcloneMount
             List<Mount> mountsToRemount = new();
             if (renamed)
             {
-                var affected = MountsToRename(oldName);
+                var affected = MountsOfAppRemote(mounts, oldName);
                 var running = affected.Where(m => mountService is not null && mountService.IsMounted(m)).ToList();
                 if (running.Count > 0)
                 {
@@ -468,7 +473,7 @@ namespace RcloneMount
         {
             // Jobs, runs and windows whose --config names another file keep their names: nothing changed there.
             var changed = RepointJobs(oldName, newName, job => !UsesOtherConfig(FlagsOf(job))).Count > 0;
-            foreach (var m in MountsToRename(oldName))
+            foreach (var m in MountsOfAppRemote(mounts, oldName))
             {
                 m.RemoteName = newName;
                 changed = true;
@@ -483,10 +488,10 @@ namespace RcloneMount
                 await SaveSettingsAsync();
         }
 
-        // Like jobs: a mount whose --config names another file keeps its name, nothing changed there.
-        private List<Mount> MountsToRename(string oldName) => mounts
-            .Where(m => m.RemoteName == oldName && !UsesOtherConfig(RcloneMountService.SplitFlags(m.ExtraFlags ?? "")))
-            .ToList();
+        // The mounts an in-app rename or delete of `name` concerns. One whose --config names another file
+        // does not: nothing changes there.
+        private static List<Mount> MountsOfAppRemote(IEnumerable<Mount> mounts, string name) =>
+            mounts.Where(m => m.RemoteName == name && !UsesOtherConfig(MountFlags(m))).ToList();
 
         // Renames a remote in the saved jobs (those `which` accepts); returns the jobs that used it.
         private List<TransferJob> RepointJobs(string oldName, string newName, Func<TransferJob, bool>? which = null)
@@ -577,12 +582,12 @@ namespace RcloneMount
 
         // True when --config points rclone at a file other than the one the app reads, so the app's list says
         // nothing about it. --password-command alone opens that same file.
-        private static bool UsesOtherConfig(IEnumerable<string> flags)
+        private static bool UsesOtherConfig(IEnumerable<string> flags, bool askAgain = true)
         {
             if (RcloneRemote.ConfigFlag(flags) is not { } file) return false;
             try
             {
-                return !string.Equals(Path.GetFullPath(file), Path.GetFullPath(SettingsService.ResolveRcloneConfigPath()),
+                return !string.Equals(Path.GetFullPath(file), Path.GetFullPath(SettingsService.ResolveRcloneConfigPath(askAgain)),
                     StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
@@ -674,7 +679,7 @@ namespace RcloneMount
         internal static string DeleteRemoteMessage(string name, IReadOnlyList<Mount> mounts, IReadOnlyList<TransferJob> jobs,
             int activeTransfers = 0)
         {
-            var inUse = mounts.Any(m => string.Equals(m.RemoteName, name, StringComparison.Ordinal));
+            var inUse = MountsOfAppRemote(mounts, name).Count > 0;
             var extra = inUse ? "\n\nWarning: mounts reference this remote and will stop working." : "";
             var users = jobs.Where(j => j.SourceRemote == name || j.DestRemote == name)
                 .Select(j => "  • " + (string.IsNullOrWhiteSpace(j.Name) ? "(unnamed)" : j.Name)).ToList();
@@ -699,45 +704,49 @@ namespace RcloneMount
                     DeleteRemoteMessage(selected.Name, mounts, jobs, TransfersUsing(selected.Name).Count),
                     confirmText: "Delete") != DialogResult.Yes)
                 return;
-            if (!await UploadsGuardAsync(mounts.Where(m => string.Equals(m.RemoteName, selected.Name, StringComparison.Ordinal)),
-                    "Delete", interactive: true, resumes: false))
+            if (!await UploadsGuardAsync(MountsOfAppRemote(mounts, selected.Name), "Delete", interactive: true, resumes: false))
                 return;
 
             try
             {
-                var affected = new List<Mount>();
-                await ChangeRemoteAsync(async () =>
-                {
-                    await configService.DeleteRemoteAsync(selected.Name);
-                    await ApplyRemoteDeletedAsync(selected.Name); // first: the name may be created again at any time
-
-                    // Unmount + drop any mounts that pointed at this remote: the user deleted it on purpose.
-                    // Inside the change, so no list read in between reports them as blocked.
-                    affected = mounts
-                        .Where(m => string.Equals(m.RemoteName, selected.Name, StringComparison.Ordinal))
-                        .ToList();
-                    foreach (var m in affected)
-                    {
-                        CancelRetry(m.Id);
-                        if (mountService is not null && mountService.IsMounted(m))
-                        {
-                            try { await mountService.UnmountAsync(m); }
-                            catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} before remote delete failed: {ex.Message}"); }
-                        }
-                        mounts.Remove(m);
-                    }
-                });
-                if (affected.Count > 0) await SaveSettingsAsync();
-
-                await RefreshRemotesAsync();
-                SetStatus(affected.Count > 0
-                    ? $"Deleted remote {selected.Name} and removed {affected.Count} mount(s)."
-                    : $"Deleted remote {selected.Name}.");
+                await DeleteRemoteAndItsMountsAsync(selected.Name);
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Delete failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private async Task DeleteRemoteAndItsMountsAsync(string name)
+        {
+            var affected = new List<Mount>();
+            await ChangeRemoteAsync(async () =>
+            {
+                await configService!.DeleteRemoteAsync(name);
+                // Drop the mounts that pointed at this remote: the user deleted it on purpose. Inside the
+                // change, so no list read can report them as blocked.
+                affected = MountsOfAppRemote(mounts, name);
+                foreach (var m in affected)
+                {
+                    CancelRetry(m.Id);
+                    mounts.Remove(m);
+                }
+                await ApplyRemoteDeletedAsync(name); // before any wait: the name may be created again at any time
+            });
+            if (affected.Count > 0) await SaveSettingsAsync();
+
+            // Outside the change: a hung unmount must not hold up the list reads that job checks need.
+            foreach (var m in affected)
+            {
+                if (mountService is null || !mountService.IsMounted(m)) continue;
+                try { await mountService.UnmountAsync(m); }
+                catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} after remote delete failed: {ex.Message}"); }
+            }
+
+            await RefreshRemotesAsync();
+            SetStatus(affected.Count > 0
+                ? $"Deleted remote {name} and removed {affected.Count} mount(s)."
+                : $"Deleted remote {name}.");
         }
 
         // Fields the OAuth flow issues, not consumes — stripped from the clone so the

@@ -114,13 +114,13 @@ namespace RcloneMount
         private async Task MountFromTrayAsync(Mount m)
         {
             m.UnmountedByUser = false; // asked for: also when it cannot start now
-            if (mountService is null || winFspInfo is null) return;
             if (MountStartError(m) is { } why)
             {
                 activityLog.Warn(why);
                 Notify("Mount failed", why, ToolTipIcon.Error);
                 return;
             }
+            if (winFspInfo is null) return;
             CancelRetry(m.Id);
             try
             {

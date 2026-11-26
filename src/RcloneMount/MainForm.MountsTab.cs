@@ -385,6 +385,7 @@ namespace RcloneMount
                 row.Clicked += (_, _) => { selectedRemoteName = captured; RebuildRailSelection(); RefreshDetail(); };
                 railList.Controls.Add(row);
             }
+            FilterRail(railQuery); // new rows start visible
             railList.ResumeLayout();
 
             railCountLabel.Text = remotes.Count.ToString();
@@ -694,8 +695,11 @@ namespace RcloneMount
             }
         }
 
-        private void FilterRail(string query)
+        private string? railQuery;
+
+        private void FilterRail(string? query)
         {
+            railQuery = query;
             query = (query ?? "").Trim();
             foreach (Control c in railList.Controls)
             {

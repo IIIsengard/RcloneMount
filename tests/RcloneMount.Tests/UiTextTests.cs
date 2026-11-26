@@ -1420,6 +1420,109 @@ public class UiTextTests
         Assert.Equal(("new", "old"), (plain.RemoteName, own.RemoteName));
     });
 
+    // rclone finds these outside the list, so neither the notice, the row nor the tray calls them blocked.
+    [Fact]
+    public void MountsOfRemotesOutsideTheList_AreNotShownAsBlocked() =>
+        WithEnvironment("RCLONE_CONFIG_SHOWN-ENV_TYPE", "local", () => Sta(() =>
+        {
+            var (form, log) = RemoteShell(Dump("r"));
+            ((List<Mount>)Get(form, "mounts")!).AddRange(new[]
+            {
+                new Mount { RemoteName = "Shown-Env", DriveLetter = "" },
+                new Mount { RemoteName = "elsewhere", DriveLetter = "", ExtraFlags = "--config other.conf" },
+            });
+            Set(form, "detachedMountIds", new HashSet<string>());
+            var menu = new ContextMenuStrip();
+            Set(form, "trayMenu", menu);
+
+            Call(form, "RefreshRemotesAsync");
+
+            Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
+            foreach (var name in new[] { "Shown-Env", "elsewhere" })
+            {
+                Set(form, "selectedRemoteName", name);
+                Call(form, "DoRefreshMountList");
+                var row = Assert.Single(((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>());
+                Assert.Equal(name, row.Mount.RemoteName);
+                Assert.Null(row.Problem);
+            }
+            Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+            var entries = menu.Items.OfType<ToolStripMenuItem>()
+                .Where(i => i.Text!.StartsWith("Shown-Env ") || i.Text.StartsWith("elsewhere ")).ToArray();
+            Assert.Equal(new[] { "Shown-Env →   (Idle)", "elsewhere →   (Idle)" }, entries.Select(i => i.Text));
+            Assert.All(entries, i => Assert.Equal("Mount", Assert.Single(i.DropDownItems.Cast<ToolStripItem>()).Text));
+        }));
+
+    // An unmount can hang for seconds: list reads, which job checks need, must not wait for it.
+    [Fact]
+    public void DeletingARemote_UnmountsAfterTheChange_AndKeepsMountsOfAnotherConfig() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("keep"));
+        var mounted = new Mount { RemoteName = "r", DriveLetter = "X:" };
+        var own = new Mount { RemoteName = "r", DriveLetter = "Y:", ExtraFlags = "--config other.conf" };
+        var mounts = (List<Mount>)Get(form, "mounts")!;
+        mounts.AddRange(new[] { mounted, own });
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r" }, new RcloneRemote { Name = "keep" } });
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        // An rclone that accepts the quit request and then does not exit: the unmount waits for it.
+        var rc = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        rc.Start();
+        var answered = Task.Run(async () =>
+        {
+            using var client = await rc.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            await stream.ReadAtLeastAsync(new byte[4096], 1);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+        });
+        using var service = new RcloneMountService("no-rclone.exe");
+        CliMountTests.PretendMounted(service, mounted, ((System.Net.IPEndPoint)rc.LocalEndpoint).Port);
+        Set(form, "mountService", service);
+        try
+        {
+            var delete = (Task)typeof(MainForm).GetMethod("DeleteRemoteAndItsMountsAsync", Private)!
+                .Invoke(form, new object[] { "r" })!;
+            var context = SynchronizationContext.Current;
+            PumpUntil(() => !service.IsMounted(mounted)); // the unmount has begun
+            SynchronizationContext.SetSynchronizationContext(context);
+
+            Assert.False(delete.IsCompleted, "the unmount was meant to still be waiting");
+            Assert.Equal(0, (int)Get(form, "remoteWritesActive")!);
+            Assert.Equal(new[] { own }, mounts);
+            Finish(delete);
+
+            Assert.Equal(new[] { own }, mounts);
+            Assert.DoesNotContain(log, e => e.Message.Contains("blocked"));
+        }
+        finally { rc.Stop(); }
+    });
+
+    [Fact]
+    public void DeleteRemoteMessage_LeavesOutMountsThatNameAnotherConfig()
+    {
+        var own = new Mount { RemoteName = "r", ExtraFlags = "--config other.conf" };
+
+        Assert.DoesNotContain("mounts reference", MainForm.DeleteRemoteMessage("r", new[] { own }, Array.Empty<TransferJob>()));
+        Assert.Contains("mounts reference", MainForm.DeleteRemoteMessage("r",
+            new[] { own, new Mount { RemoteName = "r" } }, Array.Empty<TransferJob>()));
+    }
+
+    [Fact]
+    public void ServiceSearch_StillFiltersAfterTheListIsRebuilt() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("alpha", "beta"));
+        Call(form, "RefreshRemotesAsync");
+        var rail = (Control)Get(form, "railList")!;
+        string[] Shown() => rail.Controls.OfType<RemoteRow>().Where(r => r.Visible).Select(r => r.Remote!.Name).ToArray();
+        Call(form, "FilterRail", "alp");
+        Assert.Equal(new[] { "alpha" }, Shown());
+
+        Call(form, "RebuildRail");
+
+        Assert.Equal(new[] { "alpha" }, Shown());
+        Assert.Equal(2, rail.Controls.OfType<RemoteRow>().Count());
+    });
+
     // Nothing is preselected for a lost remote; one that rclone can find stays selected.
     [Theory]
     [InlineData("gone", "", false)]
@@ -1513,6 +1616,7 @@ public class UiTextTests
         Set(form, "mounts", new List<Mount>());
         Set(form, "jobs", new List<TransferJob>());
         Set(form, "remotes", Array.Empty<RcloneRemote>());
+        Set(form, "retryCts", new Dictionary<string, CancellationTokenSource>()); // a list read ends remounts
         Set(form, "transferHistory", new List<TransferHistoryEntry>());
         Set(form, "lastTransfers", Array.Empty<TransferInfo>());
         Set(form, "oauthProviderTypes", new HashSet<string>());

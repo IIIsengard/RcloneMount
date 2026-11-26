@@ -83,11 +83,10 @@ namespace RcloneMount
         private async Task MountAsync(Mount selected)
         {
             selected.UnmountedByUser = false; // asked for: also when it cannot start now
-            if (mountService is null) return;
 
             if (MountStartError(selected) is { } why)
             {
-                MessageBox.Show(why, "Remote not available", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(why, "Cannot mount", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -403,6 +402,7 @@ namespace RcloneMount
         private void ScheduleRetry(Mount mount)
         {
             CancelRetry(mount.Id);
+            if (MountRemoteLost(mount)) return; // its row says why; the user mounts it once the remote is right
             var cts = new CancellationTokenSource();
             retryCts[mount.Id] = cts;
             _ = RetryLoopAsync(mount, cts.Token);
@@ -443,8 +443,14 @@ namespace RcloneMount
                 catch (OperationCanceledException) { return; }
 
                 if (ct.IsCancellationRequested) return;
+                if (MountRemoteLost(mount))
+                {
+                    CancelRetry(mount.Id);
+                    if (IsHandleCreated) BeginInvoke(new Action(RefreshMountList));
+                    return;
+                }
                 if (mountService is null || winFspInfo is null) continue;
-                if (!MountRemoteExists(mount)) continue; // keeps waiting: the remote may come back
+                if (!MountRemoteExists(mount, askAgain: false)) continue; // no list to judge by: keeps waiting
                 if (mountService.IsMounted(mount) || RcloneMountService.IsDriveMountedExternally(mount.DriveLetter))
                 {
                     return;

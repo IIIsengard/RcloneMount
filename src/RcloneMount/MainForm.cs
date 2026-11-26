@@ -746,7 +746,8 @@ namespace RcloneMount
                 RefreshMountList();
                 if (e.WasIntentional)
                 {
-                    SetStatus($"Unmounted {label}.");
+                    // A deleted remote's mounts leave the list before their rclone has exited.
+                    SetStatus(mount is null ? "Unmounted a removed mount." : $"Unmounted {label}.");
                 }
                 else
                 {
