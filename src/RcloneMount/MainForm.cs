@@ -738,16 +738,21 @@ namespace RcloneMount
             BeginInvoke(new Action(() =>
             {
                 var mount = mounts.FirstOrDefault(m => m.Id == e.MountId);
-                var label = mount is null ? e.MountId : $"{mount.RemoteName}:{mount.RemotePath} at {mount.DriveLetter}";
                 // Process is gone — flip back to the user's configured letter so the
                 // row shows their intent, not the fallback we happened to grab. The
                 // retry loop will resolve a fresh letter on its own next attempt.
                 if (mount is not null) RestoreConfiguredDriveLetter(mount);
                 RefreshMountList();
+                if (mount is null)
+                {
+                    // A deleted remote's mounts leave the list before their rclone has exited: nothing to remount or report.
+                    if (e.WasIntentional) SetStatus("Unmounted a removed mount.");
+                    return;
+                }
+                var label = $"{mount.RemoteName}:{mount.RemotePath} at {mount.DriveLetter}";
                 if (e.WasIntentional)
                 {
-                    // A deleted remote's mounts leave the list before their rclone has exited.
-                    SetStatus(mount is null ? "Unmounted a removed mount." : $"Unmounted {label}.");
+                    SetStatus($"Unmounted {label}.");
                 }
                 else
                 {
@@ -756,10 +761,10 @@ namespace RcloneMount
                 }
 
                 // UnmountedByUser: a crash that arrives after the user's own unmount needs no remount or popup.
-                if (e.WasIntentional || e.ExitCode == 0 || mount?.UnmountedByUser == true)
+                if (e.WasIntentional || e.ExitCode == 0 || mount.UnmountedByUser)
                     return;
 
-                if (mount is not null && mount.AutoMount)
+                if (mount.AutoMount)
                 {
                     Notify("Mount dropped",
                         $"{mount.RemoteName} → {mount.DriveLetter} exited. {MountStartError(mount) ?? "Attempting to remount..."}",

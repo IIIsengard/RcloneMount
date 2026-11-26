@@ -195,6 +195,25 @@ public class CliMountTests
             Assert.Empty((Dictionary<string, CancellationTokenSource>)Field("retryCts").GetValue(form)!);
         });
 
+    // A deleted remote's mounts leave the list first: one whose rclone dies while it waits has nothing to report.
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "Unmounted a removed mount.")]
+    public void Exit_OfARemovedMount_NamesNoMountId(bool intentional, string status) => WithUiThread(
+        new Mount { RemoteName = "r", DriveLetter = "C:" },
+        (form, rig, pump) =>
+        {
+            var label = new Label();
+            Field("lblStatus").SetValue(form, label);
+
+            Invoke<object>(form, "MountService_MountExited", rig.Service,
+                new MountExitedEventArgs("removed-id", 1, Array.Empty<string>(), intentional));
+            Application.DoEvents();
+
+            Assert.Equal("", label.Text);
+            Assert.Equal(status, string.Join("|", rig.Logged.Select(e => e.Message)));
+        });
+
     // Asking for a mount means "I want it up", also when it cannot start right now.
     [Theory]
     [InlineData("MountAsync")]

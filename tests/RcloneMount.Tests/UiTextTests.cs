@@ -1332,6 +1332,32 @@ public class UiTextTests
         Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
     });
 
+    // Judged by the guessed path, a mount whose --config names the app's real file would pass for another file's.
+    [Fact]
+    public void Refresh_AfterAFailedConfigLookup_AsksAgainBeforeJudgingMounts() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("r"));
+        var exe = FakeRclone(Dump("r"), "");
+        var dir = Path.GetDirectoryName(exe)!;
+        var real = Path.Combine(dir, "real.conf");
+        // "config file" fails the first time and answers after that.
+        File.WriteAllText(exe, "@echo off\r\nif not \"%1 %2\"==\"config file\" (type \"%~dp0out.txt\" & exit /b 0)\r\n"
+            + "if not exist \"%~dp0asked\" (echo x>\"%~dp0asked\" & exit /b 1)\r\necho " + real + "\r\n");
+        Set(form, "configService", new RcloneConfigService(exe));
+        ((List<Mount>)Get(form, "mounts")!).Add(
+            new Mount { RemoteName = "gone", DriveLetter = "X:", ExtraFlags = $"--config \"{real}\"" });
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            Assert.NotEqual(real, SettingsService.ResolveRcloneConfigPath());
+
+            Call(form, "RefreshRemotesAsync");
+
+            Assert.Contains("X: (\"gone\")", Assert.Single(log, e => e.Level == ActivityLevel.Warn).Message);
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
     // Rows are listed by remote, so a mount of a remote outside the list needs a rail entry of its own.
     [Fact]
     public void MountOfAMissingRemote_HasARow_ThatSaysWhatToDo() => Sta(() =>
@@ -1478,12 +1504,16 @@ public class UiTextTests
         using var service = new RcloneMountService("no-rclone.exe");
         CliMountTests.PretendMounted(service, mounted, ((System.Net.IPEndPoint)rc.LocalEndpoint).Port);
         Set(form, "mountService", service);
+        Set(form, "selectedRemoteName", "r");
+        Call(form, "DoRefreshMountList");
+        IEnumerable<Mount> Rows() => ((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>().Select(r => r.Mount);
+        Assert.Contains(mounted, Rows());
         try
         {
-            var delete = (Task)typeof(MainForm).GetMethod("DeleteRemoteAndItsMountsAsync", Private)!
-                .Invoke(form, new object[] { "r" })!;
+            var delete = Begin(form, "DeleteRemoteAndItsMountsAsync", "r");
             var context = SynchronizationContext.Current;
             PumpUntil(() => !service.IsMounted(mounted)); // the unmount has begun
+            PumpUntil(() => !Rows().Contains(mounted));   // no removed row is left to click meanwhile
             SynchronizationContext.SetSynchronizationContext(context);
 
             Assert.False(delete.IsCompleted, "the unmount was meant to still be waiting");
@@ -1495,6 +1525,35 @@ public class UiTextTests
             Assert.DoesNotContain(log, e => e.Message.Contains("blocked"));
         }
         finally { rc.Stop(); }
+    });
+
+    // The mounts have left the list by then: unsaved they would come back, and their drives would stay up unlisted.
+    [Fact]
+    public void DeletingARemote_WhoseJobUpdateThrows_StillSavesAndUnmounts() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("keep"));
+        var mounted = new Mount { RemoteName = "r", DriveLetter = "X:" };
+        var kept = new Mount { RemoteName = "keep", DriveLetter = "Y:" };
+        var mounts = (List<Mount>)Get(form, "mounts")!;
+        mounts.AddRange(new[] { mounted, kept });
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r" }, new RcloneRemote { Name = "keep" } });
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        var queue = IdleQueue();
+        queue.Enqueue(new JobSpec { SourceRemote = "r" }, "queued", "");
+        queue.RunsChanged += () => throw new InvalidOperationException("step failed");
+        Set(form, "jobQueue", queue);
+        using var service = new RcloneMountService("no-rclone.exe");
+        CliMountTests.PretendMounted(service, mounted);
+        Set(form, "mountService", service);
+
+        var error = Assert.Throws<InvalidOperationException>(() => Call(form, "DeleteRemoteAndItsMountsAsync", "r"));
+
+        Assert.Equal("step failed", error.Message);
+        var saved = File.ReadAllText(SettingsService.CurrentSettingsPath);
+        Assert.Contains(kept.Id, saved);
+        Assert.DoesNotContain(mounted.Id, saved);
+        Assert.False(service.IsMounted(mounted));
     });
 
     [Fact]

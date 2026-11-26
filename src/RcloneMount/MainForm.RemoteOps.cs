@@ -140,6 +140,7 @@ namespace RcloneMount
 
             try
             {
+                SettingsService.ResolveRcloneConfigPath(); // a lookup that failed earlier is retried before mounts are judged
                 var tried = RcloneConfigPassword.Current();
                 try
                 {
@@ -155,7 +156,7 @@ namespace RcloneMount
                 }
                 // Encryption removed (or never on): the stored password must not outlive it. Only
                 // a file read as plain counts; a locked or missing one keeps it for unattended jobs.
-                var configPath = SettingsService.ResolveRcloneConfigPath();
+                var configPath = SettingsService.ResolveRcloneConfigPath(askAgain: false);
                 if (!SettingsService.RcloneConfigPathUnknown && RcloneConfigPassword.ReadEncrypted(configPath) == false)
                     RcloneConfigPassword.Clear();
                 RebuildRail();
@@ -720,27 +721,35 @@ namespace RcloneMount
         private async Task DeleteRemoteAndItsMountsAsync(string name)
         {
             var affected = new List<Mount>();
-            await ChangeRemoteAsync(async () =>
+            try
             {
-                await configService!.DeleteRemoteAsync(name);
-                // Drop the mounts that pointed at this remote: the user deleted it on purpose. Inside the
-                // change, so no list read can report them as blocked.
-                affected = MountsOfAppRemote(mounts, name);
+                await ChangeRemoteAsync(async () =>
+                {
+                    await configService!.DeleteRemoteAsync(name);
+                    // Drop the mounts that pointed at this remote: the user deleted it on purpose. Inside the
+                    // change, so no list read can report them as blocked.
+                    affected = MountsOfAppRemote(mounts, name);
+                    foreach (var m in affected)
+                    {
+                        CancelRetry(m.Id);
+                        mounts.Remove(m);
+                    }
+                    if (affected.Count > 0) RefreshMountList(); // no removed row stays clickable during the unmounts
+                    await ApplyRemoteDeletedAsync(name); // before any wait: the name may be created again at any time
+                });
+            }
+            finally
+            {
+                // Also after a failed step: the mounts have left the list, so save that and take their drives down.
+                if (affected.Count > 0) await SaveSettingsAsync();
+
+                // Outside the change: a hung unmount must not hold up the list reads that job checks need.
                 foreach (var m in affected)
                 {
-                    CancelRetry(m.Id);
-                    mounts.Remove(m);
+                    if (mountService is null || !mountService.IsMounted(m)) continue;
+                    try { await mountService.UnmountAsync(m); }
+                    catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} after remote delete failed: {ex.Message}"); }
                 }
-                await ApplyRemoteDeletedAsync(name); // before any wait: the name may be created again at any time
-            });
-            if (affected.Count > 0) await SaveSettingsAsync();
-
-            // Outside the change: a hung unmount must not hold up the list reads that job checks need.
-            foreach (var m in affected)
-            {
-                if (mountService is null || !mountService.IsMounted(m)) continue;
-                try { await mountService.UnmountAsync(m); }
-                catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} after remote delete failed: {ex.Message}"); }
             }
 
             await RefreshRemotesAsync();
