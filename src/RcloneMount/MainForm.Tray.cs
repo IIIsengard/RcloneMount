@@ -69,9 +69,13 @@ namespace RcloneMount
                 {
                     var mounted = mountService is not null && mountService.IsMounted(m);
                     var external = !mounted && RcloneMountService.IsDriveMountedExternally(m.DriveLetter);
+                    var lost = MountRemoteLost(m);
                     var state = mounted ? "Mounted" : external ? "External" : "Idle";
+                    if (lost) state = (mounted || external ? state + ", " : "") + "remote not in rclone configuration";
                     var label = $"{m.RemoteName} → {m.DriveLetter}  ({state})";
                     var sub = new ToolStripMenuItem(label.Replace("&", "&&")); // a lone & is a mnemonic
+                    if (lost)
+                        sub.DropDownItems.Add(new ToolStripMenuItem("Edit this mount and pick a remote") { Enabled = false });
 
                     if (mounted || external)
                     {
@@ -111,7 +115,12 @@ namespace RcloneMount
         {
             m.UnmountedByUser = false; // asked for: also when it cannot start now
             if (mountService is null || winFspInfo is null) return;
-            if (!remotes.Any(r => r.Name == m.RemoteName)) return;
+            if (MountStartError(m) is { } why)
+            {
+                activityLog.Warn(why);
+                Notify("Mount failed", why, ToolTipIcon.Error);
+                return;
+            }
             CancelRetry(m.Id);
             try
             {

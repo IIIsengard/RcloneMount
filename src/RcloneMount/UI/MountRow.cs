@@ -22,6 +22,8 @@ namespace RcloneMount.UI
 
         public Mount Mount { get; private set; } = new();
         public MountRowStatus Status { get; private set; } = MountRowStatus.Stopped;
+        // Why this mount cannot be started; shown in place of the meta line.
+        public string? Problem { get; private set; }
 
         // Live throughput (bytes/sec) set by the stats poller; drawn under the meta line
         // when > 0. Cleared automatically when the row is rebound to a non-mounted state.
@@ -153,10 +155,11 @@ namespace RcloneMount.UI
             }
         }
 
-        public void Bind(Mount mount, MountRowStatus status)
+        public void Bind(Mount mount, MountRowStatus status, string? problem = null)
         {
             Mount = mount;
             Status = status;
+            Problem = problem;
 
             var mounted = status == MountRowStatus.Mounted;
             var external = status == MountRowStatus.External;
@@ -177,6 +180,7 @@ namespace RcloneMount.UI
             // shouldn't advertise a possibly-stale bar. It'll repopulate on next poll.
             if (!mounted) { spaceTotalBytes = 0; spaceUsedBytes = 0; }
 
+            Describe();
             RepositionActions();
             Invalidate();
         }
@@ -195,8 +199,15 @@ namespace RcloneMount.UI
         {
             if (count == uploadsPending) return;
             uploadsPending = count;
-            AccessibleDescription = count > 0 ? FormatUploadsPending(count) : null;
+            Describe();
             Invalidate();
+        }
+
+        // The row's text is painted, so screen readers get it here.
+        private void Describe()
+        {
+            var uploads = uploadsPending > 0 ? FormatUploadsPending(uploadsPending) : null;
+            AccessibleDescription = Problem is null ? uploads : uploads is null ? Problem : $"{Problem} {uploads}";
         }
 
         private static string FormatUploadsPending(int n) => n == 1 ? "1 upload pending" : $"{n} uploads pending";
@@ -328,9 +339,12 @@ namespace RcloneMount.UI
             }
 
             var metaW = Math.Max(40, textW - spaceReserve);
+            // A problem must be readable to its last word, so it may wrap onto a second line.
             TextRenderer.DrawText(g, meta, metaFont,
-                new Rectangle(textX, 32, metaW, 18), Theme.TextTertiary,
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
+                new Rectangle(textX, Problem is null ? 32 : 29, metaW, Problem is null ? 18 : 32),
+                Problem is null ? Theme.TextTertiary : Theme.Warn,
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left
+                    | (Problem is null ? 0 : TextFormatFlags.WordBreak));
 
             if (showSpace)
             {
@@ -380,6 +394,7 @@ namespace RcloneMount.UI
                 MountRowStatus.Mounted  => (Mount.AutoMount ? "Auto-mounted" : "Mounted", Theme.Good, Theme.GoodTint),
                 MountRowStatus.External => ("External", Theme.Warn, Theme.WarnTint),
                 MountRowStatus.Detached => ("Detached", Theme.Warn, Theme.WarnTint),
+                _ when Problem is not null => ("Blocked", Theme.Warn, Theme.WarnTint),
                 _                       => (Mount.AutoMount ? "Auto"     : "Stopped",     Theme.Idle, Theme.IdleTint),
             };
 
@@ -402,6 +417,7 @@ namespace RcloneMount.UI
         {
             // Auto-mount is now expressed by the pill label, so the meta line just
             // carries the VFS cache mode (which the pill can't easily fit).
+            if (Problem is not null) return Problem;
             var parts = new System.Collections.Generic.List<string>();
             if (!string.IsNullOrEmpty(Mount.VfsCacheMode)) parts.Add($"VFS {Mount.VfsCacheMode}");
             return string.Join(" · ", parts);

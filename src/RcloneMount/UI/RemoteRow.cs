@@ -15,6 +15,7 @@ namespace RcloneMount.UI
         public RcloneRemote? Remote { get; private set; }
         public int MountsCount { get; private set; }
         public int RunningCount { get; private set; }
+        private string? note; // shown instead of the provider type
 
         public event EventHandler? Clicked;
 
@@ -36,8 +37,9 @@ namespace RcloneMount.UI
             Click += (_, _) => Clicked?.Invoke(this, EventArgs.Empty);
         }
 
-        public void Bind(RcloneRemote remote, int mountsCount, int runningCount)
+        public void Bind(RcloneRemote remote, int mountsCount, int runningCount, string? note = null)
         {
+            this.note = note;
             Remote = remote;
             MountsCount = mountsCount;
             RunningCount = runningCount;
@@ -106,10 +108,9 @@ namespace RcloneMount.UI
 
         private string FormatSubtitle()
         {
-            var type = ProviderVisuals.FriendlyType(Remote?.Type);
-            if (MountsCount == 0) return $"{type} · no mounts";
-            if (MountsCount == 1) return $"{type} · 1 mount";
-            return $"{type} · {MountsCount} mounts";
+            var type = note ?? ProviderVisuals.FriendlyType(Remote?.Type);
+            var count = MountsCount == 0 ? "no mounts" : MountsCount == 1 ? "1 mount" : $"{MountsCount} mounts";
+            return type.Length == 0 ? count : $"{type} · {count}";
         }
 
         private Color ResolveStatusColor(out Color tint)

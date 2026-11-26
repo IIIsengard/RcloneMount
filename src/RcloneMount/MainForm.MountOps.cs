@@ -35,7 +35,7 @@ namespace RcloneMount
 
         private async Task EditMountAsync(Mount selected)
         {
-            using var dlg = new AddMountForm(remotes, selected, allMounts: mounts);
+            using var dlg = new AddMountForm(RemotesToEdit(selected), selected, allMounts: mounts);
             if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result is not null)
             {
                 selected.RemoteName = dlg.Result.RemoteName;
@@ -55,6 +55,12 @@ namespace RcloneMount
                 SetStatus("Mount updated.");
             }
         }
+
+        // The edit dialog's choices. A usable remote the list does not show is offered too, so it stays selected;
+        // a lost one is not, so the dialog selects nothing and the user has to pick.
+        private IReadOnlyList<RcloneRemote> RemotesToEdit(Mount m) =>
+            !MountRemoteExists(m) || remotes.Any(r => r.Name == m.RemoteName) ? remotes
+            : remotes.Append(RcloneRemote.FromEnvironment(m.RemoteName) ?? new RcloneRemote { Name = m.RemoteName }).ToList();
 
         private async Task RemoveMountAsync(Mount selected)
         {
@@ -79,15 +85,13 @@ namespace RcloneMount
             selected.UnmountedByUser = false; // asked for: also when it cannot start now
             if (mountService is null) return;
 
-            CancelRetry(selected.Id);
-
-            if (!remotes.Any(r => r.Name == selected.RemoteName))
+            if (MountStartError(selected) is { } why)
             {
-                MessageBox.Show(
-                    $"Remote '{selected.RemoteName}' is not in rclone.conf. Edit this mount and select a valid remote.",
-                    "Unknown remote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(why, "Remote not available", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+
+            CancelRetry(selected.Id);
 
             if (winFspInfo is null)
             {
@@ -162,10 +166,15 @@ namespace RcloneMount
             return true;
         }
 
-        // Every mount path starts rclone here: a failed start puts the configured letter back.
+        // Every mount path starts rclone here, so none starts a remote that is not there.
+        // A refused or failed start puts the configured letter back.
         private async Task StartRcloneAsync(Mount m)
         {
-            try { await mountService!.MountAsync(m); }
+            try
+            {
+                if (MountStartError(m) is { } why) throw new InvalidOperationException(why);
+                await mountService!.MountAsync(m);
+            }
             catch
             {
                 RestoreConfiguredDriveLetter(m);
@@ -435,7 +444,7 @@ namespace RcloneMount
 
                 if (ct.IsCancellationRequested) return;
                 if (mountService is null || winFspInfo is null) continue;
-                if (!remotes.Any(r => r.Name == mount.RemoteName)) continue;
+                if (!MountRemoteExists(mount)) continue; // keeps waiting: the remote may come back
                 if (mountService.IsMounted(mount) || RcloneMountService.IsDriveMountedExternally(mount.DriveLetter))
                 {
                     return;

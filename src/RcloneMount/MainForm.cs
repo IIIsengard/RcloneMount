@@ -383,7 +383,7 @@ namespace RcloneMount
             NativeTheme.ApplyDarkChromeIfDark(tabAbout);
 
             // Double-buffer the mount-area containers so the multi-refresh sequence during
-            // startup (initial paint → post-rclone-detect rebuild → repair pass → per-mount
+            // startup (initial paint → post-rclone-detect rebuild → per-mount
             // auto-mount refreshes) blends into a single frame instead of flashing 3-4×.
             // Also the cards themselves + their bodies: switching services rebuilds the
             // settings-card body (dispose+recreate all children) and reconciles the
@@ -700,10 +700,9 @@ namespace RcloneMount
             mountService.MountExited += MountService_MountExited;
             StartStatsPolling();
 
-            // Repair prunes mounts whose remote is gone; an unread (e.g. still locked) config
-            // would make every mount look orphaned and delete them all from settings.json.
-            if (await RefreshRemotesAsync())
-                await RepairMountRemoteNamesAsync();
+            // An unread (e.g. still locked) config builds no rail, and saved mounts still need their rows.
+            if (!await RefreshRemotesAsync())
+                RebuildRail();
             UpdateActionButtons();
             // Fire-and-forget: seeds the OAuth-type index so the Reconnect button appears
             // on first rail selection without needing the user to open Add/Edit first.
@@ -762,7 +761,7 @@ namespace RcloneMount
                 if (mount is not null && mount.AutoMount)
                 {
                     Notify("Mount dropped",
-                        $"{mount.RemoteName} → {mount.DriveLetter} exited. Attempting to remount...",
+                        $"{mount.RemoteName} → {mount.DriveLetter} exited. {MountStartError(mount) ?? "Attempting to remount..."}",
                         ToolTipIcon.Warning);
                     ScheduleRetry(mount);
                     return;
@@ -1228,24 +1227,12 @@ namespace RcloneMount
             catch { }
         }
 
-        // Mounts whose RemoteName still resolves to a known remote — orphaned mounts
-        // (left behind after the user deleted the remote) don't render in the rail or
-        // detail pane, so counting them would give a status bar that doesn't match
-        // what's on screen.
-        private System.Collections.Generic.List<Models.Mount> LiveMounts()
-        {
-            var knownRemotes = new System.Collections.Generic.HashSet<string>(
-                remotes.Select(r => r.Name), StringComparer.Ordinal);
-            return mounts.Where(m => knownRemotes.Contains(m.RemoteName)).ToList();
-        }
-
         private (Color color, Color tint) ComputeStatusDot()
         {
-            var live = LiveMounts();
-            if (live.Count == 0 || mountService is null)
+            if (mounts.Count == 0 || mountService is null)
                 return (Theme.Idle, Theme.IdleTint);
-            var running = live.Count(m => mountService.IsMounted(m));
-            if (running == live.Count) return (Theme.Good, Theme.GoodTint);
+            var running = mounts.Count(m => mountService.IsMounted(m));
+            if (running == mounts.Count) return (Theme.Good, Theme.GoodTint);
             if (running == 0)          return (Theme.Idle, Theme.IdleTint);
             return (Theme.Warn, Theme.WarnTint);
         }
@@ -1255,13 +1242,12 @@ namespace RcloneMount
             if (lblStatus is null) return;
 
             string leftText;
-            var live = LiveMounts();
-            if (mountService is null || live.Count == 0)
+            if (mountService is null || mounts.Count == 0)
                 leftText = "No mounts configured";
             else
             {
-                var running = live.Count(m => mountService.IsMounted(m));
-                leftText = $"{running} of {live.Count} mount{(live.Count == 1 ? "" : "s")}";
+                var running = mounts.Count(m => mountService.IsMounted(m));
+                leftText = $"{running} of {mounts.Count} mount{(mounts.Count == 1 ? "" : "s")}";
             }
             lblStatus.Text = leftText;
             // When any direction has meaningful movement (≥ 1 KB/s to avoid twitchy 0),

@@ -213,6 +213,103 @@ public class CliMountTests
         Assert.False(rig.Mount.UnmountedByUser);
     }
 
+    private static string NotInConfig(string name) =>
+        $"Remote \"{name}\" is not in rclone's configuration. Edit this mount and pick a remote.";
+
+    // A mount whose remote the list lacks is started by nothing, and keeps its name: a similar name does
+    // not count. StartMountAsync is what the remount after a rename calls.
+    [Fact]
+    public async Task MissingRemote_IsStartedByNothing()
+    {
+        var rig = NewRig(new Mount { RemoteName = "R", DriveLetter = UnusedLetter(), AutoMount = true });
+        using var service = rig.Service;
+        var mount = rig.Mount!;
+        var letter = mount.DriveLetter;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3)); // first attempt is at 2 s
+
+        var starts = await CountStarts(async () =>
+        {
+            await Invoke<Task>(rig.Form, "AutoMountOnStartupAsync");
+            await Invoke<Task>(rig.Form, "RetryLoopAsync", mount, stop.Token);
+            await Invoke<Task>(rig.Form, "MountFromTrayAsync", mount);
+            var reply = await Invoke<Task<CliRelay.Response>>(rig.Form, "CliMountAsync", "R", CancellationToken.None);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Invoke<Task>(rig.Form, "StartMountAsync", mount));
+
+            Assert.Equal((2, NotInConfig("R")), (reply.ExitCode, reply.Message));
+            Assert.Equal(NotInConfig("R"), error.Message);
+        });
+
+        Assert.Equal(0, starts);
+        Assert.Equal(NotInConfig("R"), Assert.Single(rig.Logged).Message); // the tray's attempt, nothing else
+        Assert.Equal(("R", letter), (mount.RemoteName, mount.DriveLetter));
+        Assert.Same(mount, Assert.Single(rig.Mounts));
+    }
+
+    [Fact]
+    public async Task EmptyRemoteList_StartsNothing_AndDoesNotBlameTheMount()
+    {
+        var rig = NewRig(new Mount { RemoteName = "r", DriveLetter = UnusedLetter() });
+        using var service = rig.Service;
+        Field("remotes").SetValue(rig.Form, Array.Empty<RcloneRemote>());
+
+        var starts = await CountStarts(async () =>
+        {
+            var reply = await Invoke<Task<CliRelay.Response>>(rig.Form, "CliMountAsync", "r", CancellationToken.None);
+
+            Assert.Equal(2, reply.ExitCode);
+            Assert.Contains("empty or could not be read", reply.Message);
+            Assert.DoesNotContain("pick a remote", reply.Message);
+        });
+
+        Assert.Equal(0, starts);
+    }
+
+    // rclone takes these from somewhere the app's list does not show: environment variables, or the file
+    // that the mount's own --config names.
+    [Theory]
+    [InlineData("MountFromTrayAsync", "")]
+    [InlineData("CliMountAsync", "")]
+    [InlineData("AutoMountOnStartupAsync", "")]
+    [InlineData("RetryLoopAsync", "")]
+    [InlineData("CliMountAsync", "--config other.conf")]
+    public async Task RemoteOutsideTheList_IsStarted(string path, string flags)
+    {
+        const string variable = "RCLONE_CONFIG_MNT-ENV_TYPE";
+        var rig = NewRig(new Mount { RemoteName = "Mnt-Env", DriveLetter = UnusedLetter(), AutoMount = true, ExtraFlags = flags });
+        using var service = rig.Service;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var saved = Environment.GetEnvironmentVariable(variable);
+        Environment.SetEnvironmentVariable(variable, flags.Length == 0 ? "local" : null);
+        try
+        {
+            var starts = await CountStarts(() => path switch
+            {
+                "AutoMountOnStartupAsync" => Invoke<Task>(rig.Form, path),
+                "RetryLoopAsync" => Invoke<Task>(rig.Form, path, rig.Mount!, stop.Token),
+                "CliMountAsync" => Invoke<Task>(rig.Form, path, "Mnt-Env", CancellationToken.None),
+                _ => Invoke<Task>(rig.Form, path, rig.Mount!),
+            });
+
+            Assert.True(starts > 0, "rclone was not started");
+        }
+        finally { Environment.SetEnvironmentVariable(variable, saved); }
+    }
+
+    // rclone.exe does not exist, so each attempt to start it throws: count those.
+    private static async Task<int> CountStarts(Func<Task> act)
+    {
+        var starts = 0;
+        void Seen(object? _, FirstChanceExceptionEventArgs e)
+        {
+            if (e.Exception is System.ComponentModel.Win32Exception && e.Exception.StackTrace?.Contains("Process.Start") == true)
+                Interlocked.Increment(ref starts);
+        }
+        AppDomain.CurrentDomain.FirstChanceException += Seen;
+        try { await act(); }
+        finally { AppDomain.CurrentDomain.FirstChanceException -= Seen; }
+        return starts;
+    }
+
     // The UI thread takes no messages here: the request must still end, and not run once it does.
     [Fact]
     public void CliRequest_ToABusyUiThread_EndsOnCancel_AndNeverRunsLater() => WithUiThread(

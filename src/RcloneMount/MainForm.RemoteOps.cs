@@ -11,9 +11,8 @@ using RcloneMount.UI;
 namespace RcloneMount
 {
     // Remote lifecycle: Add / Edit / Delete / OAuth, plus the RefreshRemotesAsync
-    // hook that reloads rclone.conf into the rail. Also carries the startup
-    // book-keeping (auto-mount, mount-remote-name repair) that runs after remotes
-    // become available.
+    // hook that reloads rclone.conf into the rail. Also carries the startup auto-mount
+    // and the check for mounts and jobs whose remote is not there.
     public partial class MainForm
     {
         private async Task AutoMountOnStartupAsync()
@@ -27,7 +26,7 @@ namespace RcloneMount
             foreach (var m in mounts.Where(m => m.AutoMount).ToList())
             {
                 if (m.UnmountedByUser) continue; // this also runs again after an rclone update
-                if (!remotes.Any(r => r.Name == m.RemoteName)) continue;
+                if (!MountRemoteExists(m)) continue;
                 if (mountService.IsMounted(m)) continue;
                 // A hit here means the configured letter is already up under someone
                 // else — leave it alone (row will show "External"); don't fall back.
@@ -90,57 +89,39 @@ namespace RcloneMount
             }
         }
 
-        private async Task RepairMountRemoteNamesAsync()
+        // Whether rclone can find the mount's remote: in the last list read, in environment variables, or in
+        // the other file the mount's own --config names (the list says nothing about that one).
+        private bool MountRemoteExists(Mount m) =>
+            !string.IsNullOrEmpty(m.RemoteName)
+            && (!RcloneRemote.IsMissing(m.RemoteName, remotes) || UsesOtherConfig(RcloneMountService.SplitFlags(m.ExtraFlags ?? "")));
+
+        // What rows and the tray show. Never from an empty list: that points at the config file, not at the mount.
+        private bool MountRemoteLost(Mount m) => remotes.Count > 0 && !MountRemoteExists(m);
+
+        // Why the mount cannot be started now; null when it can.
+        private string? MountStartError(Mount m) =>
+            MountRemoteExists(m) ? null
+            : remotes.Count == 0
+                ? $"Remote \"{m.RemoteName}\" cannot be checked: the rclone remote list is empty or could not be read. "
+                    + "Check the rclone config file, then click Refresh."
+                : $"Remote \"{m.RemoteName}\" is not in rclone's configuration. Edit this mount and pick a remote.";
+
+        // Remote names of the mounts already reported as blocked, so each disappearance is told once.
+        private HashSet<string>? reportedLostRemotes;
+
+        // A mount whose remote is gone is kept as it is, and is blocked only while the list lacks the remote.
+        private void ReportMountsWithLostRemotes()
         {
-            var known = remotes.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
-            var repaired = 0;
-            foreach (var mount in mounts)
-            {
-                if (known.Contains(mount.RemoteName))
-                    continue;
-
-                var candidates = remotes
-                    .Where(r => r.Name.StartsWith(mount.RemoteName + " ", StringComparison.Ordinal)
-                             || r.Name.Equals(mount.RemoteName, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                if (candidates.Count == 1)
-                {
-                    mount.RemoteName = candidates[0].Name;
-                    repaired++;
-                }
-            }
-
-            // Drop any mount that still points at a remote we can't match — the
-            // remote was removed from rclone.conf and left this behind. Without
-            // this the mount lingers in settings.json and the status-bar count
-            // reads "of N" where N > the visible mount rows.
-            var orphans = OrphanedMounts(mounts, remotes);
-            foreach (var m in orphans)
-            {
-                CancelRetry(m.Id);
-                mounts.Remove(m);
-                activityLog.Info($"Pruned orphaned mount {m.DriveLetter} → {m.RemoteName} (remote no longer exists).");
-            }
-
-            if (repaired > 0 || orphans.Count > 0)
-            {
-                await SaveSettingsAsync();
-                RefreshMountList();
-                var parts = new List<string>();
-                if (repaired > 0) parts.Add($"repaired {repaired} mount(s) with mismatched remote names");
-                if (orphans.Count > 0) parts.Add($"removed {orphans.Count} orphaned mount(s)");
-                SetStatus(string.Join("; ", parts) + ".");
-            }
-        }
-
-        // None when the list is empty: `config dump` on a missing config (portable exe picked by
-        // Locate, RCLONE_CONFIG gone) exits 0 with {}, and that must not delete every mount.
-        internal static List<Mount> OrphanedMounts(IEnumerable<Mount> mounts, IReadOnlyCollection<RcloneRemote> remotes)
-        {
-            if (remotes.Count == 0) return new List<Mount>();
-            var known = remotes.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
-            return mounts.Where(m => !known.Contains(m.RemoteName) && RcloneRemote.FromEnvironment(m.RemoteName) is null).ToList();
+            if (remotes.Count == 0) return; // proves nothing, and must not make the next list report again
+            var lost = mounts.Where(MountRemoteLost).ToList();
+            var news = lost.Where(m => reportedLostRemotes?.Contains(m.RemoteName) != true)
+                .Select(m => $"{m.DriveLetter} (\"{m.RemoteName}\")").ToList();
+            reportedLostRemotes = lost.Select(m => m.RemoteName).ToHashSet(StringComparer.Ordinal);
+            if (news.Count == 0) return;
+            var message = $"Not in rclone's configuration, so these mounts are blocked: {string.Join(", ", news)}. "
+                + "Edit each mount and pick a remote.";
+            activityLog.Warn(message);
+            Notify("Mounts blocked", message, ToolTipIcon.Warning, 8000);
         }
 
         // Whether `remotes` holds the result of a successful last read.
@@ -583,6 +564,7 @@ namespace RcloneMount
                 beforeTaking?.Invoke(read);
                 remotes = read;
                 remoteListRead = true;
+                ReportMountsWithLostRemotes();
                 await MarkMissingRemotesAsync(read);
                 return read;
             }
@@ -718,28 +700,28 @@ namespace RcloneMount
 
             try
             {
+                var affected = new List<Mount>();
                 await ChangeRemoteAsync(async () =>
                 {
                     await configService.DeleteRemoteAsync(selected.Name);
                     await ApplyRemoteDeletedAsync(selected.Name); // first: the name may be created again at any time
-                });
 
-                // Unmount + drop any mounts that pointed at this remote. Without
-                // this they'd stay in settings.json as orphans and re-inflate the
-                // status-bar mount count on next launch.
-                var affected = mounts
-                    .Where(m => string.Equals(m.RemoteName, selected.Name, StringComparison.Ordinal))
-                    .ToList();
-                foreach (var m in affected)
-                {
-                    CancelRetry(m.Id);
-                    if (mountService is not null && mountService.IsMounted(m))
+                    // Unmount + drop any mounts that pointed at this remote: the user deleted it on purpose.
+                    // Inside the change, so no list read in between reports them as blocked.
+                    affected = mounts
+                        .Where(m => string.Equals(m.RemoteName, selected.Name, StringComparison.Ordinal))
+                        .ToList();
+                    foreach (var m in affected)
                     {
-                        try { await mountService.UnmountAsync(m); }
-                        catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} before remote delete failed: {ex.Message}"); }
+                        CancelRetry(m.Id);
+                        if (mountService is not null && mountService.IsMounted(m))
+                        {
+                            try { await mountService.UnmountAsync(m); }
+                            catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} before remote delete failed: {ex.Message}"); }
+                        }
+                        mounts.Remove(m);
                     }
-                    mounts.Remove(m);
-                }
+                });
                 if (affected.Count > 0) await SaveSettingsAsync();
 
                 await RefreshRemotesAsync();

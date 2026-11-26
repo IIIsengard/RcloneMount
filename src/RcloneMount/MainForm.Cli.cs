@@ -107,8 +107,8 @@ namespace RcloneMount
             if (mountService.IsMounted(found))
                 return new CliRelay.Response(0, $"'{found.RemoteName}' is already mounted at {found.DriveLetter}.");
 
-            if (!remotes.Any(r => r.Name == found.RemoteName))
-                return new CliRelay.Response(2, $"Remote '{found.RemoteName}' is not in rclone.conf.");
+            if (MountStartError(found) is { } why)
+                return new CliRelay.Response(2, why);
 
             if (winFspInfo is null)
                 return new CliRelay.Response(5, "WinFsp is not installed — rclone mount cannot start.");
