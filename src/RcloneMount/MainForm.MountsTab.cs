@@ -278,8 +278,9 @@ namespace RcloneMount
 
             emptyStateLabel = new Label
             {
-                Text = "Select a remote on the left, or click \"+ New remote\" to add one.",
-                Dock = DockStyle.Top,
+                // Shown only when there is no remote and no mount; otherwise the first row is selected.
+                Text = "No services yet. Click + (Add service) at the bottom left to add one.",
+                // Not docked: a docked child of the top-down flow takes its siblings' width, and all are hidden here.
                 Height = 60,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Theme.TextTertiary,

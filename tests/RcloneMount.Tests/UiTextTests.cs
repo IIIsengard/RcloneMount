@@ -85,6 +85,26 @@ public class UiTextTests
         Assert.False(((Label)Get(form, "detailTitleLabel")!).UseMnemonic);
     });
 
+    // A first start has no remote and no mount: the pane must say what to click.
+    [Fact]
+    public void MountsTab_WithoutRemotes_ShowsTheEmptyState_NamingTheAddButton() => Sta(() =>
+    {
+        var form = Shell();
+        using var host = Host(out var tab);
+        Call(form, "BuildMountsTab", tab);
+        tab.Visible = true;
+        Call(form, "RebuildRail");
+        host.PerformLayout();
+
+        var label = (Label)Get(form, "emptyStateLabel")!;
+        var pane = (Panel)Get(form, "detailScroll")!;
+        Assert.True(label.Visible);
+        Assert.Equal(pane.ClientSize.Width - pane.Padding.Horizontal, label.Width);
+        // "+" is the button; "Add service" is its tooltip and accessible name.
+        Assert.Contains("+ (Add service)", label.Text);
+        Assert.DoesNotContain("New remote", label.Text);
+    });
+
     [Fact]
     public void RailButtons_AreNamedAfterTheirAction_AndFitTheirGlyph() => Sta(() =>
     {
