@@ -40,10 +40,13 @@ namespace RcloneMount.UI
         private readonly CheckBox chkSizeOnly;
         private readonly CheckBox chkHardDelete;
         private readonly Label lblHardDelete;
-        // The deleting sides that delete for good with the box ticked (true: the source), set by UpdateHardDelete.
-        private IReadOnlyList<bool> permanentSides = Array.Empty<bool>();
-        // Set by tests: the real confirmation box is modal.
+        // With the box ticked, the deleting sides (true: the source) that delete for good, and those that may
+        // because their type is unknown. Set by UpdateHardDelete.
+        private IReadOnlyList<bool> permanentSides = Array.Empty<bool>(), unknownSides = Array.Empty<bool>();
+        // Both set by tests: the real confirmation box is modal.
         private Func<string, DialogResult>? confirm = null;
+        private Func<IWin32Window, string, string, MessageBoxButtons, MessageBoxIcon, MessageBoxDefaultButton, DialogResult>
+            showBox = MessageBox.Show;
         private readonly Label lblConflict;
         private readonly ThemedDropDown cbConflict;
         private readonly CheckBox chkCheckAccess;
@@ -101,7 +104,7 @@ namespace RcloneMount.UI
 
             Icon = AppIcon.Get();
             Text = existingJob is null ? "Transfer" : $"Transfer — {existingJob.Name}";
-            ClientSize = new Size(560, 587);
+            ClientSize = new Size(560, 595);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -221,12 +224,12 @@ namespace RcloneMount.UI
             {
                 UseMnemonic = false,
                 Text = filters.Summarise(),
-                Location = new Point(115, 377),
+                Location = new Point(115, 385),
                 Size = new Size(430, 18),
                 AutoEllipsis = true,
                 ForeColor = Theme.TextSecondary,
             };
-            btnFilters = new Button { Text = "Filters…", Location = new Point(16, 372), Size = new Size(90, 26) };
+            btnFilters = new Button { Text = "Filters…", Location = new Point(16, 380), Size = new Size(90, 26) };
             btnFilters.Click += (_, _) =>
             {
                 using var dlg = new FilterEditorDialog(filters);
@@ -237,18 +240,18 @@ namespace RcloneMount.UI
                 }
             };
 
-            lblBwLabel = new Label { Text = "Bandwidth:", Location = new Point(16, 410), AutoSize = true };
+            lblBwLabel = new Label { Text = "Bandwidth:", Location = new Point(16, 418), AutoSize = true };
             txtBwLimit = new TextBox
             {
-                Location = new Point(95, 407),
+                Location = new Point(95, 415),
                 Width = 130,
                 Text = existingJob?.BwLimit ?? "",
                 PlaceholderText = "e.g. 10M",
             };
-            lblScheduleLabel = new Label { Text = "Schedule:", Location = new Point(245, 410), AutoSize = true };
+            lblScheduleLabel = new Label { Text = "Schedule:", Location = new Point(245, 418), AutoSize = true };
             txtSchedule = new TextBox
             {
-                Location = new Point(315, 407),
+                Location = new Point(315, 415),
                 Width = 225,
                 Text = existingJob?.Schedule ?? "",
                 PlaceholderText = "daily 03:00 · mon,wed 21:30 · every 6h",
@@ -257,43 +260,43 @@ namespace RcloneMount.UI
                 "Local time: " + Schedule.Syntax + ". Leave empty to run manually only. The app must be running when the time arrives.");
             lblScheduleError = new Label
             {
-                // Full dialog width so the format list is never ellipsised; ends at y 443, where the Extra flags box starts.
-                Location = new Point(16, 430), Size = new Size(524, 13), AutoEllipsis = true, UseMnemonic = false,
+                // Full dialog width so the format list is never ellipsised; ends at y 451, where the Extra flags box starts.
+                Location = new Point(16, 438), Size = new Size(524, 13), AutoEllipsis = true, UseMnemonic = false,
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 7.5f),
             };
             txtSchedule.TextChanged += (_, _) => ShowScheduleError();
             FormClosed += (_, _) => scheduleTip.Dispose();
-            var lblExtraFlags = new Label { Text = "Extra rclone flags:", Location = new Point(16, 446), AutoSize = true };
+            var lblExtraFlags = new Label { Text = "Extra rclone flags:", Location = new Point(16, 454), AutoSize = true };
             txtExtraFlags = new TextBox
             {
-                Location = new Point(140, 443),
+                Location = new Point(140, 451),
                 Width = 400,
                 Text = existingJob?.ExtraFlags ?? "",
                 PlaceholderText = "e.g. --fast-list --transfers 8",
             };
 
             // Two lines per missing side; the ellipsis tooltip covers longer names.
-            lblMissingRemote = new Label { Location = new Point(16, 470), Size = new Size(524, 68), AutoEllipsis = true, UseMnemonic = false };
+            lblMissingRemote = new Label { Location = new Point(16, 478), Size = new Size(524, 68), AutoEllipsis = true, UseMnemonic = false };
 
             btnSave = new Button
             {
                 Text = existingJob is null ? "Save" : "Update",
-                Location = new Point(16, 542),
+                Location = new Point(16, 550),
                 Size = new Size(90, 30),
                 Visible = saveCallback is not null,
             };
             btnSave.Click += (_, _) => SaveJob();
-            btnStart = new Button { Text = "Start", Location = new Point(360, 542), Size = new Size(90, 30) };
+            btnStart = new Button { Text = "Start", Location = new Point(360, 550), Size = new Size(90, 30) };
             btnStart.Click += (_, _) => StartAndClose(resync: false);
             btnInitialise = new Button
             {
                 Text = "Initialise (resync)",
-                Location = new Point(225, 542),
+                Location = new Point(225, 550),
                 Size = new Size(130, 30),
                 Visible = false,
             };
             btnInitialise.Click += (_, _) => StartAndClose(resync: true);
-            btnCancel = new Button { Text = "Close", Location = new Point(460, 542), Size = new Size(90, 30) };
+            btnCancel = new Button { Text = "Close", Location = new Point(460, 550), Size = new Size(90, 30) };
             btnCancel.Click += (_, _) => Close();
             AcceptButton = btnStart;
 
@@ -357,6 +360,8 @@ namespace RcloneMount.UI
             var hardDelete = chkHardDelete.Checked;
             var source = ResolveRemoteName(cbSourceRemote);
             var dest = ResolveRemoteName(cbDestRemote);
+            // Asked while the list still has it: also true when a selected remote only wraps it.
+            var used = RcloneConfigService.WithDependents(remotes, name).Any(n => n == source || n == dest);
             if (source == name) source = seedSourceName = RcloneRemote.MarkDeleted(name);
             if (dest == name) dest = seedDestName = RcloneRemote.MarkDeleted(name);
             remotes = remotes.Where(r => r.Name != name).ToArray();
@@ -368,9 +373,11 @@ namespace RcloneMount.UI
                 drop.SelectedIndex = selected is null ? -1 : IndexOfRemote(selected);
             }
             SyncOptionVisibility();
-            // The drop-downs are refilled one at a time, and the half-filled state may have dropped the tick.
-            chkHardDelete.Checked = hardDelete && chkHardDelete.Enabled;
-            if (matched) savedInputs = InputSnapshot(); // list positions moved, the choices did not
+            // A tick must not pass to whatever replaces a deleted remote. Otherwise it stays: the drop-downs are
+            // refilled one at a time, and the half-filled state may have dropped it.
+            chkHardDelete.Checked = hardDelete && !used && chkHardDelete.Enabled;
+            // List positions moved, the choices did not, unless the tick went: that is an unsaved change.
+            if (matched) savedInputs = chkHardDelete.Checked == hardDelete ? InputSnapshot() : null;
         }
 
         // -1 (nothing selected) for a name that is not in the list: never substitute another remote.
@@ -496,11 +503,12 @@ namespace RcloneMount.UI
                     _ when !Picked(side) => $"Pick a {SideName(side)} remote to see whether this applies.",
                     // A flag covers its type on the whole run, and this part may be of that type.
                     _ => $"The type of \"{side.Remote}\" could not be determined"
-                        + (applied.Count > 0 ? ": its files may still be deleted for good." : "."),
+                        + (applied.Count > 0 ? ": if ticked, its files may also be deleted for good." : "."),
                 });
 
             permanentSides = sides.Where(s => s.Support == DeleteSupport.AlreadyPermanent || applied.Contains(s))
                 .Select(s => s.IsSource).Distinct().ToList();
+            unknownSides = sides.Where(s => s.Support == DeleteSupport.Unknown).Select(s => s.IsSource).Distinct().ToList();
             chkHardDelete.Visible = lblHardDelete.Visible = HardDeletePolicy.Applies(op);
             if (applied.Count == 0) chkHardDelete.Checked = false;
             chkHardDelete.Enabled = applied.Count > 0;
@@ -510,16 +518,24 @@ namespace RcloneMount.UI
             lblHardDelete.Text = chkHardDelete.AccessibleDescription = string.Join(" ", notes.Distinct());
         }
 
-        private string PermanentWarning(string sourceSpec, string destSpec) =>
-            $"Files deleted at {string.Join(" and ", permanentSides.Select(isSource => isSource ? sourceSpec : destSpec).Distinct())} cannot be recovered.";
+        // Only for a ticked box: a run then carries a flag, which may reach a part of unknown type.
+        private string PermanentWarning(string sourceSpec, string destSpec)
+        {
+            List<string> Places(IEnumerable<bool> sides) =>
+                sides.Select(isSource => isSource ? sourceSpec : destSpec).Distinct().ToList();
+            var gone = Places(permanentSides);
+            var maybe = Places(unknownSides).Except(gone).ToList(); // the stronger sentence covers a shared place
+            return $"Files deleted at {string.Join(" and ", gone)} cannot be recovered."
+                + (maybe.Count == 0 ? "" : $" Files at {string.Join(" and ", maybe)} may also be deleted for good.");
+        }
 
-        // Every Yes/No box here. The app can rename or delete a remote, or close this window, while one
-        // is up: a Yes given about what is no longer shown counts as No.
+        // Every Yes/No box here, each guarding a delete, so Enter answers No. The app can rename or delete a
+        // remote, or close this window, while one is up: a Yes about what is no longer shown counts as No.
         private bool Confirm(string message, string title)
         {
             var shown = (ResolveRemoteName(cbSourceRemote), ResolveRemoteName(cbDestRemote));
-            var answer = confirm?.Invoke(message)
-                ?? MessageBox.Show(this, message, title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            var answer = confirm?.Invoke(message) ?? showBox(this, message, title,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
             return answer == DialogResult.Yes && !IsDisposed
                 && shown == (ResolveRemoteName(cbSourceRemote), ResolveRemoteName(cbDestRemote));
         }

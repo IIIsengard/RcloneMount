@@ -369,7 +369,23 @@ public class HardDeleteTests
         public string Schedule { set => Of<TextBox>("txtSchedule").Text = value; }
         public int Op { set => Of<ThemedDropDown>("cbOp").SelectedIndex = value; }
         public int Dest { set => Of<ThemedDropDown>("cbDestRemote").SelectedIndex = value; }
-        public void Start() => typeof(TransferDialog).GetMethod("StartAndClose", Private)!.Invoke(Dialog, new object[] { false });
+        public void Start(bool resync = false) => typeof(TransferDialog).GetMethod("StartAndClose", Private)!.Invoke(Dialog, new object[] { resync });
+        public int Source { set => Of<ThemedDropDown>("cbSourceRemote").SelectedIndex = value; }
+        // The real box's arguments, answered No without showing it. The first line throws before anything
+        // can reach a real box.
+        public List<(MessageBoxButtons Buttons, MessageBoxDefaultButton Default)> CaptureRealBox()
+        {
+            var shown = new List<(MessageBoxButtons, MessageBoxDefaultButton)>();
+            Field("showBox").SetValue(Dialog, new Func<IWin32Window, string, string, MessageBoxButtons, MessageBoxIcon,
+                MessageBoxDefaultButton, DialogResult>((_, _, _, buttons, _, defaultButton) =>
+                {
+                    shown.Add((buttons, defaultButton));
+                    return DialogResult.No;
+                }));
+            Field("confirm").SetValue(Dialog, null);
+            return shown;
+        }
+        public Rectangle Bounds(string field) => Of<Control>(field).Bounds;
         public void Save() => typeof(TransferDialog).GetMethod("SaveJob", Private)!.Invoke(Dialog, null);
         public void Dispose() => Dialog.Dispose();
     }
@@ -417,7 +433,7 @@ public class HardDeleteTests
         Assert.False(window.Box.Enabled);
         Assert.False(window.Box.Checked);
         Assert.Contains(why, window.Note);
-        Assert.DoesNotContain("may still", window.Note); // no flag goes into such a run
+        Assert.DoesNotContain("may also", window.Note); // no flag goes into such a run
         Assert.Equal(window.Note, window.Box.AccessibleDescription);
 
         // Back on mega the choice is offered again, never made for the user.
@@ -437,18 +453,97 @@ public class HardDeleteTests
         Assert.Equal("Applies to Mega at the source. Dropbox has no permanent delete in rclone.", window.Note);
     });
 
-    // A part that cannot be determined may be the type the run's flag is for.
-    [Fact]
-    public void Window_UnknownPartBesideAFlag_SaysItMayStillBeDeletedForGood() => Sta(() =>
+    // A part that cannot be determined may be the type the run's flag is for. Unticked, no flag goes
+    // into the run, so the sentence has to be true then too.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Window_UnknownPartBesideAFlag_SaysTickingMayDeleteItForGood(bool ticked) => Sta(() =>
     {
-        using var window = new Window(WindowJob(dest: "un"), Remote("un", "union", "upstreams", "mg: db: ut:"),
+        using var window = new Window(WindowJob(dest: "un", hard: ticked), Remote("un", "union", "upstreams", "mg: db: ut:"),
             Remote("mg", "mega"), Remote("db", "dropbox"), Remote("ut", ""));
 
         Assert.True(window.Box.Enabled);
         Assert.StartsWith("Applies to Mega at the destination.", window.Note);
         Assert.Contains("Dropbox has no permanent delete in rclone.", window.Note);
-        Assert.Contains("The type of \"un\" could not be determined: its files may still be deleted for good.", window.Note);
+        Assert.Contains("The type of \"un\" could not be determined: if ticked, its files may also be deleted for good.", window.Note);
         Assert.DoesNotContain("normal", window.Note);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the scheduled save asks the same
+    public void Window_AnUnknownDeletingSide_IsNamedInTheConfirmation(bool save) => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Move", "ut", "mg"), Remote("ut", ""), Remote("mg", "mega"));
+        window.Schedule = "daily 03:00";
+
+        if (save) window.Save();
+        else window.Start();
+
+        Assert.Contains("Files deleted at mg:d cannot be recovered. Files at ut:s may also be deleted for good.",
+            Assert.Single(window.Asked));
+    });
+
+    // Without the tick no flag goes into the run, so there is nothing to warn about.
+    [Fact]
+    public void Window_AnUnknownDeletingSide_WithoutTheTick_IsNotWarnedAbout() => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Move", "ut", "mg", hard: false), Remote("ut", ""), Remote("mg", "mega"));
+
+        window.Start();
+
+        Assert.DoesNotContain("for good", Assert.Single(window.Asked));
+    });
+
+    // Enter must never confirm a delete.
+    [Theory]
+    [InlineData("Copy", true, false, false)]
+    [InlineData("Sync", false, false, false)]
+    [InlineData("Move", false, false, false)]
+    [InlineData("Bisync", false, true, false)]
+    [InlineData("Copy", true, false, true)]
+    public void Window_EveryDeleteQuestion_DefaultsToNo(string op, bool hard, bool resync, bool save) => Sta(() =>
+    {
+        using var window = new Window(WindowJob(op, hard: hard));
+        window.Schedule = "daily 03:00";
+        var shown = window.CaptureRealBox();
+
+        if (save) window.Save();
+        else window.Start(resync);
+
+        Assert.Equal((MessageBoxButtons.YesNo, MessageBoxDefaultButton.Button2), Assert.Single(shown));
+        Assert.Empty(window.Started);
+        Assert.Empty(window.Saved);
+    });
+
+    // A tick given for one remote must not pass to whatever is picked after it is deleted.
+    [Theory]
+    [InlineData("mg", "od")] // the other side still takes the option
+    [InlineData("cr", "od")] // "cr" wraps the deleted remote, so its name stays selected
+    public void Window_ForgettingARemoteTheJobUses_UnticksForGood(string source, string dest) => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Move", source, dest), Remote("mg", "mega"), Remote("od", "onedrive"),
+            Remote("cr", "crypt", "remote", "mg:x"));
+        Assert.True(window.Box.Checked);
+
+        window.Dialog.ForgetRemote("mg");
+
+        Assert.True(window.Box.Enabled); // OneDrive still takes it
+        Assert.False(window.Box.Checked);
+        window.Source = 1; // "od", now first in the list
+        Assert.False(window.Box.Checked);
+        window.Start();
+        Assert.False(Assert.Single(window.Started).Spec.HardDelete);
+        Assert.Equal("", window.Started[0].JobId);
+    });
+
+    [Fact]
+    public void Window_TheNote_StaysClearOfTheControlsBelow() => Sta(() =>
+    {
+        using var window = new Window();
+
+        Assert.True(window.Bounds("btnFilters").Top - window.Bounds("lblHardDelete").Bottom >= 8);
     });
 
     [Fact]
