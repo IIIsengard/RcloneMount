@@ -1405,6 +1405,21 @@ public class UiTextTests
         Assert.False(entries[1].DropDownItems[0].Enabled);
     });
 
+    // The app renamed the remote in its own config: a mount that reads another file keeps its name.
+    [Fact]
+    public void RenamingARemote_LeavesAMountThatNamesAnotherConfig() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("new"));
+        var plain = new Mount { RemoteName = "old", DriveLetter = "X:" };
+        var own = new Mount { RemoteName = "old", DriveLetter = "Y:", ExtraFlags = "--config other.conf" };
+        ((List<Mount>)Get(form, "mounts")!).AddRange(new[] { plain, own });
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>()); // read by the save
+
+        Call(form, "ApplyRemoteRenameAsync", "old", "new");
+
+        Assert.Equal(("new", "old"), (plain.RemoteName, own.RemoteName));
+    });
+
     // Nothing is preselected for a lost remote; one that rclone can find stays selected.
     [Theory]
     [InlineData("gone", "", false)]

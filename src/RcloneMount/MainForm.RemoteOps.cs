@@ -357,7 +357,7 @@ namespace RcloneMount
             List<Mount> mountsToRemount = new();
             if (renamed)
             {
-                var affected = mounts.Where(m => string.Equals(m.RemoteName, oldName, StringComparison.Ordinal)).ToList();
+                var affected = MountsToRename(oldName);
                 var running = affected.Where(m => mountService is not null && mountService.IsMounted(m)).ToList();
                 if (running.Count > 0)
                 {
@@ -468,7 +468,7 @@ namespace RcloneMount
         {
             // Jobs, runs and windows whose --config names another file keep their names: nothing changed there.
             var changed = RepointJobs(oldName, newName, job => !UsesOtherConfig(FlagsOf(job))).Count > 0;
-            foreach (var m in mounts.Where(m => m.RemoteName == oldName))
+            foreach (var m in MountsToRename(oldName))
             {
                 m.RemoteName = newName;
                 changed = true;
@@ -482,6 +482,11 @@ namespace RcloneMount
             if (changed)
                 await SaveSettingsAsync();
         }
+
+        // Like jobs: a mount whose --config names another file keeps its name, nothing changed there.
+        private List<Mount> MountsToRename(string oldName) => mounts
+            .Where(m => m.RemoteName == oldName && !UsesOtherConfig(RcloneMountService.SplitFlags(m.ExtraFlags ?? "")))
+            .ToList();
 
         // Renames a remote in the saved jobs (those `which` accepts); returns the jobs that used it.
         private List<TransferJob> RepointJobs(string oldName, string newName, Func<TransferJob, bool>? which = null)
