@@ -1418,6 +1418,47 @@ public class UiTextTests
         finally { SettingsService.SetRcloneExePath(null); }
     });
 
+    // A run with a flag in it may delete for good on a part whose type is unknown: it may be that type.
+    [Theory]
+    [InlineData("mg: ut:", "un (type could not be determined); files on that service may still be deleted for good.")]
+    [InlineData("mg: db: ut:", "un (dropbox), un (type could not be determined); files on un (dropbox) are deleted the normal way; "
+        + "files on un (type could not be determined) may still be deleted for good.")]
+    public void PreRunCheck_WithAFlagAndAnUnknownPart_SaysItMayStillBeDeleted(string upstreams, string rest) => Sta(() =>
+    {
+        var (form, log) = RemoteShell($"{{\"un\":{{\"type\":\"union\",\"upstreams\":\"{upstreams}\"}},"
+            + "\"mg\":{\"type\":\"mega\"},\"db\":{\"type\":\"dropbox\"},\"ut\":{\"type\":\"\"}}");
+
+        var run = CheckedRun(form, HardSync("un"));
+
+        Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to " + rest, Assert.Single(NotApplied(log)));
+    });
+
+    // The window follows the run: no flag for a --config while rclone's path is unknown. It redraws on
+    // every keystroke, so it must not start a rclone that has failed to answer again.
+    [Fact]
+    public void TransferDialog_WithTheConfigPathUnknown_OffersNoPermanentDelete_AndAsksRcloneOnce() => Sta(() =>
+    {
+        var exe = FakeRclone("", "");
+        File.WriteAllText(exe, "@echo off\r\necho %*>>\"%~dp0calls.log\"\r\nexit /b 1\r\n");
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            using var dialog = new TransferDialog(new[] { new RcloneRemote { Name = "mg", Type = "mega" } }, null, "", "");
+            var text = (TextBox)Of(dialog, "txtExtraFlags");
+            var box = (CheckBox)Of(dialog, "chkHardDelete");
+            Assert.True(box.Enabled);
+
+            text.Text = "--config \"" + SettingsService.DefaultRcloneConfigPath + "\"";
+            text.Text += " --fast-list";
+            text.Text += " --transfers 8";
+
+            Assert.False(box.Enabled);
+            Assert.Single(File.ReadAllLines(Path.Combine(Path.GetDirectoryName(exe)!, "calls.log")));
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
     // A remote gone from the list, or only similar to one in it, changes no mount: it is said once each time.
     [Fact]
     public void MountsOfAMissingRemote_AreKept_AndReportedOncePerDisappearance() => Sta(() =>
@@ -1864,7 +1905,7 @@ public class UiTextTests
         Assert.All(labels, l => Assert.False(l.UseMnemonic, l.Text));
     }
 
-    private static void Sta(Action body)
+    internal static void Sta(Action body)
     {
         Exception? failure = null;
         var thread = new Thread(() =>

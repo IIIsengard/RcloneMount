@@ -49,6 +49,15 @@ namespace RcloneMount.Services
         internal static IReadOnlyList<string> Args(IReadOnlyList<DeleteSide> sides) =>
             sides.Where(s => s.Support == DeleteSupport.Option).Select(s => Flags[s.Type!]).Distinct().ToList();
 
+        // Typed flags follow the job's on the command line and the last one wins: does one undo this type's flag?
+        internal static bool TurnedOff(string type, IEnumerable<string> typed)
+        {
+            var name = Flags[type].Split('=')[0];
+            if (typed.LastOrDefault(f => f.Split('=')[0] == name) is not { } last) return false;
+            var on = !(last.Split('=', 2) is [_, "0" or "f" or "F" or "false" or "FALSE" or "False"]);
+            return on == name.EndsWith("-use-trash", StringComparison.Ordinal); // trash on, or hard delete off
+        }
+
         private static DeleteSupport SupportFor(string? type) => type switch
         {
             null => DeleteSupport.Unknown,

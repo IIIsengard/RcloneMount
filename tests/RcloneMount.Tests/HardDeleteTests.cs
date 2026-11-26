@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 using RcloneMount.Models;
 using RcloneMount.Services;
+using RcloneMount.UI;
+using static RcloneMount.Tests.UiTextTests;
 
 namespace RcloneMount.Tests;
 
@@ -276,6 +279,31 @@ public class HardDeleteTests
         if (!succeeds) Assert.Contains("unknown flag: --no-such-flag", result.StderrTail);
     }
 
+    // The app puts the job's flags before the typed ones, so what the user typed wins.
+    [Fact]
+    public async Task RunAsync_ATypedFlagBeatsHardDeleteArgs()
+    {
+        if (RealRclone.Exe is not { } exe) return;
+        var root = Directory.CreateTempSubdirectory("rm-hard-delete-typed-").FullName;
+        var src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
+        var dst = Directory.CreateDirectory(Path.Combine(root, "dst")).FullName;
+        File.WriteAllText(Path.Combine(src, "a.txt"), "a");
+        var conf = Path.Combine(root, "rclone.conf");
+        File.WriteAllText(conf, "");
+        var spec = new JobSpec
+        {
+            Operation = TransferOperation.Copy, SourcePath = src, DestPath = dst,
+            HardDeleteArgs = new[] { "--dry-run" },
+            ExtraArgs = new[] { "--config", conf, "--dry-run=false" },
+        };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+
+        var result = await new RcloneJobService(exe).RunAsync(spec, new Progress<JobProgress>(), timeout.Token);
+
+        Assert.True(result.ExitCode == 0, result.StderrTail);
+        Assert.True(File.Exists(Path.Combine(dst, "a.txt")), "the typed --dry-run=false did not win");
+    }
+
     [Fact]
     public async Task RealRclone_AcceptsEveryFlag()
     {
@@ -299,4 +327,361 @@ public class HardDeleteTests
             Assert.True(process.ExitCode == 0, $"{flag}: {errors}");
         }
     }
+
+    // The transfer window. Its drop-downs hold "(Local disk)" first, then these in order.
+    private const int Local = 0, Mg = 1, Db = 2, Sf = 3;
+    private const int SyncOp = 1, CheckOp = 3, CryptCheckOp = 4, BisyncOp = 5;
+
+    private static RcloneRemote[] WindowRemotes() => new[] { Remote("mg", "mega"), Remote("db", "dropbox"), Remote("sf", "sftp") };
+
+    private sealed class Window : IDisposable
+    {
+        private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        public readonly List<(JobSpec Spec, string JobId)> Started = new();
+        public readonly List<TransferJob> Saved = new();
+        public readonly List<string> Asked = new();
+        public DialogResult Answer = DialogResult.Yes;
+        public Action? WhileAsking;
+        public readonly TransferDialog Dialog;
+
+        public Window(TransferJob? job = null, params RcloneRemote[] remotes)
+        {
+            Dialog = new TransferDialog(remotes.Length > 0 ? remotes : WindowRemotes(),
+                (spec, _, id) => Started.Add((spec, id)), job?.SourceRemote ?? "", job?.SourcePath ?? @"C:\a",
+                saveCallback: Saved.Add, existingJob: job);
+            // Before anything can ask: a real message box would wait for ever.
+            Field("confirm").SetValue(Dialog, new Func<string, DialogResult>(message =>
+            {
+                Asked.Add(message);
+                WhileAsking?.Invoke();
+                return Answer;
+            }));
+        }
+
+        private static FieldInfo Field(string name) => typeof(TransferDialog).GetField(name, Private)
+            ?? throw new MissingFieldException(nameof(TransferDialog), name);
+        private T Of<T>(string field) => (T)Field(field).GetValue(Dialog)!;
+
+        public CheckBox Box => Of<CheckBox>("chkHardDelete");
+        public string Note => Of<Label>("lblHardDelete").Text;
+        public bool DryRun { set => Of<CheckBox>("chkDryRun").Checked = value; }
+        public string Extra { set => Of<TextBox>("txtExtraFlags").Text = value; }
+        public string Schedule { set => Of<TextBox>("txtSchedule").Text = value; }
+        public int Op { set => Of<ThemedDropDown>("cbOp").SelectedIndex = value; }
+        public int Dest { set => Of<ThemedDropDown>("cbDestRemote").SelectedIndex = value; }
+        public void Start() => typeof(TransferDialog).GetMethod("StartAndClose", Private)!.Invoke(Dialog, new object[] { false });
+        public void Save() => typeof(TransferDialog).GetMethod("SaveJob", Private)!.Invoke(Dialog, null);
+        public void Dispose() => Dialog.Dispose();
+    }
+
+    private static TransferJob WindowJob(string op = "Copy", string source = "", string dest = "mg", bool hard = true) => new()
+    {
+        Id = "a", Name = "nightly", Operation = op, SourceRemote = source, SourcePath = source.Length == 0 ? @"C:\a" : "s",
+        DestRemote = dest, DestPath = "d", DryRun = false, HardDelete = hard,
+    };
+
+    [Fact]
+    public void Window_NewJob_IsUntickedAndEnabledForMega() => Sta(() =>
+    {
+        using var window = new Window();
+
+        Assert.Equal("Delete permanently (skip the recycle bin)", window.Box.Text);
+        Assert.False(window.Box.Checked);
+        Assert.True(window.Box.Enabled);
+        Assert.Equal("Applies to Mega at the destination.", window.Note);
+        Assert.Equal(window.Note, window.Box.AccessibleDescription);
+    });
+
+    [Fact]
+    public void Window_SavedChoice_IsTicked() => Sta(() =>
+    {
+        using var window = new Window(WindowJob());
+
+        Assert.True(window.Box.Checked);
+        Assert.True(window.Box.Enabled);
+    });
+
+    [Theory]
+    [InlineData(Db, "", "Dropbox has no permanent delete in rclone.")]
+    [InlineData(Sf, "", "SSH/SFTP already deletes permanently.")]
+    [InlineData(Local, "", "Local disk already deletes permanently.")]
+    [InlineData(Mg, "--config other.conf", "The type of \"mg\" could not be determined.")]
+    [InlineData(Mg, "--config=", "--config")]
+    public void Window_WithNothingToApplyItTo_UnticksDisablesAndSaysWhy(int dest, string extra, string why) => Sta(() =>
+    {
+        using var window = new Window(WindowJob());
+
+        window.Dest = dest;
+        window.Extra = extra;
+
+        Assert.False(window.Box.Enabled);
+        Assert.False(window.Box.Checked);
+        Assert.Contains(why, window.Note);
+        Assert.DoesNotContain("may still", window.Note); // no flag goes into such a run
+        Assert.Equal(window.Note, window.Box.AccessibleDescription);
+
+        // Back on mega the choice is offered again, never made for the user.
+        window.Dest = Mg;
+        window.Extra = "";
+        Assert.True(window.Box.Enabled);
+        Assert.False(window.Box.Checked);
+    });
+
+    [Fact]
+    public void Window_MoveFromMegaToDropbox_NamesBoth() => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Move", "mg", "db"));
+
+        Assert.True(window.Box.Enabled);
+        Assert.True(window.Box.Checked);
+        Assert.Equal("Applies to Mega at the source. Dropbox has no permanent delete in rclone.", window.Note);
+    });
+
+    // A part that cannot be determined may be the type the run's flag is for.
+    [Fact]
+    public void Window_UnknownPartBesideAFlag_SaysItMayStillBeDeletedForGood() => Sta(() =>
+    {
+        using var window = new Window(WindowJob(dest: "un"), Remote("un", "union", "upstreams", "mg: db: ut:"),
+            Remote("mg", "mega"), Remote("db", "dropbox"), Remote("ut", ""));
+
+        Assert.True(window.Box.Enabled);
+        Assert.StartsWith("Applies to Mega at the destination.", window.Note);
+        Assert.Contains("Dropbox has no permanent delete in rclone.", window.Note);
+        Assert.Contains("The type of \"un\" could not be determined: its files may still be deleted for good.", window.Note);
+        Assert.DoesNotContain("normal", window.Note);
+    });
+
+    [Fact]
+    public void Window_ServicesOnBothSides_AreNamedOnce() => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Move", "un", "un"), Remote("un", "union", "upstreams", "mg: od:"),
+            Remote("mg", "mega"), Remote("od", "drive"));
+
+        Assert.Equal("Applies to Mega, Google Drive at the source and the destination.", window.Note);
+    });
+
+    // Typed flags come after the box's and win.
+    [Theory]
+    [InlineData("mega", "--mega-hard-delete=false", false)]
+    [InlineData("mega", "--mega-hard-delete=0", false)]
+    [InlineData("mega", "--mega-hard-delete=false --mega-hard-delete", true)] // the last one counts
+    [InlineData("mega", "--mega-hard-delete=true", true)]
+    [InlineData("drive", "--drive-use-trash", false)]
+    [InlineData("drive", "--drive-use-trash=true", false)]
+    [InlineData("drive", "--drive-use-trash=false", true)]
+    public void Window_ATypedFlagThatTurnsItOff_IsNotClaimed(string type, string extra, bool applies) => Sta(() =>
+    {
+        using var window = new Window(WindowJob(dest: "rem"), Remote("rem", type));
+
+        window.Extra = extra;
+
+        Assert.Equal(applies, window.Box.Enabled);
+        Assert.Equal(applies, window.Box.Checked);
+        Assert.Equal(applies, window.Note.StartsWith("Applies to "));
+        if (!applies) Assert.Contains("Extra rclone flags", window.Note);
+    });
+
+    [Fact]
+    public void Window_MissingRemote_IsNotTakenForLocalDisk() => Sta(() =>
+    {
+        using var window = new Window(WindowJob(dest: "gone"));
+
+        Assert.False(window.Box.Enabled);
+        Assert.False(window.Box.Checked);
+        Assert.Equal("Pick a destination remote to see whether this applies.", window.Note);
+    });
+
+    // The saved job says permanent, the window cannot: its run is not the saved job's.
+    [Fact]
+    public void Window_SavedChoiceItCannotKeep_IsAnUnsavedChange() => Sta(() =>
+    {
+        using var window = new Window(WindowJob(dest: "db"));
+
+        window.Start();
+
+        Assert.False(Assert.Single(window.Started).Spec.HardDelete);
+        Assert.Equal("", window.Started[0].JobId);
+    });
+
+    [Theory]
+    [InlineData(CheckOp)]
+    [InlineData(CryptCheckOp)]
+    [InlineData(BisyncOp)]
+    public void Window_OperationsThatTakeNoFlag_NeverCarryTheChoice(int op) => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Sync"));
+        window.Op = op;
+
+        window.Save();
+        window.Start();
+
+        Assert.False(window.Box.Checked);
+        Assert.False(Assert.Single(window.Saved).HardDelete);
+        Assert.False(Assert.Single(window.Started).Spec.HardDelete);
+        Assert.Empty(window.Asked);
+    });
+
+    [Theory]
+    [InlineData("Copy", DialogResult.Yes)]
+    [InlineData("Copy", DialogResult.No)]
+    [InlineData("Sync", DialogResult.Yes)]
+    [InlineData("Sync", DialogResult.No)]
+    [InlineData("Move", DialogResult.Yes)]
+    [InlineData("Move", DialogResult.No)]
+    public void Window_RealStart_AsksOnce(string op, DialogResult answer) => Sta(() =>
+    {
+        using var window = new Window(WindowJob(op, source: "db")) { Answer = answer };
+
+        window.Start();
+
+        var asked = Assert.Single(window.Asked);
+        // Move deletes at the source too, but Dropbox has no permanent delete: only mega is named.
+        Assert.Contains("Files deleted at mg:d cannot be recovered.", asked);
+        Assert.EndsWith("Continue?", asked);
+        if (op != "Copy") Assert.Contains($"{op} will DELETE files", asked);
+        else Assert.DoesNotContain("DELETE", asked);
+        if (answer == DialogResult.Yes) Assert.True(Assert.Single(window.Started).Spec.HardDelete);
+        else Assert.Empty(window.Started);
+    });
+
+    // sftp deletes for good anyway, so it is named with the service the box is for.
+    [Fact]
+    public void Window_RealMove_NamesEveryPlaceThatDeletesForGood() => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Move", "sf", "mg"));
+
+        window.Start();
+
+        Assert.Contains("Files deleted at sf:s and mg:d cannot be recovered.", Assert.Single(window.Asked));
+    });
+
+    [Fact]
+    public void Window_RealCopyWithoutTheChoice_AsksNothing() => Sta(() =>
+    {
+        using var window = new Window(WindowJob(hard: false));
+
+        window.Start();
+
+        Assert.Empty(window.Asked);
+        Assert.False(Assert.Single(window.Started).Spec.HardDelete);
+    });
+
+    [Theory]
+    [InlineData("Copy")]
+    [InlineData("Sync")]
+    [InlineData("Move")]
+    public void Window_DryRunStart_AsksNothing(string op) => Sta(() =>
+    {
+        using var window = new Window(WindowJob(op)) { Answer = DialogResult.No };
+        window.DryRun = true;
+
+        window.Start();
+
+        Assert.Empty(window.Asked);
+        Assert.True(Assert.Single(window.Started).Spec.HardDelete);
+    });
+
+    [Theory]
+    [InlineData(DialogResult.Yes)]
+    [InlineData(DialogResult.No)]
+    public void Window_SaveWithASchedule_Asks(DialogResult answer) => Sta(() =>
+    {
+        using var window = new Window(WindowJob()) { Answer = answer };
+        window.DryRun = true; // scheduled runs ask nothing, so saving asks whatever this run would be
+        window.Schedule = "daily 03:00";
+
+        window.Save();
+
+        Assert.Contains("Files deleted at mg:d cannot be recovered.", Assert.Single(window.Asked));
+        if (answer == DialogResult.Yes) Assert.True(Assert.Single(window.Saved).HardDelete);
+        else Assert.Empty(window.Saved);
+    });
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("   ", true)]
+    [InlineData("daily 03:00", false)]
+    public void Window_SaveWithoutScheduleOrChoice_AsksNothing(string schedule, bool hard) => Sta(() =>
+    {
+        using var window = new Window(WindowJob(hard: hard)) { Answer = DialogResult.No };
+        window.Schedule = schedule;
+
+        window.Save();
+
+        Assert.Empty(window.Asked);
+        Assert.Equal(hard, Assert.Single(window.Saved).HardDelete);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Window_TickingOrUnticking_IsAnUnsavedChange(bool saved) => Sta(() =>
+    {
+        using var window = new Window(WindowJob(hard: saved));
+        window.DryRun = true;
+        window.Save(); // the dry-run tick is saved, so only the box differs below
+
+        window.Box.Checked = !saved;
+        window.Start();
+
+        Assert.Equal("", Assert.Single(window.Started).JobId);
+    });
+
+    [Fact]
+    public void Window_RenamingARemoteUnderAWrapper_KeepsTheTick() => Sta(() =>
+    {
+        var remotes = new[] { Remote("cr", "crypt", "remote", "mg:secret"), Remote("mg", "mega") };
+        using var window = new Window(WindowJob(dest: "cr"), remotes);
+
+        window.Dialog.RenameRemote("mg", "mega2");
+        window.Op = SyncOp;
+
+        Assert.True(window.Box.Enabled);
+        Assert.True(window.Box.Checked);
+        Assert.Equal("mg:secret", remotes[0].Parameters["remote"]); // the main window's list is not the dialog's to edit
+    });
+
+    // The drop-downs are rebuilt one at a time; the half-rebuilt state must not drop the tick.
+    [Fact]
+    public void Window_ForgettingAnUnusedRemote_KeepsTheTick() => Sta(() =>
+    {
+        using var window = new Window(WindowJob("Copy", "db", "mg"),
+            Remote("xx", "box"), Remote("mg", "mega"), Remote("db", "dropbox"));
+
+        window.Dialog.ForgetRemote("xx");
+
+        Assert.True(window.Box.Enabled);
+        Assert.True(window.Box.Checked);
+        window.Start();
+        Assert.Equal("a", Assert.Single(window.Started).JobId);
+    });
+
+    // The app can delete a remote while the box is up: the answer was about the window as it was.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Window_RemoteDeletedWhileAsking_DoesNothing(bool save) => Sta(() =>
+    {
+        using var window = new Window(WindowJob());
+        window.Schedule = "daily 03:00";
+        window.WhileAsking = () => window.Dialog.ForgetRemote("mg");
+
+        if (save) window.Save();
+        else window.Start();
+
+        Assert.Single(window.Asked);
+        Assert.Empty(window.Saved);
+        Assert.Empty(window.Started);
+    });
+
+    [Fact]
+    public void Window_ForgettingTheRemoteItAppliesTo_Unticks() => Sta(() =>
+    {
+        using var window = new Window(WindowJob());
+
+        window.Dialog.ForgetRemote("mg");
+
+        Assert.False(window.Box.Enabled);
+        Assert.False(window.Box.Checked);
+    });
 }

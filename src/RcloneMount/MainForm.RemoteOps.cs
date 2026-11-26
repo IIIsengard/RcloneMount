@@ -597,6 +597,13 @@ namespace RcloneMount
             }
         }
 
+        // Where permanent delete is concerned the app's list says nothing about a run with another --config, or
+        // with any --config while rclone has not said where its own is. Asked on each keystroke in the
+        // transfer window, so it never starts an rclone that has failed to answer.
+        internal static bool UsesUncheckableConfig(IReadOnlyCollection<string> flags) =>
+            UsesOtherConfig(flags, askAgain: false)
+                || (RcloneRemote.ConfigFlag(flags) is not null && SettingsService.RcloneConfigPathUnknown);
+
         private static IEnumerable<string> FlagsOf(TransferJob job) => RcloneMountService.SplitFlags(job.ExtraFlags ?? "");
 
         // For remotes renamed or deleted outside the app: jobs naming one that `read` no longer has are
@@ -642,16 +649,22 @@ namespace RcloneMount
             var spec = run.Spec;
             if (!spec.HardDelete) return;
             var sides = HardDeletePolicy.Sides(spec.Operation, spec.SourceRemote, spec.DestRemote, read, spec.ExtraArgs,
-                // While rclone has not said where its config is, a --config cannot be matched against it.
-                UsesOtherConfig(spec.ExtraArgs)
-                    || (RcloneRemote.ConfigFlag(spec.ExtraArgs) is not null && SettingsService.RcloneConfigPathUnknown));
-            run.Spec = spec with { HardDeleteArgs = HardDeletePolicy.Args(sides) };
+                UsesUncheckableConfig(spec.ExtraArgs));
+            var args = HardDeletePolicy.Args(sides);
+            run.Spec = spec with { HardDeleteArgs = args };
             // Per service, not per side: one part of a union can get a flag while another cannot.
+            // A flag covers its type on the whole run, and a part of unknown type may be of that type.
             var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown)
-                .Select(s => $"{s.Remote} ({s.Type ?? "type could not be determined"})").Distinct().ToList();
-            if (missed.Count > 0)
-                activityLog.Warn($"'{run.DisplayName}': permanent delete not applied to {string.Join(", ", missed)}; "
-                    + $"files on {(missed.Count == 1 ? "that service" : "those services")} are deleted the normal way.");
+                .Select(s => (Name: $"{s.Remote} ({s.Type ?? "type could not be determined"})",
+                    MayDelete: s.Type is null && args.Count > 0))
+                .Distinct().ToList();
+            if (missed.Count == 0) return;
+            var fates = missed.GroupBy(m => m.MayDelete, m => m.Name).Select(g =>
+                (Names: string.Join(", ", g), Fate: g.Key ? "may still be deleted for good" : "are deleted the normal way")).ToList();
+            var files = fates.Count > 1 ? string.Join("; ", fates.Select(f => $"files on {f.Names} {f.Fate}"))
+                : $"files on {(missed.Count == 1 ? "that service" : "those services")} {fates[0].Fate}";
+            activityLog.Warn($"'{run.DisplayName}': permanent delete not applied to "
+                + $"{string.Join(", ", missed.Select(m => m.Name))}; {files}.");
         }
 
         // Called by the queue just before rclone starts, so a change made since the last Refresh is caught.
