@@ -36,6 +36,8 @@ namespace RcloneMount
                 if (!ResolveDriveLetterForMount(m, out var chosen, out var wasFallback))
                 {
                     failed.Add($"{m.RemoteName} → {requestedLetter} (no free drive letter)");
+                    m.MountFailed = true;
+                    RefreshMountList();
                     continue;
                 }
 
@@ -65,6 +67,7 @@ namespace RcloneMount
                 {
                     SetStatusError($"Auto-mount of {m.RemoteName} on {m.DriveLetter} failed.", ex);
                     failed.Add($"{m.RemoteName} → {m.DriveLetter}");
+                    RefreshMountList();
                 }
             }
 

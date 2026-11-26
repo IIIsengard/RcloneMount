@@ -209,7 +209,8 @@ namespace RcloneMount.UI
         private void Describe()
         {
             var uploads = uploadsPending > 0 ? FormatUploadsPending(uploadsPending) : null;
-            AccessibleDescription = Problem is null ? uploads : uploads is null ? Problem : $"{Problem} {uploads}";
+            var why = Problem ?? (Pill().Label == "Failed" ? "Auto-mount failed." : null);
+            AccessibleDescription = why is null ? uploads : uploads is null ? why : $"{why} {uploads}";
         }
 
         private static string FormatUploadsPending(int n) => n == 1 ? "1 upload pending" : $"{n} uploads pending";
@@ -399,20 +400,25 @@ namespace RcloneMount.UI
         internal static int HeightFor(int titleLine, int metaLine) =>
             Math.Max(RowHeight, 12 + Math.Max(20, titleLine) + Math.Max(metaLine + 9, 2 * metaLine));
 
-        private void DrawPill(Graphics g, Rectangle rect)
-        {
+        // The status pill's text and colours.
+        internal (string Label, Color Color, Color Tint) Pill() =>
             // Pill label folds in AutoMount for the two states where it's meaningful.
             // "Auto-mounted" = currently mounted AND set to auto-mount on startup.
             // "Auto"         = idle right now but will auto-mount when possible.
             // External/Detached ignore automount — they're error states.
-            var (label, color, tint) = Status switch
+            Status switch
             {
                 MountRowStatus.Mounted  => (Mount.AutoMount ? "Auto-mounted" : "Mounted", Theme.Good, Theme.GoodTint),
                 MountRowStatus.External => ("External", Theme.Warn, Theme.WarnTint),
                 MountRowStatus.Detached => ("Detached", Theme.Warn, Theme.WarnTint),
                 _ when Problem is not null => ("Blocked", Theme.Warn, Theme.WarnTint),
+                _ when Mount.AutoMount && Mount.MountFailed => ("Failed", Theme.Critical, Theme.CriticalTint),
                 _                       => (Mount.AutoMount ? "Auto"     : "Stopped",     Theme.Idle, Theme.IdleTint),
             };
+
+        private void DrawPill(Graphics g, Rectangle rect)
+        {
+            var (label, color, tint) = Pill();
 
             using (var bg = new SolidBrush(tint))
             using (var path = Drawing.RoundedRect(rect, rect.Height / 2))

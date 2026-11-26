@@ -214,6 +214,29 @@ public class CliMountTests
             Assert.Equal(status, string.Join("|", rig.Logged.Select(e => e.Message)));
         });
 
+    // rclone that starts and then dies is a failed auto-mount too; an unmount or a clean exit is not.
+    [Theory]
+    [InlineData(1, false, true)]
+    [InlineData(0, false, false)]
+    [InlineData(1, true, false)]
+    public void UnexpectedExit_MarksTheMountFailed(int exitCode, bool intentional, bool failed)
+    {
+        var mount = new Mount { RemoteName = "r", DriveLetter = "C:", AutoMount = true };
+        WithUiThread(mount, (form, rig, pump) =>
+        {
+            Field("lblStatus").SetValue(form, new Label());
+            try
+            {
+                Invoke<object>(form, "MountService_MountExited", rig.Service,
+                    new MountExitedEventArgs(mount.Id, exitCode, Array.Empty<string>(), intentional));
+                Application.DoEvents();
+
+                Assert.Equal(failed, mount.MountFailed);
+            }
+            finally { Invoke<object>(form, "CancelAllRetries"); }
+        });
+    }
+
     // Asking for a mount means "I want it up", also when it cannot start right now.
     [Theory]
     [InlineData("MountAsync")]

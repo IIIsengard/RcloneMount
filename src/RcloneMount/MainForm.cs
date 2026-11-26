@@ -771,6 +771,7 @@ namespace RcloneMount
                 if (e.WasIntentional || e.ExitCode == 0 || mount.UnmountedByUser)
                     return;
 
+                mount.MountFailed = true; // painted by the refresh queued above
                 if (mount.AutoMount)
                 {
                     Notify("Mount dropped",

@@ -19,6 +19,9 @@ namespace RcloneMount.Models
         public bool AutoMount { get; set; }
         // The user unmounted it: nothing automatic mounts it again this session, until they ask to mount it.
         [JsonIgnore] public bool UnmountedByUser { get; set; }
+        // The last start failed, or rclone exited by itself: an idle auto-mount shows "Failed" until it is
+        // started again or the user unmounts or edits it.
+        [JsonIgnore] public bool MountFailed { get; set; }
 
         // A copy to save with another letter, leaving the live object alone.
         public Mount WithDriveLetter(string letter)

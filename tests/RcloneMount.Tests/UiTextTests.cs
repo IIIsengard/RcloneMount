@@ -1523,6 +1523,59 @@ public class UiTextTests
         Assert.All(Rows(), r => Assert.Null(r.Problem));
     });
 
+    // A drive whose auto-mount failed must not look like one that is merely waiting.
+    [Fact]
+    public void FailedAutoMount_ShowsFailed_UntilAStartWorksOrTheUserUnmounts() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("work"));
+        var used = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        var mount = new Mount { RemoteName = "work", DriveLetter = "ZYXWVUTSRQ".First(c => !used.Contains(c)) + ":", AutoMount = true };
+        ((List<Mount>)Get(form, "mounts")!).Add(mount);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "work", Type = "local" } });
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        Set(form, "winFspInfo", RuntimeHelpers.GetUninitializedObject(Field("winFspInfo").FieldType));
+        using var broken = new RcloneMountService("no-rclone.exe");
+        Set(form, "mountService", broken);
+        Set(form, "selectedRemoteName", "work");
+        MountRow Row()
+        {
+            Call(form, "DoRefreshMountList");
+            return Assert.Single(((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>());
+        }
+        Assert.Equal("Auto", Row().Pill().Label);
+
+        Call(form, "AutoMountOnStartupAsync");
+
+        Assert.Contains(log, e => e.Level == ActivityLevel.Error && e.Message.StartsWith("Auto-mount of work"));
+        var failed = Row();
+        Assert.Equal(("Failed", Theme.Critical, Theme.CriticalTint), failed.Pill());
+        Assert.Equal("Auto-mount failed.", failed.AccessibleDescription);
+
+        Call(form, "KeepUnmounted", mount);
+        Assert.Equal("Auto", Row().Pill().Label);
+        Assert.Null(Row().AccessibleDescription);
+
+        mount.MountFailed = true;
+        using var working = new RcloneMountService(FakeRclone("", ""));
+        Set(form, "mountService", working);
+        Call(form, "StartRcloneAsync", mount);
+        Assert.False(mount.MountFailed);
+    });
+
+    [Theory]
+    [InlineData(true, MountRowStatus.Stopped, "Failed")]
+    [InlineData(false, MountRowStatus.Stopped, "Stopped")] // nothing was automatic about it
+    [InlineData(true, MountRowStatus.Mounted, "Auto-mounted")]
+    [InlineData(true, MountRowStatus.External, "External")]
+    public void FailedPill_IsOnlyForAnIdleAutoMount(bool autoMount, MountRowStatus status, string pill) => Sta(() =>
+    {
+        using var row = new MountRow();
+        row.Bind(new Mount { AutoMount = autoMount, MountFailed = true }, status);
+
+        Assert.Equal(pill, row.Pill().Label);
+    });
+
     // The rows stay when there is no list to judge by, without blaming the mounts.
     [Fact]
     public void MountsHaveRows_WithoutAnyRemote() => Sta(() =>

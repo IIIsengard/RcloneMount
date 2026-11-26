@@ -47,6 +47,7 @@ namespace RcloneMount
                 selected.VfsCacheMaxSize = dlg.Result.VfsCacheMaxSize;
                 selected.VfsCacheMinFreeSpace = dlg.Result.VfsCacheMinFreeSpace;
                 selected.AutoMount = dlg.Result.AutoMount;
+                selected.MountFailed = false; // that was the old settings
 
                 if (!selected.AutoMount) CancelRetry(selected.Id);
 
@@ -173,9 +174,11 @@ namespace RcloneMount
             {
                 if (MountStartError(m) is { } why) throw new InvalidOperationException(why);
                 await mountService!.MountAsync(m);
+                m.MountFailed = false;
             }
             catch
             {
+                m.MountFailed = true;
                 RestoreConfiguredDriveLetter(m);
                 throw;
             }
@@ -421,6 +424,7 @@ namespace RcloneMount
         private void KeepUnmounted(Mount m)
         {
             m.UnmountedByUser = true;
+            m.MountFailed = false;
             CancelRetry(m.Id);
         }
 
@@ -461,7 +465,12 @@ namespace RcloneMount
                 {
                     // Resolve on every attempt: what was taken last try may be free now,
                     // and vice-versa. Bail this attempt (not the loop) if nothing's free.
-                    if (!ResolveDriveLetterForMount(mount, out _, out _)) continue;
+                    if (!ResolveDriveLetterForMount(mount, out _, out _))
+                    {
+                        mount.MountFailed = true;
+                        if (IsHandleCreated) BeginInvoke(new Action(RefreshMountList));
+                        continue;
+                    }
 
                     if (IsHandleCreated) BeginInvoke(new Action(() =>
                         SetStatus($"Auto-remount {mount.RemoteName} → {mount.DriveLetter} (attempt {attempt})...")));
@@ -484,6 +493,7 @@ namespace RcloneMount
                 catch
                 {
                     // fall through to next backoff attempt
+                    if (IsHandleCreated) BeginInvoke(new Action(RefreshMountList)); // the row now says it failed
                 }
             }
         }
