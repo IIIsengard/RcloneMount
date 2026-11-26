@@ -1384,10 +1384,14 @@ public class UiTextTests
         var saveGate = (SemaphoreSlim)typeof(SettingsService)
             .GetField("saveGate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         var deadline = DateTime.UtcNow.AddSeconds(10);
+        // DoEvents leaves the base context behind. The next call must resume on this thread, as in the app:
+        // a repaint on a pool thread can deadlock on the controls of this one.
+        var context = SynchronizationContext.Current;
         while (action is { IsCompleted: false } || saveGate.CurrentCount == 0)
         {
             Assert.True(DateTime.UtcNow < deadline, "the action or its save did not finish");
             Application.DoEvents();
+            SynchronizationContext.SetSynchronizationContext(context);
             Thread.Sleep(5);
         }
         action?.GetAwaiter().GetResult();
