@@ -18,7 +18,7 @@ namespace RcloneMount.UI
     // and a11y.
     public class MountRow : UserControl
     {
-        private const int RowHeight = 62;
+        private const int RowHeight = 62; // grows when Windows scaling makes the text taller
 
         public Mount Mount { get; private set; } = new();
         public MountRowStatus Status { get; private set; } = MountRowStatus.Stopped;
@@ -57,7 +57,9 @@ namespace RcloneMount.UI
             // Width, so a resize moves it and we need the whole row invalidated, not just the
             // exposed strip on the right edge.
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-            Height = RowHeight;
+            using (var titleFont = TitleFont())
+            using (var metaFont = MetaFont())
+                Height = HeightFor(TextRenderer.MeasureText("Ag", titleFont).Height, TextRenderer.MeasureText("Ag", metaFont).Height);
             BackColor = Theme.SurfaceRaised;
             MouseEnter += (_, _) => { BackColor = Theme.SurfaceSunken; Invalidate(); };
             MouseLeave += (_, _) => { BackColor = Theme.SurfaceRaised; Invalidate(); };
@@ -283,82 +285,45 @@ namespace RcloneMount.UI
             // Widened from 92 → 118 so "Auto-mounted" fits without truncating.
             var pillW = 118;
             var textRight = Math.Max(textX + 60, Width - actionsW - pillW - 12);
-            var textW = textRight - textX;
 
             var title = string.IsNullOrEmpty(Mount.RemotePath) ? "(root)" : Mount.RemotePath;
 
-            var titleFont = new Font(Font.FontFamily, 9.75f, FontStyle.Bold);
-            var metaFont  = new Font(Font.FontFamily, 8.25f);
+            using var titleFont = TitleFont();
+            using var metaFont = MetaFont();
+            var titleLine = TextRenderer.MeasureText("Ag", titleFont).Height;
+            var metaLine = TextRenderer.MeasureText("Ag", metaFont).Height;
 
-            // Live rate goes RIGHT-aligned on the title row (top-right of the text area)
-            // where nothing else draws. Space info + usage bar go on the meta row, with
-            // meta text inlined into a single string so nothing overlaps.
-            var titleRightReserve = 0;
-            var showRate = Status == MountRowStatus.Mounted && liveRate >= 1024;
-            if (showRate)
-            {
-                var rateText = "↕ " + FormatRateShort(liveRate);
-                var rateW = TextRenderer.MeasureText(rateText, metaFont).Width;
-                titleRightReserve = rateW + 8;
-                TextRenderer.DrawText(g, rateText, metaFont,
-                    new Rectangle(textRight - rateW, 12, rateW, 18), Theme.Accent,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.Right);
-            }
-            if (uploadsPending > 0 && (mounted || detached))
-            {
-                // Warn colour: these files are not in the cloud yet.
-                var pendingText = FormatUploadsPending(uploadsPending);
-                var pendingW = TextRenderer.MeasureText(pendingText, metaFont).Width;
-                TextRenderer.DrawText(g, pendingText, metaFont,
-                    new Rectangle(textRight - titleRightReserve - pendingW, 12, pendingW, 18), Theme.Warn,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.Right);
-                titleRightReserve += pendingW + 8;
-            }
+            var rateText = Status == MountRowStatus.Mounted && liveRate >= 1024 ? "↕ " + FormatRateShort(liveRate) : "";
+            var pendingText = uploadsPending > 0 && (mounted || detached) ? FormatUploadsPending(uploadsPending) : "";
+            var spaceLabel = Status == MountRowStatus.Mounted && spaceTotalBytes > 0
+                ? FormatSpaceLabel(spaceUsedBytes, spaceTotalBytes) : "";
+            int WidthOf(string s) => s.Length == 0 ? 0 : TextRenderer.MeasureText(s, metaFont).Width;
+            var layout = LayoutText(textX, textRight, titleLine, metaLine,
+                WidthOf(pendingText), WidthOf(rateText), WidthOf(spaceLabel), wrapMeta: Problem is not null);
 
-            TextRenderer.DrawText(g, title, titleFont,
-                new Rectangle(textX, 10, Math.Max(40, textW - titleRightReserve), 20),
-                Theme.TextPrimary,
+            if (!layout.Rate.IsEmpty)
+                TextRenderer.DrawText(g, rateText, metaFont, layout.Rate, Theme.Accent,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.Right);
+            // Warn colour: these files are not in the cloud yet.
+            if (!layout.Pending.IsEmpty)
+                TextRenderer.DrawText(g, pendingText, metaFont, layout.Pending, Theme.Warn,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Right);
+
+            TextRenderer.DrawText(g, title, titleFont, layout.Title, Theme.TextPrimary,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
 
-            // The space label + its bar are treated as ONE right-anchored group so the
-            // narrow-window ellipsis eats "VFS · Auto-mount" first (nice-to-know), not
-            // the size (headline info). Bar sits directly under the number so they read
-            // as one indicator.
-            var meta = FormatMeta();
-            var showSpace = Status == MountRowStatus.Mounted && spaceTotalBytes > 0;
-            var spaceLabel = showSpace ? FormatSpaceLabel(spaceUsedBytes, spaceTotalBytes) : "";
-            var spaceLabelW = showSpace ? TextRenderer.MeasureText(spaceLabel, metaFont).Width : 0;
-            var spaceReserve = showSpace ? spaceLabelW + 12 : 0;
-
-            // Drop the space group entirely if reserving it would leave less than 60px
-            // for the meta text — better a clean meta than a squeezed-illegible row.
-            if (showSpace && textW - spaceReserve < 60)
-            {
-                showSpace = false;
-                spaceReserve = 0;
-            }
-
-            var metaW = Math.Max(40, textW - spaceReserve);
             // A problem must be readable to its last word, so it may wrap onto a second line.
-            TextRenderer.DrawText(g, meta, metaFont,
-                new Rectangle(textX, Problem is null ? 32 : 29, metaW, Problem is null ? 18 : 32),
+            TextRenderer.DrawText(g, FormatMeta(), metaFont, layout.Meta,
                 Problem is null ? Theme.TextTertiary : Theme.Warn,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left
                     | (Problem is null ? 0 : TextFormatFlags.WordBreak));
 
-            if (showSpace)
+            if (!layout.Space.IsEmpty)
             {
-                // Vertically center the label + bar as a two-line group so it lines up
-                // with the Mounted pill on its right instead of floating below the meta.
-                // Group height = label(14) + gap(3) + bar(4) = 21; nudge up 1px so it
-                // reads as sitting inside the pill's y band.
-                const int groupHeight = 21;
-                var groupTop = (Height - groupHeight) / 2;
-                var labelRect = new Rectangle(textRight - spaceLabelW, groupTop, spaceLabelW, 14);
-                TextRenderer.DrawText(g, spaceLabel, metaFont, labelRect, Theme.TextSecondary,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, spaceLabel, metaFont, layout.Space, Theme.TextSecondary,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.Right);
 
-                var barRect = new Rectangle(labelRect.Left, labelRect.Bottom + 3, spaceLabelW, 4);
+                var barRect = layout.Bar;
                 using (var bg = new SolidBrush(Theme.SurfaceSunken))
                 using (var path = Drawing.RoundedRect(barRect, 2))
                     g.FillPath(bg, path);
@@ -375,13 +340,64 @@ namespace RcloneMount.UI
                     g.FillPath(fill, fp);
                 }
             }
-            titleFont.Dispose();
-            metaFont.Dispose();
 
             // Status pill
             var pillRect = new Rectangle(Width - actionsW - pillW, (Height - 22) / 2, pillW - 8, 22);
             DrawPill(g, pillRect);
         }
+
+        private Font TitleFont() => new(Font.FontFamily, 9.75f, FontStyle.Bold);
+        private Font MetaFont() => new(Font.FontFamily, 8.25f);
+
+        // Where the painted text goes; an empty rectangle is not drawn.
+        internal readonly record struct TextLayout(
+            Rectangle Title, Rectangle Pending, Rectangle Rate, Rectangle Meta, Rectangle Space, Rectangle Bar);
+
+        // Two bands that share no pixels: title, uploads and rate on top; meta and free space below.
+        // Line heights come from the fonts, so the bands follow the Windows scaling.
+        internal static TextLayout LayoutText(int textX, int textRight, int titleLine, int metaLine,
+            int pendingWidth, int rateWidth, int spaceWidth, bool wrapMeta)
+        {
+            var titleH = Math.Max(20, titleLine);
+            var metaTop = 12 + titleH;
+            var titleMin = 2 * titleH;
+            var width = textRight - textX;
+            var right = textRight;
+
+            // The rate is the first to go when the top band is full.
+            var rate = Rectangle.Empty;
+            if (rateWidth > 0 && rateWidth + 8 + (pendingWidth > 0 ? pendingWidth + 8 : 0) <= width - titleMin)
+            {
+                rate = new Rectangle(right - rateWidth, 12, rateWidth, titleH - 2);
+                right = rate.X - 8;
+            }
+            var pending = Rectangle.Empty;
+            if (pendingWidth > 0)
+            {
+                var w = Math.Max(0, Math.Min(pendingWidth, right - textX - titleMin - 8));
+                pending = new Rectangle(right - w, 12, w, titleH - 2);
+                right = pending.X - 8;
+            }
+            var title = new Rectangle(textX, 10, right - textX, titleH);
+
+            // Free space is dropped when it would leave the meta text less than three line heights.
+            var space = Rectangle.Empty;
+            var bar = Rectangle.Empty;
+            if (spaceWidth > 0 && width - spaceWidth - 12 >= 3 * titleH)
+            {
+                space = new Rectangle(textRight - spaceWidth, metaTop, spaceWidth, metaLine);
+                bar = new Rectangle(space.X, space.Bottom + 3, spaceWidth, 4);
+            }
+            var metaWidth = Math.Max(40, width - (space.IsEmpty ? 0 : spaceWidth + 12));
+            var meta = wrapMeta
+                ? new Rectangle(textX, metaTop - 2, metaWidth, 2 * metaLine)
+                : new Rectangle(textX, metaTop, metaWidth, metaLine);
+
+            return new TextLayout(title, pending, rate, meta, space, bar);
+        }
+
+        internal static int HeightFor(int titleLine, int metaLine) =>
+            Math.Max(RowHeight, 12 + Math.Max(20, titleLine) + Math.Max(metaLine + 9, 2 * metaLine));
 
         private void DrawPill(Graphics g, Rectangle rect)
         {
