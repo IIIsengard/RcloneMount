@@ -1,6 +1,6 @@
 # Permanent delete (skip the recycle bin), per job
 
-Date: 2026-11-26. Status: waiting for approval.
+Date: 2026-11-26. Status: approved 2026-11-26.
 
 ## Why
 
