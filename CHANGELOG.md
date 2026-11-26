@@ -32,6 +32,18 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
+- With no services, the Mounts tab now says what to do, naming the + (Add service) button.
+  The message was invisible and named a button that does not exist.
+- On a drive row, pending uploads and the transfer speed no longer draw over the free-space
+  text, and the row grows with the text size under Windows scaling.
+- Small grey, blue, green and amber text, and white text on blue and amber buttons, is easier
+  to read in light and dark (contrast at least 4.5:1). The error line of a selected transfer
+  history row is readable.
+- The top tabs, the buttons under the services list and the list itself work from the
+  keyboard: Tab reaches them, arrows, Home and End move through the services, Enter or Space
+  selects, and screen readers hear each service's name, type and state.
+- A drive whose auto-mount failed shows **Failed** instead of the same **Auto** label as a
+  drive that is only waiting.
 - **Mounts are no longer changed or deleted when their remote is missing.** At startup the app
   pointed such a mount at a similarly named remote, which could mount the wrong storage, or
   removed it, for example when the wrong `rclone.conf` was loaded. The mount now stays as it is,

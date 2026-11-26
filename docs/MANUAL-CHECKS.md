@@ -216,3 +216,33 @@ Result: ____
 **R2. New folder shows after a job.** Steps: mount a remote. Run a Copy job into a folder that does not exist yet on it. Watch Explorer without pressing F5. Then read the activity log.
 Expected: the folder chain down to the job's target appears when the job ends. Deeper folders update at the next change check or 15 s. No "Could not refresh mount" line.
 Result: ____
+
+---
+## 8. UI fixes: keyboard, Narrator, scaling, themes
+**U1. Keyboard only.** Steps: start the app, do not touch the mouse. Press Tab repeatedly, then Shift+Tab. On a top tab press Space, then Enter. In the services list press Down, Up, Home, End, Enter. Type in "Search services" so the selected service is hidden, then Tab.
+Expected: order is top tabs, search box, services list (one stop), the five buttons under it, then the right pane. A visible blue ring marks the focused tab, list button or service. Space and Enter open the tab and focus stays on it. Arrows change the selected service and the right pane. After the search, Tab lands on the first service shown. A mouse click on a tab leaves no ring.
+Result: ____
+
+**U2. Focus after a refresh.** Steps: focus the "Refresh service list" button, press Enter; then focus a service and wait for a mount state change (mount from the tray).
+Expected: focus does not jump to another control or window.
+Result: ____
+
+**U3. Narrator.** Steps: turn Narrator on (Ctrl+Win+Enter). Tab through the tabs, the services list and its buttons.
+Expected: tabs say their name, and the open one says "Current tab"; the list is announced as "Services"; each service says name, type, mount count, running count and whether it is selected; the buttons say "Add service", "Remove selected service", "Refresh service list", "Open rclone config (CLI)", "rclone terminal".
+Result: ____
+
+**U4. Busy drive row.** Steps: set Windows scaling to 100%, 150% and 200% (sign out and in each time). Shrink the window to its smallest. Copy several large files to a mounted drive.
+Expected: "n uploads pending", the speed, the drive path, "VFS ..." and the free space with its bar never draw over each other. The speed may disappear first, and at 200% the free space, when the row is too narrow.
+Result: ____
+
+**U5. Failed auto-mount.** Steps: set a mount to auto-mount with an invalid extra flag (for example `--no-such-flag`), restart the app.
+Expected: the row shows a red "Failed" label, also while it retries. Click Unmount from the tray or edit the mount: the label returns to "Auto". After a successful mount it shows "Auto-mounted".
+Result: ____
+
+**U6. Both themes.** Steps: in Settings switch Light and Dark while the window is open; open Remove on a mount.
+Expected: all text readable; no control keeps the other theme's colours; the amber Remove button has white text in light and dark text in dark.
+Result: ____
+
+**U7. First start.** Steps: use an empty rclone config and no mounts.
+Expected: the right pane says "No services yet. Click + (Add service) at the bottom left to add one."
+Result: ____
