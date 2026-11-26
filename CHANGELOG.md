@@ -32,6 +32,14 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
+- **Mounts are no longer changed or deleted when their remote is missing.** At startup the app
+  pointed such a mount at a similarly named remote, which could mount the wrong storage, or
+  removed it, for example when the wrong `rclone.conf` was loaded. The mount now stays as it is,
+  its row and tray entry say its remote is not in the rclone configuration, and nothing starts it
+  until you pick a remote or the remote is back. You are told once each time a remote disappears.
+- Mounts of remotes defined only by `RCLONE_CONFIG_<NAME>_TYPE` environment variables, or by the
+  file in the mount's own `--config` flag, can be started, and editing them keeps the remote.
+- Renaming a remote leaves mounts that use their own `--config` file unchanged.
 - A restore is refused when rclone does not say where its config file is,
   instead of writing `rclone.conf` to the default folder.
 - Renaming a remote leaves jobs that use their own `--config` file unchanged.

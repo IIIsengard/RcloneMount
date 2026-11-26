@@ -154,6 +154,14 @@ Result: ____
 Expected: at the scheduled time nothing is transferred; one "Saved jobs stopped" balloon and one activity log line name both jobs; both rows say the remote is no longer in the rclone configuration; no new notice on Refresh; Run still asks you to pick a remote.
 Result: ____
 
+**C9. Mount whose remote is missing.** WARNING: uses `rclone config delete`; use a test remote only. Steps: Notifications on. Add two mounts on the test remote, one with Auto-mount. Exit. Delete the remote in a terminal (`rclone config delete <name>`), keeping at least one other remote. Start the app. Click Refresh twice. Select the remote's entry in the services list. Click Mount, use the tray entry's Mount, and run `RcloneMount.exe --mount <name>`. Click Edit and press OK without choosing a remote. Create the remote again, click Refresh, then Mount. Repeat once with `RCLONE_CONFIG` pointing at an empty file before starting.
+Expected: both mounts are kept with the same remote name; one "Mounts blocked" balloon and one activity log line name both drive letters; no new notice on Refresh; no rclone.exe starts; the row shows "Blocked" and its full text is readable; the button, tray and CLI give the same reason; Edit shows no preselected remote and refuses OK; after the remote is back the row is normal and mounts. With the empty config the rows are still listed, without the blocked text and without a balloon.
+Result: ____
+
+**C10. Mount of an environment remote.** Steps: set `RCLONE_CONFIG_ENVTEST_TYPE=local`, add a mount in `settings.json` with remote name `envtest` while the app is closed, start the app. Mount it, unmount it, and open Edit.
+Expected: the mount is listed under `envtest`, is not marked blocked, mounts, and Edit keeps `envtest` selected.
+Result: ____
+
 ---
 ## 5. Mount editor and cache
 WARNING (M4): copies over 1 GB through a real drive. Use a test remote and check free disk space.
