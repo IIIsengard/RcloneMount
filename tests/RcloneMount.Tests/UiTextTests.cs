@@ -122,7 +122,115 @@ public class UiTextTests
         }, names);
         // Narrower than this and the flat button wraps ">_" and paints only ">".
         Assert.True(terminal.Width >= terminal.GetPreferredSize(Size.Empty).Width, $"width {terminal.Width}");
+        Assert.All(terminal.Parent!.Controls.OfType<Button>(), b => Assert.True(b.TabStop, b.AccessibleName));
     });
+
+    [Fact]
+    public void TopTabs_AreReachableByTab_AndSayWhichIsCurrent() => Sta(() =>
+    {
+        var form = Shell();
+        Button Pill(bool active) => (Button)typeof(MainForm).GetMethod("MakePillTab", Private)!
+            .Invoke(form, new object[] { "Mounts", active })!;
+        using var current = Pill(true);
+        using var other = Pill(false);
+
+        Assert.True(current.TabStop && other.TabStop);
+        Assert.Equal("Current tab", current.AccessibleDescription);
+        Assert.Null(other.AccessibleDescription);
+    });
+
+    [Fact]
+    public void MountsTab_TabOrder_IsSearchServicesRailButtonsThenDetail() => Sta(() =>
+    {
+        var (form, tab) = MountsShell("alpha");
+        using var host = tab;
+
+        var order = new List<string>();
+        for (var c = tab.GetNextControl(null, true); c is not null; c = tab.GetNextControl(c, true))
+            if (c.TabStop && c is TextBox or RemoteRow or Button)
+                order.Add(c is RemoteRow ? "row" : c is TextBox ? "search" : c.AccessibleName ?? c.Text);
+
+        Assert.Equal(new[] { "search", "row", "Add service" }, order.Take(3));
+        Assert.True(order.IndexOf("rclone terminal (run any rclone command)") < order.IndexOf("Add Mount"));
+    });
+
+    [Fact]
+    public void ServiceRows_HaveAListRole_AndSayTheirNameAndState() => Sta(() =>
+    {
+        var (form, tab) = MountsShell("alpha", "beta");
+        using var host = tab;
+        var rail = (Control)Get(form, "railList")!;
+        var rows = rail.Controls.OfType<RemoteRow>().ToArray();
+
+        Assert.Equal(AccessibleRole.List, rail.AccessibleRole);
+        Assert.Equal("Services", rail.AccessibleName);
+        Assert.All(rows, r => Assert.Equal(AccessibleRole.ListItem, r.AccessibilityObject.Role));
+        Assert.Equal("alpha, Local disk, 1 mount, 0 of 1 running", rows[0].AccessibilityObject.Name);
+        Assert.Equal("beta, Local disk, no mounts", rows[1].AccessibilityObject.Name);
+        Assert.True(rows[0].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
+        Assert.False(rows[1].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
+
+        rows[1].AccessibilityObject.DoDefaultAction();
+
+        Assert.Equal("beta", Get(form, "selectedRemoteName"));
+        Assert.True(rows[1].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
+    });
+
+    // One Tab stop for the list; arrows move the selection and the focus with it, past filtered-out rows.
+    [Fact]
+    public void ServiceRows_AreOperatedByEnterAndArrowKeys() => Sta(() =>
+    {
+        var (form, tab) = MountsShell("q-alpha", "q-beta", "other", "q-gamma");
+        using var window = new Form();
+        window.Controls.Add(tab);
+        var rows = ((Control)Get(form, "railList")!).Controls.OfType<RemoteRow>().ToArray();
+        void Press(RemoteRow row, Keys key)
+        {
+            var isInput = (bool)typeof(RemoteRow).GetMethod("IsInputKey", Private)!.Invoke(row, new object[] { key })!;
+            Assert.True(isInput, $"{key} would move focus out of the row");
+            typeof(RemoteRow).GetMethod("OnKeyDown", Private)!.Invoke(row, new object[] { new KeyEventArgs(key) });
+        }
+        void AssertOn(int index)
+        {
+            Assert.Equal(rows[index].Remote!.Name, Get(form, "selectedRemoteName"));
+            Assert.Equal(new[] { rows[index] }, rows.Where(r => r.TabStop));
+        }
+
+        AssertOn(0);
+        Press(rows[0], Keys.Down);
+        AssertOn(1);
+        Assert.Same(rows[1], window.ActiveControl);
+        Press(rows[1], Keys.End);
+        AssertOn(3);
+        Press(rows[3], Keys.Down); // stays on the last
+        AssertOn(3);
+        Press(rows[3], Keys.Home);
+        AssertOn(0);
+        Press(rows[2], Keys.Enter);
+        AssertOn(2);
+        Press(rows[2], Keys.Space);
+        AssertOn(2);
+
+        Call(form, "FilterRail", "q-"); // hides "other", the selected one
+        Assert.Equal(new[] { rows[0] }, rows.Where(r => r.TabStop));
+        Press(rows[1], Keys.Down);
+        Assert.Equal("q-gamma", Get(form, "selectedRemoteName"));
+        Press(rows[3], Keys.Up);
+        AssertOn(1);
+    });
+
+    // The Mounts tab with these local services; the first has one mount.
+    private static (MainForm Form, Panel Tab) MountsShell(params string[] names)
+    {
+        var form = Shell();
+        var tab = new Panel { Size = new Size(LayoutMetrics.TabHostWidth, 532) };
+        Call(form, "BuildMountsTab", tab);
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "remotes", names.Select(n => new RcloneRemote { Name = n, Type = "local" }).ToArray());
+        ((List<Mount>)Get(form, "mounts")!).Add(new Mount { RemoteName = names[0], DriveLetter = "" });
+        Call(form, "RebuildRail");
+        return (form, tab);
+    }
 
     [Fact]
     public void AboutCards_StayInsideTheTab() => Sta(() =>

@@ -287,6 +287,7 @@ namespace RcloneMount
 
             tabHost.Controls.Add(contentHost);
             tabHost.Controls.Add(pillBar);
+            (pillBar.TabIndex, contentHost.TabIndex) = (0, 1); // Tab starts at the top; the add order is for docking
 
             void SwitchTab(int index)
             {
@@ -303,12 +304,18 @@ namespace RcloneMount
                 SetPillActive(pillSettings,  index == 3);
                 SetPillActive(pillAbout,     index == 4);
             }
-            pillMounts.Click    += (_, _) => { SwitchTab(0); contentHost.Focus(); };
-            pillLog.Click       += (_, _) => { SwitchTab(1); contentHost.Focus(); ScrollLogToEnd(); };
-            pillTransfers.Click += (_, _) => { SwitchTab(2); contentHost.Focus(); };
-            pillJobs.Click      += (_, _) => { SwitchTab(5); contentHost.Focus(); };
-            pillSettings.Click  += (_, _) => { SwitchTab(3); contentHost.Focus(); RefreshBackupsList(); };
-            pillAbout.Click     += (_, _) => { SwitchTab(4); contentHost.Focus(); };
+            // A mouse click moves focus off the pill; a keyboard user stays on it.
+            void Open(int index, EventArgs e)
+            {
+                SwitchTab(index);
+                if (e is MouseEventArgs) contentHost.Focus();
+            }
+            pillMounts.Click    += (_, e) => Open(0, e);
+            pillLog.Click       += (_, e) => { Open(1, e); ScrollLogToEnd(); };
+            pillTransfers.Click += (_, e) => Open(2, e);
+            pillJobs.Click      += (_, e) => Open(5, e);
+            pillSettings.Click  += (_, e) => { Open(3, e); RefreshBackupsList(); };
+            pillAbout.Click     += (_, e) => Open(4, e);
 
             // ── Transfers tab ─────────────────────────
             BuildTransfersTab(tabTransfers);
@@ -1057,7 +1064,7 @@ namespace RcloneMount
 
         private Button MakePillTab(string text, bool isActive)
         {
-            var b = new Button
+            var b = new NavButton
             {
                 Text = text,
                 Size = new Size(88, 24),
@@ -1066,7 +1073,6 @@ namespace RcloneMount
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.75f, FontStyle.Regular),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 2, 0),
-                TabStop = false,
             };
             b.FlatAppearance.BorderSize = 0;
             SetPillActive(b, isActive);
@@ -1075,6 +1081,7 @@ namespace RcloneMount
 
         private void SetPillActive(Button pill, bool active)
         {
+            pill.AccessibleDescription = active ? "Current tab" : null;
             if (active)
             {
                 // Use RailActiveBg (a tinted step above raised surface) so the active pill
@@ -1177,7 +1184,7 @@ namespace RcloneMount
 
         private Button MakeIconButton(string glyph, string tooltip)
         {
-            var b = new Button
+            var b = new NavButton
             {
                 Text = glyph,
                 Size = new Size(28, 26),
@@ -1188,7 +1195,6 @@ namespace RcloneMount
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 11f, FontStyle.Regular),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 4, 0),
-                TabStop = false,
                 FlatAppearance = { BorderSize = 0 }
             };
             b.FlatAppearance.MouseOverBackColor = Theme.RailHoverBg;

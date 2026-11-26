@@ -31,10 +31,45 @@ namespace RcloneMount.UI
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             Height = 50;
             Cursor = Cursors.Hand;
+            AccessibleRole = AccessibleRole.ListItem;
             BackColor = Theme.SurfaceBase;
             MouseEnter += (_, _) => { hover = true; Invalidate(); };
             MouseLeave += (_, _) => { hover = false; Invalidate(); };
-            Click += (_, _) => Clicked?.Invoke(this, EventArgs.Empty);
+            Click += (_, _) => Activate();
+        }
+
+        private void Activate() => Clicked?.Invoke(this, EventArgs.Empty);
+
+        // Arrows, Home and End are the list's (see MainForm): without this they move focus on by themselves.
+        protected override bool IsInputKey(Keys keyData) =>
+            keyData is Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.Enter or Keys.Space || base.IsInputKey(keyData);
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyData is Keys.Enter or Keys.Space)
+            {
+                e.Handled = true;
+                Activate();
+            }
+            base.OnKeyDown(e);
+        }
+
+        protected override void OnEnter(EventArgs e) { base.OnEnter(e); Invalidate(); }
+        protected override void OnLeave(EventArgs e) { base.OnLeave(e); Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override AccessibleObject CreateAccessibilityInstance() => new ItemAccessibleObject(this);
+
+        private sealed class ItemAccessibleObject : ControlAccessibleObject
+        {
+            private readonly RemoteRow row;
+            public ItemAccessibleObject(RemoteRow row) : base(row) => this.row = row;
+
+            public override AccessibleStates State =>
+                base.State | AccessibleStates.Selectable | (row.IsSelected ? AccessibleStates.Selected : AccessibleStates.None);
+            public override string DefaultAction => "Select";
+            public override void DoDefaultAction() => row.Activate();
         }
 
         public void Bind(RcloneRemote remote, int mountsCount, int runningCount, string? note = null)
@@ -43,6 +78,9 @@ namespace RcloneMount.UI
             Remote = remote;
             MountsCount = mountsCount;
             RunningCount = runningCount;
+            // The row is painted, and its status is a coloured dot: screen readers get both in words.
+            var running = mountsCount == 0 ? "" : $", {runningCount} of {mountsCount} running";
+            AccessibleName = $"{remote.Name}, {FormatSubtitle().Replace(" ·", ",")}{running}";
             Invalidate();
         }
 
@@ -104,6 +142,8 @@ namespace RcloneMount.UI
             // Bottom hairline
             using var line = new Pen(Theme.BorderSubtle);
             g.DrawLine(line, textX, Height - 1, Width - 8, Height - 1);
+
+            if (Focused && ShowFocusCues) Drawing.FocusRing(g, ClientRectangle);
         }
 
         private string FormatSubtitle()

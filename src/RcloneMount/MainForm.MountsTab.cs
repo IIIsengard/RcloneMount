@@ -115,7 +115,9 @@ namespace RcloneMount
                 WrapContents = false,
                 AutoScroll = true,
                 BackColor = Theme.SurfaceBase,
-                Padding = new Padding(0)
+                Padding = new Padding(0),
+                AccessibleRole = AccessibleRole.List,
+                AccessibleName = "Services"
             };
 
             // Dock order (reverse-Z): Fill first, then Bottom, Top, Top.
@@ -123,6 +125,8 @@ namespace RcloneMount
             rail.Controls.Add(railFooter);
             rail.Controls.Add(railSearchPanel);
             rail.Controls.Add(railHeader);
+            // Tab goes down the rail, then across: the add order above is for docking.
+            (railSearchPanel.TabIndex, railList.TabIndex, railFooter.TabIndex) = (0, 1, 2);
 
             // Detail (right).
             detailScroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, AutoScroll = true, Padding = new Padding(24, 16, 0, 24) };
@@ -339,6 +343,7 @@ namespace RcloneMount
             // Compose: rail left, detail fill.
             tabMounts.Controls.Add(detailScroll);
             tabMounts.Controls.Add(rail);
+            (rail.TabIndex, detailScroll.TabIndex) = (0, 1);
         }
 
         private void UpdateActionButtons()
@@ -369,6 +374,7 @@ namespace RcloneMount
             // an Edit) — clear the settings-card cache so the next RefreshDetail rebuilds
             // the card even for the same remote name.
             renderedSettingsRemoteName = null;
+            var hadFocus = railList.ContainsFocus; // disposing the rows would drop it
             railList.SuspendLayout();
             foreach (Control c in railList.Controls) c.Dispose();
             railList.Controls.Clear();
@@ -384,6 +390,7 @@ namespace RcloneMount
                 row.Bind(r, forRemote.Count, running, RailNote(forRemote));
                 var captured = r.Name;
                 row.Clicked += (_, _) => { selectedRemoteName = captured; RebuildRailSelection(); RefreshDetail(); };
+                row.KeyDown += RailRow_KeyDown;
                 railList.Controls.Add(row);
             }
             FilterRail(railQuery); // new rows start visible
@@ -397,6 +404,7 @@ namespace RcloneMount
 
             RebuildRailSelection();
             RefreshDetail();
+            if (hadFocus) RailRows().FirstOrDefault(r => r.TabStop)?.Select();
         }
 
         // The configured remotes, then a stand-in for each other name a mount uses, so every mount has a row.
@@ -412,9 +420,44 @@ namespace RcloneMount
 
         private void RebuildRailSelection()
         {
-            foreach (Control c in railList.Controls)
-                if (c is RemoteRow rr)
-                    rr.IsSelected = string.Equals(rr.Remote?.Name, selectedRemoteName, StringComparison.Ordinal);
+            foreach (var row in railList.Controls.OfType<RemoteRow>())
+                row.IsSelected = string.Equals(row.Remote?.Name, selectedRemoteName, StringComparison.Ordinal);
+            UpdateRailTabStop();
+        }
+
+        // The rows the search box lets through. Not Visible: that is also false while the tab is hidden.
+        private IEnumerable<RemoteRow> RailRows() =>
+            railList.Controls.OfType<RemoteRow>().Where(MatchesRailQuery);
+
+        // The list is one Tab stop: the selected row, or the first one when the search hides it.
+        private void UpdateRailTabStop()
+        {
+            var shown = RailRows().ToList();
+            var stop = shown.FirstOrDefault(r => r.IsSelected) ?? shown.FirstOrDefault();
+            foreach (var row in railList.Controls.OfType<RemoteRow>()) row.TabStop = row == stop;
+        }
+
+        private void RailRow_KeyDown(object? sender, KeyEventArgs e)
+        {
+            if (sender is not RemoteRow from || e.Modifiers != Keys.None) return;
+            var shown = RailRows().ToList();
+            var at = shown.IndexOf(from);
+            int? to = e.KeyCode switch
+            {
+                Keys.Up => at - 1,
+                Keys.Down => at + 1,
+                Keys.Home => 0,
+                Keys.End => shown.Count - 1,
+                _ => null,
+            };
+            if (to is not { } index || shown.Count == 0) return;
+            e.Handled = true;
+            var row = shown[Math.Clamp(index, 0, shown.Count - 1)];
+            selectedRemoteName = row.Remote!.Name;
+            RebuildRailSelection();
+            RefreshDetail();
+            row.Select();
+            railList.ScrollControlIntoView(row);
         }
 
         // Called whenever the selected remote or the mount set changes — repaints the right pane.
@@ -701,15 +744,17 @@ namespace RcloneMount
         private void FilterRail(string? query)
         {
             railQuery = query;
-            query = (query ?? "").Trim();
-            foreach (Control c in railList.Controls)
-            {
-                if (c is not RemoteRow row || row.Remote is null) continue;
-                var visible = query.Length == 0
-                    || row.Remote.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
-                    || row.Remote.Type.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-                row.Visible = visible;
-            }
+            foreach (var row in railList.Controls.OfType<RemoteRow>()) row.Visible = MatchesRailQuery(row);
+            UpdateRailTabStop();
+        }
+
+        private bool MatchesRailQuery(RemoteRow row)
+        {
+            var query = (railQuery ?? "").Trim();
+            return row.Remote is { } remote
+                && (query.Length == 0
+                    || remote.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+                    || remote.Type.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         private RcloneRemote? GetSelectedRailRemote() =>
