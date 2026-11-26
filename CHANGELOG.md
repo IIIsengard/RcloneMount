@@ -37,9 +37,15 @@ changes (e.g. `settings.json` shape changes that need a migration).
   removed it, for example when the wrong `rclone.conf` was loaded. The mount now stays as it is,
   its row and tray entry say its remote is not in the rclone configuration, and nothing starts it
   until you pick a remote or the remote is back. You are told once each time a remote disappears.
+  A pending automatic remount of such a mount ends: click Mount once the remote is right again.
 - Mounts of remotes defined only by `RCLONE_CONFIG_<NAME>_TYPE` environment variables, or by the
   file in the mount's own `--config` flag, can be started, and editing them keeps the remote.
-- Renaming a remote leaves mounts that use their own `--config` file unchanged.
+- Renaming or deleting a remote leaves mounts that use their own `--config` file unchanged.
+- Deleting a remote no longer holds up transfer checks while its drives unmount.
+- The search box in the services list stays applied when the list is rebuilt.
+- Mounting without `rclone.exe` says that it was not found, instead of doing nothing.
+- The window no longer waits again on every repaint when rclone does not say where its config
+  file is.
 - A restore is refused when rclone does not say where its config file is,
   instead of writing `rclone.conf` to the default folder.
 - Renaming a remote leaves jobs that use their own `--config` file unchanged.
