@@ -698,7 +698,7 @@ namespace RcloneMount
             if (sender is not ListBox list) return;
             if (e.Index < 0) return;
             var selected = (e.State & DrawItemState.Selected) != 0;
-            var bg = selected ? Theme.Accent : Theme.SurfaceRaised;
+            var bg = selected ? Theme.AccentFill : Theme.SurfaceRaised;
             var fg = selected ? Theme.TextOnAccent : Theme.TextPrimary;
             var subFg = selected ? Theme.TextOnAccent : Theme.TextSecondary;
 
@@ -713,7 +713,7 @@ namespace RcloneMount
             var arrow = t.Direction switch { "up" => "↑", "down" => "↓", _ => "•" };
             var chipRect = new Rectangle(e.Bounds.Left + 10, e.Bounds.Top + 6, 28, 24);
             var chipColour = string.IsNullOrEmpty(t.Error)
-                ? (selected ? Theme.AccentHover : Theme.AccentTint)
+                ? (selected ? Theme.AccentFillHover : Theme.AccentTint)
                 : Theme.CriticalTint;
             var chipFgColour = string.IsNullOrEmpty(t.Error)
                 ? (selected ? Theme.TextOnAccent : Theme.Accent)
@@ -749,7 +749,7 @@ namespace RcloneMount
             var meta = string.Join(" · ", pieces);
             var metaFont = new Font(Font.FontFamily, 8.25f);
             var metaRect = new Rectangle(chipRect.Right + 12, e.Bounds.Top + 21, e.Bounds.Width - chipRect.Width - 180, 16);
-            var metaColour = string.IsNullOrEmpty(t.Error) ? subFg : Theme.Critical;
+            var metaColour = selected || string.IsNullOrEmpty(t.Error) ? subFg : Theme.Critical;
             TextRenderer.DrawText(e.Graphics, meta, metaFont, metaRect, metaColour,
                 TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
             metaFont.Dispose();

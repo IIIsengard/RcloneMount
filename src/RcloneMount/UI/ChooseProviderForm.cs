@@ -247,7 +247,7 @@ namespace RcloneMount.UI
             }
 
             var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-            using (var bg = new SolidBrush(selected ? Theme.Accent : lstProviders.BackColor))
+            using (var bg = new SolidBrush(selected ? Theme.AccentFill : lstProviders.BackColor))
                 g.FillRectangle(bg, e.Bounds);
 
             var row = (PickerRow)entry!;

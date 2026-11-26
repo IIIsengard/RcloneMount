@@ -89,11 +89,11 @@ namespace RcloneMount.UI
             }
             else
             {
-                btnConfirm.BackColor = Theme.Accent;
+                btnConfirm.BackColor = Theme.AccentFill;
                 btnConfirm.ForeColor = Theme.TextOnAccent;
-                btnConfirm.FlatAppearance.BorderColor = Theme.Accent;
-                btnConfirm.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-                btnConfirm.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
+                btnConfirm.FlatAppearance.BorderColor = Theme.AccentFill;
+                btnConfirm.FlatAppearance.MouseOverBackColor = Theme.AccentFillHover;
+                btnConfirm.FlatAppearance.MouseDownBackColor = Theme.AccentFillHover;
             }
         }
 
@@ -101,7 +101,7 @@ namespace RcloneMount.UI
         internal static void StyleDestructive(Button b)
         {
             b.BackColor = Theme.Warn;
-            b.ForeColor = Color.White;
+            b.ForeColor = Theme.TextOnWarn;
             b.FlatAppearance.BorderColor = Theme.Warn;
             b.FlatAppearance.MouseOverBackColor = DarkenBy(Theme.Warn, 0.10f);
             b.FlatAppearance.MouseDownBackColor = DarkenBy(Theme.Warn, 0.18f);

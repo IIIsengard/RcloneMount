@@ -75,11 +75,11 @@ namespace RcloneMount.UI
             Controls.AddRange(new Control[] { lblMessage, lblPassword, txtPassword, btnOk, btnCancel });
 
             DialogTheme.Apply(this);
-            btnOk.BackColor = Theme.Accent;
+            btnOk.BackColor = Theme.AccentFill;
             btnOk.ForeColor = Theme.TextOnAccent;
-            btnOk.FlatAppearance.BorderColor = Theme.Accent;
-            btnOk.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-            btnOk.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
+            btnOk.FlatAppearance.BorderColor = Theme.AccentFill;
+            btnOk.FlatAppearance.MouseOverBackColor = Theme.AccentFillHover;
+            btnOk.FlatAppearance.MouseDownBackColor = Theme.AccentFillHover;
             ActiveControl = txtPassword;
         }
     }

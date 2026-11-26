@@ -93,7 +93,7 @@ namespace RcloneMount.UI
         {
             if (sender is not ComboBox cb) return;
             var selected = (e.State & DrawItemState.Selected) != 0;
-            var bg = selected ? Theme.Accent : Theme.SurfaceRaised;
+            var bg = selected ? Theme.AccentFill : Theme.SurfaceRaised;
             var fg = selected ? Theme.TextOnAccent : Theme.TextPrimary;
             using (var b = new SolidBrush(bg))
                 e.Graphics.FillRectangle(b, e.Bounds);
