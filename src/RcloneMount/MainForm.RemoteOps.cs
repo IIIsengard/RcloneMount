@@ -583,7 +583,7 @@ namespace RcloneMount
 
         // True when --config points rclone at a file other than the one the app reads, so the app's list says
         // nothing about it. --password-command alone opens that same file.
-        private static bool UsesOtherConfig(IEnumerable<string> flags, bool askAgain = true)
+        internal static bool UsesOtherConfig(IEnumerable<string> flags, bool askAgain = true)
         {
             if (RcloneRemote.ConfigFlag(flags) is not { } file) return false;
             try
@@ -635,11 +635,33 @@ namespace RcloneMount
             return null;
         }
 
+        // Sets the run's permanent delete flags from the list just read. Always replaces them: a retried run
+        // still holds the last ones, and its remotes may have changed since.
+        private void ApplyHardDelete(JobRun run, IReadOnlyList<RcloneRemote> read)
+        {
+            var spec = run.Spec;
+            if (!spec.HardDelete) return;
+            var sides = HardDeletePolicy.Sides(spec.Operation, spec.SourceRemote, spec.DestRemote, read, spec.ExtraArgs,
+                // While rclone has not said where its config is, a --config cannot be matched against it.
+                UsesOtherConfig(spec.ExtraArgs)
+                    || (RcloneRemote.ConfigFlag(spec.ExtraArgs) is not null && SettingsService.RcloneConfigPathUnknown));
+            run.Spec = spec with { HardDeleteArgs = HardDeletePolicy.Args(sides) };
+            var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown)
+                .Select(s => $"{(s.IsSource ? "source" : "destination")} \"{s.Remote}\"").Distinct().ToList();
+            if (missed.Count > 0)
+                activityLog.Warn($"'{run.DisplayName}': permanent delete not applied to {string.Join(", ", missed)}; "
+                    + "files there are deleted the normal way.");
+        }
+
         // Called by the queue just before rclone starts, so a change made since the last Refresh is caught.
         // Throwing fails the run. Nothing is asked: an encrypted config needs its stored password.
         private async Task CheckRunRemotesAsync(JobRun run)
         {
-            if (Refusal(run.Spec, Array.Empty<RcloneRemote>()) is null) return; // nothing to look up
+            if (Refusal(run.Spec, Array.Empty<RcloneRemote>()) is null) // nothing to look up
+            {
+                ApplyHardDelete(run, Array.Empty<RcloneRemote>());
+                return;
+            }
 
             (string Reason, bool ViaWrapper)? refusal = null;
             var namesChanged = false;
@@ -655,13 +677,21 @@ namespace RcloneMount
             catch (Exception ex)
             {
                 // Its own password command or --config may open what the app cannot: rclone decides.
-                if (RcloneRemote.BringsConfigAccess(run.Spec.ExtraArgs)) return;
+                if (RcloneRemote.BringsConfigAccess(run.Spec.ExtraArgs))
+                {
+                    ApplyHardDelete(run, Array.Empty<RcloneRemote>());
+                    return;
+                }
                 throw new InvalidOperationException("Not run: the remotes could not be checked. "
                     + (RcloneConfigPassword.IsPasswordError(ex.Message) ? RcloneConfigPassword.RefreshHint : ex.Message), ex);
             }
             if (namesChanged) RebuildRail();
 
-            if (refusal is not { } no) return;
+            if (refusal is not { } no)
+            {
+                ApplyHardDelete(run, read);
+                return;
+            }
             var reason = read.Count == 0
                 ? "Not run: rclone's configuration has no remotes. Check that rclone uses the right config file."
                 : no.Reason;

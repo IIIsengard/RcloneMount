@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using RcloneMount.Models;
 using RcloneMount.Services;
 
@@ -211,6 +212,68 @@ public class HardDeleteTests
         // Local disk is the same under any config.
         Assert.Equal(new[] { DeleteSupport.Unknown, DeleteSupport.AlreadyPermanent }, sides.Select(s => s.Support));
         Assert.Empty(HardDeletePolicy.Args(sides));
+    }
+
+    [Theory]
+    [InlineData("{\"Jobs\":[{\"HardDelete\":true}]}", true)]
+    [InlineData("{\"Jobs\":[{\"Name\":\"saved by an older version\"}]}", false)]
+    public void SavedJob_KeepsHardDelete(string json, bool expected)
+    {
+        var loaded = JsonSerializer.Deserialize<AppSettings>(json)!;
+        var again = JsonSerializer.Deserialize<AppSettings>(JsonSerializer.Serialize(loaded))!;
+
+        Assert.Equal(expected, Assert.Single(again.Jobs).HardDelete);
+    }
+
+    [Theory]
+    [InlineData(TransferOperation.Copy, true)]
+    [InlineData(TransferOperation.Sync, true)]
+    [InlineData(TransferOperation.Move, true)]
+    [InlineData(TransferOperation.Check, false)]
+    [InlineData(TransferOperation.CryptCheck, false)]
+    [InlineData(TransferOperation.Bisync, false)]
+    public void ScheduledSpec_CarriesHardDelete(TransferOperation op, bool expected)
+    {
+        var job = new TransferJob { Operation = op.ToString(), SourceRemote = "src", DestRemote = "dst", HardDelete = true };
+
+        Assert.Equal(expected, MainForm.BuildSpecFromSaved(job).HardDelete);
+        job.HardDelete = false;
+        Assert.False(MainForm.BuildSpecFromSaved(job).HardDelete);
+    }
+
+    // rclone refuses an unknown flag, so its exit code shows whether the flag reached it.
+    [Theory]
+    [InlineData(TransferOperation.Copy, false)]
+    [InlineData(TransferOperation.Sync, false)]
+    [InlineData(TransferOperation.Move, false)]
+    [InlineData(TransferOperation.Check, true)]
+    [InlineData(TransferOperation.Bisync, true)]
+    public async Task RunAsync_PassesHardDeleteArgsToTransfersOnly(TransferOperation op, bool succeeds)
+    {
+        if (RealRclone.Exe is not { } exe) return;
+        var root = Directory.CreateTempSubdirectory("rm-hard-delete-run-").FullName;
+        var src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
+        var dst = Directory.CreateDirectory(Path.Combine(root, "dst")).FullName;
+        File.WriteAllText(Path.Combine(src, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(dst, "a.txt"), "a");
+        var conf = Path.Combine(root, "rclone.conf");
+        File.WriteAllText(conf, "");
+        var extra = new List<string> { "--config", conf };
+        if (op == TransferOperation.Bisync) extra.AddRange(new[] { "--workdir", Path.Combine(root, "work") });
+        var spec = new JobSpec
+        {
+            Operation = op, SourcePath = src, DestPath = dst, ExtraArgs = extra,
+            HardDeleteArgs = new[] { "--no-such-flag" },
+            Resync = op == TransferOperation.Bisync, DryRun = op == TransferOperation.Bisync,
+        };
+        // Only a hang guard, well past what a loaded PC needs.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+
+        var result = await new RcloneJobService(exe).RunAsync(spec, new Progress<JobProgress>(), timeout.Token);
+
+        Assert.False(timeout.IsCancellationRequested, "rclone did not exit on its own");
+        Assert.True(succeeds == (result.ExitCode == 0), $"exit {result.ExitCode}: {result.StderrTail}");
+        if (!succeeds) Assert.Contains("unknown flag: --no-such-flag", result.StderrTail);
     }
 
     [Fact]

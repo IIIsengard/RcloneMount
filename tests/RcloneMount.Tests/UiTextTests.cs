@@ -1282,6 +1282,126 @@ public class UiTextTests
         Assert.StartsWith("Not run", error.Message);
     });
 
+    private static JobRun CheckedRun(MainForm form, JobSpec spec)
+    {
+        var run = new JobRun { Spec = spec, DisplayName = "nightly" };
+        Call(form, "CheckRunRemotesAsync", run);
+        return run;
+    }
+
+    private static string[] NotApplied(List<ActivityEntry> log) => log
+        .Where(e => e.Level == ActivityLevel.Warn && e.Message.Contains("permanent delete not applied"))
+        .Select(e => e.Message).ToArray();
+
+    private static string TypedDump(string name, string type) => $"{{\"{name}\":{{\"type\":\"{type}\"}}}}";
+
+    // Remote names have two letters or more: rclone reads "r:" as drive R:.
+    private static JobSpec HardSync(string dest, params string[] extra) => new()
+    {
+        Operation = TransferOperation.Sync, SourcePath = @"C:\a", DestRemote = dest, HardDelete = true, ExtraArgs = extra,
+    };
+
+    private static readonly string[] Stale = { "--mega-hard-delete" }; // as a retried run still holds them
+
+    [Fact]
+    public void PreRunCheck_AddsTheFlag() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "mega"));
+
+        var run = CheckedRun(form, HardSync("mg"));
+
+        Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+        Assert.Empty(NotApplied(log));
+    });
+
+    [Fact]
+    public void PreRunCheck_LeavesARunWithoutTheChoiceAlone() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "mega"));
+
+        var run = CheckedRun(form, HardSync("mg") with { HardDelete = false });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.Empty(NotApplied(log));
+    });
+
+    [Fact]
+    public void PreRunCheck_ReplacesStaleFlags() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "dropbox"));
+
+        var run = CheckedRun(form, HardSync("mg") with { HardDeleteArgs = Stale });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to destination \"mg\"; files there are deleted the normal way.",
+            Assert.Single(NotApplied(log)));
+    });
+
+    [Fact]
+    public void PreRunCheck_NamesEachSideItMisses() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("{\"db\":{\"type\":\"dropbox\"},\"bx\":{\"type\":\"box\"}}");
+
+        CheckedRun(form, HardSync("bx") with { Operation = TransferOperation.Move, SourceRemote = "db" });
+
+        Assert.Contains("not applied to source \"db\", destination \"bx\";", Assert.Single(NotApplied(log)));
+    });
+
+    [Theory]
+    [InlineData("--password-command", "x")] // the app cannot read the config, the run brings its own way in
+    [InlineData("--config", "other.conf")] // the list says nothing about that file
+    public void PreRunCheck_WithoutAList_AddsNothingAndWarns(string flag, string value) => Sta(() =>
+    {
+        var (form, log) = RemoteShell("", "boom");
+
+        var run = CheckedRun(form, HardSync("mg", flag, value) with { HardDeleteArgs = Stale });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.Single(NotApplied(log));
+    });
+
+    // A run that needs no list still gets its flags worked out afresh.
+    [Fact]
+    public void PreRunCheck_WithNothingToLookUp_StillSetsTheFlags() => Sta(() =>
+    {
+        var form = RemoteShell("").Form;
+        Set(form, "configService", null!);
+
+        Assert.Equal(new[] { "--b2-hard-delete" },
+            CheckedRun(form, HardSync(":b2") with { HardDeleteArgs = Stale }).Spec.HardDeleteArgs);
+        Assert.Empty(CheckedRun(form, HardSync("") with { DestPath = @"C:\b", HardDeleteArgs = Stale }).Spec.HardDeleteArgs);
+    });
+
+    [Fact]
+    public void PreRunCheck_LocalAndSftp_DoNotWarn() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("sf", "sftp"));
+
+        var run = CheckedRun(form, HardSync("sf") with { Operation = TransferOperation.Move });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
+    });
+
+    // With rclone's config path only guessed, a --config naming the guess may well be another file.
+    [Fact]
+    public void PreRunCheck_WithTheConfigPathUnknown_AddsNothingForANamedConfig() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("");
+        var exe = FakeRclone(TypedDump("mg", "mega"), "");
+        File.WriteAllText(exe, "@echo off\r\nif \"%1 %2\"==\"config file\" exit /b 1\r\ntype \"%~dp0out.txt\"\r\n");
+        Set(form, "configService", new RcloneConfigService(exe));
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            var run = CheckedRun(form, HardSync("mg", "--config", SettingsService.DefaultRcloneConfigPath));
+
+            Assert.Empty(run.Spec.HardDeleteArgs);
+            Assert.Single(NotApplied(log));
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
     // A remote gone from the list, or only similar to one in it, changes no mount: it is said once each time.
     [Fact]
     public void MountsOfAMissingRemote_AreKept_AndReportedOncePerDisappearance() => Sta(() =>

@@ -166,6 +166,7 @@ namespace RcloneMount
                 DryRun = !isCheck && job.DryRun,
                 ServerSideAcrossConfigs = !isCheck && !isBisync && job.ServerSideAcrossConfigs
                     && job.SourceRemote.Length > 0 && job.DestRemote.Length > 0,
+                HardDelete = HardDeletePolicy.Applies(op) && job.HardDelete,
                 OneWay = isCheck && job.OneWay,
                 SizeOnly = isCheck && job.SizeOnly,
                 ConflictResolve = isBisync ? job.ConflictResolve : "",

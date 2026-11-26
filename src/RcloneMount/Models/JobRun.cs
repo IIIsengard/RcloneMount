@@ -26,7 +26,7 @@ namespace RcloneMount.Models
         public string JobId { get; init; } = "";
         public string DisplayName { get; init; } = "";
 
-        public JobSpec Spec { get; internal set; } = new(); // replaced only when a remote is renamed
+        public JobSpec Spec { get; internal set; } = new(); // replaced on a remote rename and by the check before a run
 
         // The saved job this run came from was deleted: it must not be retried.
         public bool JobDeleted { get; internal set; }
