@@ -1333,18 +1333,33 @@ public class UiTextTests
         var run = CheckedRun(form, HardSync("mg") with { HardDeleteArgs = Stale });
 
         Assert.Empty(run.Spec.HardDeleteArgs);
-        Assert.Equal("'nightly': permanent delete not applied to destination \"mg\"; files there are deleted the normal way.",
+        Assert.Equal("'nightly': permanent delete not applied to mg (dropbox); files on that service are deleted the normal way.",
             Assert.Single(NotApplied(log)));
     });
 
     [Fact]
-    public void PreRunCheck_NamesEachSideItMisses() => Sta(() =>
+    public void PreRunCheck_NamesEachServiceItMisses() => Sta(() =>
     {
         var (form, log) = RemoteShell("{\"db\":{\"type\":\"dropbox\"},\"bx\":{\"type\":\"box\"}}");
 
         CheckedRun(form, HardSync("bx") with { Operation = TransferOperation.Move, SourceRemote = "db" });
 
-        Assert.Contains("not applied to source \"db\", destination \"bx\";", Assert.Single(NotApplied(log)));
+        Assert.Equal("'nightly': permanent delete not applied to db (dropbox), bx (box); "
+            + "files on those services are deleted the normal way.", Assert.Single(NotApplied(log)));
+    });
+
+    // The mega part does delete for good, so the warning must speak of the other service only.
+    [Fact]
+    public void PreRunCheck_OfAMixedUnion_WarnsOnlyForTheServiceWithoutTheOption() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("{\"un\":{\"type\":\"union\",\"upstreams\":\"mg: db:\"},"
+            + "\"mg\":{\"type\":\"mega\"},\"db\":{\"type\":\"dropbox\"}}");
+
+        var run = CheckedRun(form, HardSync("un"));
+
+        Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to un (dropbox); files on that service are deleted the normal way.",
+            Assert.Single(NotApplied(log)));
     });
 
     [Theory]
@@ -1357,7 +1372,8 @@ public class UiTextTests
         var run = CheckedRun(form, HardSync("mg", flag, value) with { HardDeleteArgs = Stale });
 
         Assert.Empty(run.Spec.HardDeleteArgs);
-        Assert.Single(NotApplied(log));
+        Assert.Equal("'nightly': permanent delete not applied to mg (type could not be determined); "
+            + "files on that service are deleted the normal way.", Assert.Single(NotApplied(log)));
     });
 
     // A run that needs no list still gets its flags worked out afresh.

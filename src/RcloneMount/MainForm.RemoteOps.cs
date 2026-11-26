@@ -646,11 +646,12 @@ namespace RcloneMount
                 UsesOtherConfig(spec.ExtraArgs)
                     || (RcloneRemote.ConfigFlag(spec.ExtraArgs) is not null && SettingsService.RcloneConfigPathUnknown));
             run.Spec = spec with { HardDeleteArgs = HardDeletePolicy.Args(sides) };
+            // Per service, not per side: one part of a union can get a flag while another cannot.
             var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown)
-                .Select(s => $"{(s.IsSource ? "source" : "destination")} \"{s.Remote}\"").Distinct().ToList();
+                .Select(s => $"{s.Remote} ({s.Type ?? "type could not be determined"})").Distinct().ToList();
             if (missed.Count > 0)
                 activityLog.Warn($"'{run.DisplayName}': permanent delete not applied to {string.Join(", ", missed)}; "
-                    + "files there are deleted the normal way.");
+                    + $"files on {(missed.Count == 1 ? "that service" : "those services")} are deleted the normal way.");
         }
 
         // Called by the queue just before rclone starts, so a change made since the last Refresh is caught.
