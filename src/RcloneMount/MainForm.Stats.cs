@@ -129,6 +129,13 @@ namespace RcloneMount
                         row.UpdateSpace(sample.TotalBytes, sample.UsedBytes);
                 }
             }
+            if (driveList is null) return; // the Drives page was never built
+            foreach (var row in driveList.Controls.OfType<DriveRow>())
+            {
+                if (!perMount.TryGetValue(row.Mount.Id, out var sample)) continue;
+                row.UpdateStats(sample.BytesPerSecond, sample.UploadsPending);
+                if (sample.HasSpaceInfo) row.UpdateSpace(sample.TotalBytes, sample.UsedBytes); // as above
+            }
         }
 
         // Detect the "process alive but WinFsp detached" case. We debounce transitions in

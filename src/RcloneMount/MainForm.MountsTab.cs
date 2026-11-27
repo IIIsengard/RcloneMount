@@ -405,6 +405,7 @@ namespace RcloneMount
             RebuildRailSelection();
             RefreshDetail();
             if (hadFocus) RailRows().FirstOrDefault(r => r.TabStop)?.Select();
+            RefreshDrives(); // a new remote list changes which drives have lost theirs, and their badges
         }
 
         // The configured remotes, then a stand-in for each other name a mount uses, so every mount has a row.
@@ -723,8 +724,9 @@ namespace RcloneMount
             {
                 UpdateRailStatus();
                 RefreshDetail();
+                RefreshDrives();
             }
-            else RebuildRail();
+            else RebuildRail(); // refreshes the drives too
             UpdateStatusBar();
         }
 

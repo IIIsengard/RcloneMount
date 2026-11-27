@@ -212,133 +212,29 @@ namespace RcloneMount
             BackColor = Theme.SurfaceBase;
             ForeColor = Theme.TextPrimary;
 
-            // Mockup-style pill tabs. Three panels stacked in a content host; the pill bar
-            // toggles visibility. This replaces the native TabControl chrome (which is impossible
-            // to theme in dark mode).
-            var tabHost = new Panel { Location = new Point(LayoutMetrics.TabPadding, LayoutMetrics.TabPadding), Size = new Size(LayoutMetrics.TabHostWidth, 578), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, BackColor = Theme.SurfaceBase };
+            // The left column (MainForm.Navigation.cs) switches the pages in the host to its right.
+            // Plain panels: the native TabControl's chrome cannot be themed in dark mode.
+            var nav = new Panel { Dock = DockStyle.Left, Width = LayoutMetrics.NavWidth, BackColor = Theme.SurfaceSunken };
+            var pageX = LayoutMetrics.NavWidth + LayoutMetrics.TabPadding;
+            var contentHost = new Panel { Location = new Point(pageX, LayoutMetrics.TabPadding), Size = new Size(LayoutMetrics.TabHostWidth, 578), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, BackColor = Theme.SurfaceBase };
+            BuildNavigation(nav, contentHost);
+            Panel Page(AppPage page) => pages[page].Page;
+            tabTransfers = Page(AppPage.Transfers);
 
-            var pillBar = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Theme.SurfaceRaised };
-            var pillBarBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Theme.BorderSubtle };
-            pillBar.Controls.Add(pillBarBorder);
-
-            // Brand: app icon + name on the left.
-            var brand = new Panel { Location = new Point(14, 8), Size = new Size(180, 30), BackColor = Color.Transparent };
-            var brandIcon = new Panel { Location = new Point(0, 3), Size = new Size(24, 24), BackColor = Color.Transparent };
-            brandIcon.Paint += (_, e) =>
-            {
-                e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                e.Graphics.DrawIcon(AppIcon.Get(), new Rectangle(0, 0, 24, 24));
-            };
-            var brandName = new Label { Text = "RcloneMount", Location = new Point(32, 6), AutoSize = true, Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), ForeColor = Theme.TextPrimary, BackColor = Color.Transparent };
-            brand.Controls.Add(brandIcon);
-            brand.Controls.Add(brandName);
-            pillBar.Controls.Add(brand);
-
-            var pillGroup = new FlowLayoutPanel
-            {
-                Location = new Point(210, 9),
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = Theme.SurfaceSunken,
-                Padding = new Padding(3),
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
-            };
-            pillBar.Resize += (_, _) =>
-            {
-                if (pillGroup.Width > 0)
-                    pillGroup.Location = new Point((pillBar.Width - pillGroup.Width) / 2, 9);
-            };
-            pillGroup.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawRectangle(pen, 0, 0, pillGroup.Width - 1, pillGroup.Height - 1);
-            };
-
-            var pillMounts    = MakePillTab("Mounts",    isActive: true);
-            var pillLog       = MakePillTab("Log",       isActive: false);
-            var pillTransfers = MakePillTab("Transfers", isActive: false);
-            var pillJobs      = MakePillTab("Jobs",      isActive: false);
-            var pillSettings  = MakePillTab("Settings",  isActive: false);
-            var pillAbout     = MakePillTab("About",     isActive: false);
-            pillGroup.Controls.Add(pillMounts);
-            pillGroup.Controls.Add(pillTransfers);
-            pillGroup.Controls.Add(pillJobs);
-            pillGroup.Controls.Add(pillLog);
-            pillGroup.Controls.Add(pillSettings);
-            pillGroup.Controls.Add(pillAbout);
-            pillBar.Controls.Add(pillGroup);
-
-            var contentHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
-            var tabMounts    = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
-            var tabLog       = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false };
-            var tabTransfers = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false };
-            var tabJobs      = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false };
-            var tabPrereq    = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false, AutoScroll = true };
-            var tabAbout     = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false, AutoScroll = true };
-            contentHost.Controls.Add(tabMounts);
-            contentHost.Controls.Add(tabLog);
-            contentHost.Controls.Add(tabTransfers);
-            contentHost.Controls.Add(tabJobs);
-            contentHost.Controls.Add(tabPrereq);
-            contentHost.Controls.Add(tabAbout);
-            this.tabTransfers = tabTransfers;
-
-            tabHost.Controls.Add(contentHost);
-            tabHost.Controls.Add(pillBar);
-            (pillBar.TabIndex, contentHost.TabIndex) = (0, 1); // Tab starts at the top; the add order is for docking
-
-            void SwitchTab(int index)
-            {
-                tabMounts.Visible    = index == 0;
-                tabLog.Visible       = index == 1;
-                tabTransfers.Visible = index == 2;
-                tabJobs.Visible      = index == 5;
-                tabPrereq.Visible    = index == 3;
-                tabAbout.Visible     = index == 4;
-                SetPillActive(pillMounts,    index == 0);
-                SetPillActive(pillLog,       index == 1);
-                SetPillActive(pillTransfers, index == 2);
-                SetPillActive(pillJobs,      index == 5);
-                SetPillActive(pillSettings,  index == 3);
-                SetPillActive(pillAbout,     index == 4);
-            }
-            // A mouse click moves focus off the pill; a keyboard user stays on it.
-            void Open(int index, EventArgs e)
-            {
-                SwitchTab(index);
-                if (e is MouseEventArgs) contentHost.Focus();
-            }
-            pillMounts.Click    += (_, e) => Open(0, e);
-            pillLog.Click       += (_, e) => { Open(1, e); ScrollLogToEnd(); };
-            pillTransfers.Click += (_, e) => Open(2, e);
-            pillJobs.Click      += (_, e) => Open(5, e);
-            pillSettings.Click  += (_, e) => { Open(3, e); RefreshBackupsList(); };
-            pillAbout.Click     += (_, e) => Open(4, e);
-
-            // ── Transfers tab ─────────────────────────
-            BuildTransfersTab(tabTransfers);
-
-            // ── Jobs tab (saved templates) ────────────
-            BuildJobsTab(tabJobs);
-
-            // ── Mounts tab (master-detail) ─────────────────────────
-            BuildMountsTab(tabMounts);
-
-            // ── Log tab ────────────────────────────────────────────
-            BuildLogTab(tabLog);
-
-            // ── Settings tab (sectioned) ───────────────────────────
-            BuildSettingsTab(tabPrereq);
-
-            // ── About tab ──────────────────────────────────────────
-            BuildAboutTab(tabAbout);
+            BuildDrivesPage(Page(AppPage.Drives));
+            BuildTransfersTab(Page(AppPage.Transfers));
+            BuildJobsTab(Page(AppPage.Jobs));
+            BuildMountsTab(Page(AppPage.Accounts));
+            BuildLogTab(Page(AppPage.Log));
+            BuildSettingsTab(Page(AppPage.Settings));
+            BuildAboutTab(Page(AppPage.About));
+            ShowPage(AppPage.Drives);
 
             // Status strip is a single label that paints three text regions itself — left
             // (mount count), center (transfer rate), right (app version). Overlaying separate
             // labels turned out to be fragile with Anchor+Location math, so we owner-draw.
-            lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(12, 605), Size = new Size(990, 24), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120, 0) };
+            // It and Quit sit under the pages, as wide as they are.
+            lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(pageX, 605), Size = new Size(LayoutMetrics.TabHostWidth - 106, 24), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120, 0) };
             statusRightText = $"RcloneMount v{AppVersion}";
             lblStatus.Paint += (_, e) =>
             {
@@ -367,7 +263,7 @@ namespace RcloneMount
             var btnQuit = new Button
             {
                 Text = "Quit",
-                Location = new Point(1010, 605),
+                Location = new Point(pageX + LayoutMetrics.TabHostWidth - 98, 605),
                 Size = new Size(98, 24),
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 FlatStyle = FlatStyle.Flat,
@@ -381,13 +277,14 @@ namespace RcloneMount
             btnQuit.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
             btnQuit.Click += (_, _) => { exitFromTray = true; Close(); };
 
-            ApplyThemeToSettingsTab(tabPrereq);
+            ApplyThemeToSettingsTab(Page(AppPage.Settings));
             NativeTheme.ApplyTitleBarTheme(this);
             NativeTheme.ApplyDarkChromeIfDark(txtLog);
+            NativeTheme.ApplyDarkChromeIfDark(driveList);
             NativeTheme.ApplyDarkChromeIfDark(railList);
             NativeTheme.ApplyDarkChromeIfDark(detailScroll);
-            NativeTheme.ApplyDarkChromeIfDark(tabPrereq);
-            NativeTheme.ApplyDarkChromeIfDark(tabAbout);
+            NativeTheme.ApplyDarkChromeIfDark(Page(AppPage.Settings));
+            NativeTheme.ApplyDarkChromeIfDark(Page(AppPage.About));
 
             // Double-buffer the mount-area containers so the multi-refresh sequence during
             // startup (initial paint → post-rclone-detect rebuild → per-mount
@@ -403,7 +300,9 @@ namespace RcloneMount
             EnableDoubleBuffering(detailScroll);
             EnableDoubleBuffering(detailStack);
             EnableDoubleBuffering(railList);
-            Controls.Add(tabHost);
+            EnableDoubleBuffering(driveList);
+            Controls.Add(nav); // first: Tab starts in the column
+            Controls.Add(contentHost);
             Controls.Add(lblStatus);
             Controls.Add(btnQuit);
 
@@ -1068,13 +967,16 @@ namespace RcloneMount
             var b = new NavButton
             {
                 Text = text,
-                Size = new Size(88, 24),
                 FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false,
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.75f, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(8, 0, 0, 0),
                 Cursor = Cursors.Hand,
-                Margin = new Padding(0, 0, 2, 0),
+                Margin = new Padding(0, 0, 0, 2),
             };
+            // One item of the left column: its width inside the column's 8 px sides, its height from the text.
+            b.Size = new Size(LayoutMetrics.NavWidth - 16, Math.Max(30, TextRenderer.MeasureText("Ag", b.Font).Height + 12));
             b.FlatAppearance.BorderSize = 0;
             SetPillActive(b, isActive);
             return b;

@@ -1847,7 +1847,7 @@ public class UiTextTests
 
     // MainForm's own constructor loads settings, adds a tray icon and auto-mounts. Run only the
     // Form base constructor, then call single tab builders with just the fields they read.
-    private static MainForm Shell()
+    internal static MainForm Shell()
     {
         var form = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
         typeof(Form).GetConstructor(Type.EmptyTypes)!.Invoke(form, null);
@@ -1865,9 +1865,9 @@ public class UiTextTests
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static FieldInfo Field(string name) => typeof(MainForm).GetField(name, Private)!;
-    private static void Set(MainForm form, string name, object value) => Field(name).SetValue(form, value);
-    private static object? Get(MainForm form, string name) => Field(name).GetValue(form);
-    private static void Call(MainForm form, string name, params object?[] args) =>
+    internal static void Set(MainForm form, string name, object value) => Field(name).SetValue(form, value);
+    internal static object? Get(MainForm form, string name) => Field(name).GetValue(form);
+    internal static void Call(MainForm form, string name, params object?[] args) =>
         Finish(typeof(MainForm).GetMethod(name, Private)!.Invoke(form, args) as Task);
 
     // Some actions save settings (redirected by TestIsolation). Wait for the action and its saves,
@@ -1909,7 +1909,7 @@ public class UiTextTests
         Assert.All(labels, l => Assert.False(l.UseMnemonic, l.Text));
     }
 
-    private static void Sta(Action body)
+    internal static void Sta(Action body)
     {
         Exception? failure = null;
         var thread = new Thread(() =>

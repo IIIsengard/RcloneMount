@@ -108,6 +108,50 @@ public class DriveRowTests
         }
     });
 
+    // Through the real message loop: F10 comes as a system key, which a form can take before the row sees it.
+    [Theory]
+    [InlineData(WmKeyDown, Keys.Apps, false)]
+    [InlineData(WmSysKeyDown, Keys.F10, true)]
+    public void MenuKeys_OnAShownForm_OpenTheMenu(int message, Keys key, bool shift) => Sta(() =>
+    {
+        using var window = new Form
+        {
+            StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false,
+        };
+        var row = Row(Drive(), MountRowStatus.Mounted);
+        window.Controls.Add(row);
+        window.Show();
+        row.Focus();
+        var (actions, menus) = Listen(row);
+
+        var state = new byte[256];
+        Assert.True(GetKeyboardState(state));
+        var pressed = (byte[])state.Clone();
+        pressed[(int)Keys.ShiftKey] = (byte)(shift ? 0x80 : 0);
+        Assert.True(SetKeyboardState(pressed));
+        try
+        {
+            Assert.True(PostMessage(row.Handle, message, (IntPtr)key, (IntPtr)1));
+            Application.DoEvents();
+        }
+        finally { SetKeyboardState(state); }
+
+        Assert.Single(menus);
+        Assert.Empty(actions);
+    });
+
+    private const int WmKeyDown = 0x0100;
+    private const int WmSysKeyDown = 0x0104;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetKeyboardState(byte[] state);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetKeyboardState(byte[] state);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
     [Fact]
     public void AccessibleName_SaysStatusInWords() => Sta(() =>
     {
