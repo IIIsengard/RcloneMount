@@ -451,7 +451,7 @@ namespace RcloneMount.UI
             return $"{FormatBytes(used)} / {FormatBytes(total)}";
         }
 
-        private static string FormatBytes(long bytes)
+        internal static string FormatBytes(long bytes)
         {
             if (bytes <= 0) return "0 B";
             string[] u = { "B", "KB", "MB", "GB", "TB", "PB" };

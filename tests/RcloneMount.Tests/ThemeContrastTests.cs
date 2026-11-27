@@ -19,7 +19,7 @@ public class ThemeContrastTests
         ("Good",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "GoodTint" }),
         ("Warn",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "WarnTint" }),
         ("Critical",      new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "CriticalTint" }),
-        ("Idle",          new[] { "IdleTint" }),
+        ("Idle",          new[] { "SurfaceRaised", "IdleTint" }),
         ("TextOnAccent",  new[] { "AccentFill", "AccentFillHover" }),
         ("TextOnWarn",    new[] { "Warn" }),
     };
