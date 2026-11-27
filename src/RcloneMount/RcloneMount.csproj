@@ -33,5 +33,6 @@
     <Content Include="provider-icons\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <EmbeddedResource Include="app.ico" LogicalName="RcloneMount.app.ico" />
   </ItemGroup>
 </Project>
