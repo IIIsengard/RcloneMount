@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows.Forms;
+using RcloneMount.Models;
+using RcloneMount.Services;
+
+namespace RcloneMount.UI
+{
+    public enum DriveGroup { NeedsAttention, Connected, NotConnected }
+    public enum DriveTone { Good, Warn, Critical, Idle }
+    public enum DriveAction { Open, Connect, Disconnect, Reconnect, TryAgain, Edit, Remove, More }
+
+    // Primary is the row's button and Enter; Toggle is Space, null when there is nothing to switch.
+    internal sealed record DriveState(DriveGroup Group, string Word, string Detail, DriveTone Tone,
+        DriveAction Primary, DriveAction? Toggle);
+
+    // What the Drives page says about a mount, and what can be done with it. No controls here.
+    internal static class DriveListModel
+    {
+        private const string StartsWithWindows = "starts with Windows";
+
+        public static DriveState Describe(Mount m, MountRowStatus status, bool remoteLost, int uploadsPending,
+            double bytesPerSecond)
+        {
+            var uploads = "";
+            if (uploadsPending > 0)
+            {
+                uploads = uploadsPending == 1 ? "1 upload waiting" : $"{uploadsPending} uploads waiting";
+                if (status == MountRowStatus.Mounted && bytesPerSecond >= 1024)
+                    uploads += ", " + RcloneStatsPoller.FormatRate(bytesPerSecond);
+            }
+
+            return status switch
+            {
+                MountRowStatus.Detached => new(DriveGroup.NeedsAttention, "Not responding", uploads,
+                    DriveTone.Warn, DriveAction.Reconnect, DriveAction.Disconnect),
+                MountRowStatus.External => new(DriveGroup.Connected, "Connected elsewhere", "by another rclone program",
+                    DriveTone.Warn, DriveAction.Open, DriveAction.Disconnect),
+                MountRowStatus.Mounted => new(DriveGroup.Connected, "Connected",
+                    Join(m.AutoMount ? StartsWithWindows : "", uploads),
+                    DriveTone.Good, DriveAction.Open, DriveAction.Disconnect),
+                _ when remoteLost => new(DriveGroup.NeedsAttention, "Remote missing", "not in rclone configuration",
+                    DriveTone.Warn, DriveAction.Edit, null),
+                _ when m.MountFailed => new(DriveGroup.NeedsAttention, "Couldn't connect", "see Log",
+                    DriveTone.Critical, DriveAction.TryAgain, DriveAction.Connect),
+                _ => new(DriveGroup.NotConnected, "Off",
+                    m.AutoMount ? StartsWithWindows : "you connect it when you need it",
+                    DriveTone.Idle, DriveAction.Connect, DriveAction.Connect)
+            };
+        }
+
+        public static string Title(Mount m)
+        {
+            // Leading slashes go, as in the rclone argument, so "/" is the whole drive too.
+            var path = m.RemotePath?.TrimStart('/');
+            return $"{m.RemoteName} / {(string.IsNullOrEmpty(path) ? "whole drive" : path)}";
+        }
+
+        public static string ActionText(DriveAction a) => a switch
+        {
+            DriveAction.Reconnect => "Reconnect now",
+            DriveAction.TryAgain => "Try again",
+            DriveAction.Edit => "Edit drive…",
+            DriveAction.Remove => "Remove drive…",
+            _ => a.ToString()
+        };
+
+        public static string Summary(IReadOnlyCollection<DriveState> all)
+        {
+            var connected = all.Count(s => s.Group == DriveGroup.Connected);
+            var attention = all.Count(s => s.Group == DriveGroup.NeedsAttention);
+            return Join($"{connected} of {all.Count} connected",
+                attention == 0 ? "" : $"{attention} {(attention == 1 ? "needs" : "need")} attention");
+        }
+
+        public static bool Matches(Mount m, string? query)
+        {
+            var q = query?.Trim();
+            if (string.IsNullOrEmpty(q)) return true;
+            return new[] { m.DriveLetter, m.RemoteName, m.RemotePath }
+                .Any(s => s?.Contains(q, StringComparison.OrdinalIgnoreCase) == true);
+        }
+
+        public static DriveAction? ActionForKey(Keys keyData, DriveState state) => keyData switch
+        {
+            Keys.Enter => state.Primary,
+            Keys.Space => state.Toggle,
+            Keys.Delete => DriveAction.Remove,
+            Keys.Apps or (Keys.Shift | Keys.F10) => DriveAction.More,
+            _ => null
+        };
+
+        private static string Join(params string[] parts) =>
+            string.Join(" · ", parts.Where(p => p.Length > 0));
+    }
+}
