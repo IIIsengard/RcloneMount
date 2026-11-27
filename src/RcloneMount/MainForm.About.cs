@@ -67,7 +67,7 @@ namespace RcloneMount
             {
                 e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                e.Graphics.DrawIcon(AppIcon.Get(), new Rectangle(0, 0, 64, 64));
+                e.Graphics.DrawIcon(AppIcon.Get(64), new Rectangle(0, 0, 64, 64));
             };
             var brandName = new Label
             {

@@ -57,7 +57,7 @@ namespace RcloneMount
             {
                 e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                e.Graphics.DrawIcon(AppIcon.Get(), new Rectangle(0, 0, 24, 24));
+                e.Graphics.DrawIcon(AppIcon.Get(24), new Rectangle(0, 0, 24, 24));
             };
             var brandName = new Label { Text = "RcloneMount", Location = new Point(48, 17), AutoSize = true, Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), ForeColor = Theme.TextPrimary, BackColor = Color.Transparent };
             brand.Height = Math.Max(24, 3 + brandName.PreferredHeight) + 28;

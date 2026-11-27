@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
 using RcloneMount.UI;
 
 namespace RcloneMount.Tests;
@@ -8,10 +10,49 @@ public class AppIconTests
     [Fact]
     public void EmbeddedIcon_Loads()
     {
-        using var icon = AppIcon.Embedded();
-
-        Assert.Equal(new Size(32, 32), icon.Size);
+        Assert.Equal(SystemInformation.IconSize, AppIcon.Get().Size);
     }
+
+    // The tray, side bar and About page draw these.
+    [Theory]
+    [InlineData(16)]
+    [InlineData(20)]
+    [InlineData(24)]
+    [InlineData(32)]
+    [InlineData(64)]
+    public void ASizedIcon_IsThatFrame_AndCached(int size)
+    {
+        var icon = AppIcon.Get(size);
+
+        Assert.Equal(new Size(size, size), icon.Size);
+        Assert.Same(icon, AppIcon.Get(size));
+        AssertDrawing(icon);
+    }
+
+    [Fact]
+    public void ATitleBar_GetsTheSmallFrame() => UiTextTests.Sta(() =>
+    {
+        using var form = new Form { Icon = AppIcon.Get() };
+
+        var handle = SendMessage(form.Handle, 0x7F /* WM_GETICON */, 0 /* ICON_SMALL */, 0);
+
+        Assert.NotEqual(IntPtr.Zero, handle);
+        using var shown = Icon.FromHandle(handle);
+        Assert.Equal(SystemInformation.SmallIconSize, shown.Size);
+        AssertDrawing(shown);
+    });
+
+    // Halfway down the left edge the small drawing's tile is solid; the large one leaves a margin there.
+    private static void AssertDrawing(Icon icon)
+    {
+        using var frame = icon.ToBitmap();
+        var alpha = frame.GetPixel(0, frame.Height / 2).A;
+        if (frame.Width <= 24) Assert.Equal(255, alpha);
+        else Assert.InRange(alpha, 0, 128);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 
     [Fact]
     public void IconFrames_AreVioletWithAWhiteCloud()

@@ -312,7 +312,7 @@ namespace RcloneMount
             trayMenu.Opening += TrayMenu_Opening;
             trayIcon = new NotifyIcon
             {
-                Icon = AppIcon.Get(),
+                Icon = AppIcon.Get(SystemInformation.SmallIconSize.Width),
                 Text = "RcloneMount",
                 ContextMenuStrip = trayMenu,
                 Visible = true
