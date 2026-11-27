@@ -1168,7 +1168,7 @@ public class UiTextTests
             () => File.WriteAllText(Path.Combine(dir, "release.txt"), ""));
     }
 
-    private static Task Begin(MainForm form, string name, params object?[] args)
+    internal static Task Begin(MainForm form, string name, params object?[] args)
     {
         var method = typeof(MainForm).GetMethod(name, Private)!;
         return (Task)method.Invoke(form, args)!;
@@ -1872,7 +1872,7 @@ public class UiTextTests
 
     // Some actions save settings (redirected by TestIsolation). Wait for the action and its saves,
     // so none is still running when a later test controls the save gate.
-    private static void Finish(Task? action)
+    internal static void Finish(Task? action)
     {
         var saveGate = (SemaphoreSlim)typeof(SettingsService)
             .GetField("saveGate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;

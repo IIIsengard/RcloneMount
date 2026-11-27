@@ -201,22 +201,31 @@ namespace RcloneMount
             driveList.ScrollControlIntoView(row);
         }
 
-        // The existing actions, with their confirmations and the pending-uploads guard.
+        // Mount Ids with an action running. Created on first use: test shells skip field initializers.
+        private HashSet<string>? drivesBusy;
+
+        // The existing actions, with their confirmations and the pending-uploads guard. One at a time per
+        // drive: a double-click or a held Enter must not ask twice or stop a drive the first one restarted.
         private async Task RunDriveActionAsync(Mount m, DriveAction action)
         {
-            switch (action)
+            if (action == DriveAction.Open) { OpenDrive(m); return; }
+            if (!(drivesBusy ??= new(StringComparer.Ordinal)).Add(m.Id)) return;
+            try
             {
-                case DriveAction.Open: OpenDrive(m); break;
-                case DriveAction.Connect or DriveAction.TryAgain: await MountAsync(m); break;
-                case DriveAction.Disconnect: await UnmountAsync(m); break;
-                case DriveAction.Edit: await EditMountAsync(m); break;
-                case DriveAction.Remove: await RemoveMountAsync(m); break;
-                case DriveAction.Reconnect:
-                    await UnmountAsync(m);
-                    // Still up when the user kept it at the uploads prompt, or the unmount failed.
-                    if (mountService is { } service && !service.IsMounted(m)) await MountAsync(m);
-                    break;
+                switch (action)
+                {
+                    case DriveAction.Connect or DriveAction.TryAgain: await MountAsync(m); break;
+                    case DriveAction.Disconnect: await UnmountAsync(m); break;
+                    case DriveAction.Edit: await EditMountAsync(m); break;
+                    case DriveAction.Remove: await RemoveMountAsync(m); break;
+                    case DriveAction.Reconnect:
+                        await UnmountAsync(m);
+                        // Still up when the user kept it at the uploads prompt, or the unmount failed.
+                        if (mountService is { } service && !service.IsMounted(m)) await MountAsync(m);
+                        break;
+                }
             }
+            finally { drivesBusy.Remove(m.Id); }
         }
 
         private void ShowDriveMenu(DriveRow row)

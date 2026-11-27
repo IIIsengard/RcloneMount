@@ -97,44 +97,59 @@ public class DrivesPageTests
     [Fact]
     public void Reconnect_WhenStillMounted_DoesNotMountAgain() => Sta(() =>
     {
-        // Everything a mount needs, so a wrong second mount runs on (and times out) instead of stopping at a message box.
-        var form = Shell();
-        var mount = Drive(Letters[0]);
-        ((List<Mount>)Get(form, "mounts")!).Add(mount);
-        Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
-        var log = new ActivityLog();
-        var logged = new List<string>();
-        log.Appended += e => logged.Add(e.Message);
-        Set(form, "activityLog", log);
-        Call(form, "BuildMountsTab", new Panel());
-        Set(form, "detachedMountIds", new HashSet<string>());
-        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
-        Set(form, "winFspInfo", RuntimeHelpers.GetUninitializedObject(typeof(MainForm)
-            .GetField("winFspInfo", BindingFlags.Instance | BindingFlags.NonPublic)!.FieldType));
         using var service = new RcloneMountService("no-rclone.exe");
-        CliMountTests.PretendMounted(service, mount); // rclone does not answer: the guard asks
-        Set(form, "mountService", service);
-        var processes = (IDictionary)typeof(RcloneMountService)
-            .GetField("processes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
-        var process = processes[mount.Id];
+        var (form, mount, logged) = Running(service);
+        var process = Processes(service)[mount.Id];
 
-        var prompts = 0;
-        void Cancel(object? sender, EventArgs e)
-        {
-            if (Get(form, "uploadsDialog") is Form { Visible: true, DialogResult: DialogResult.None } prompt)
-            {
-                prompts++;
-                prompt.DialogResult = DialogResult.Cancel;
-            }
-        }
-        Application.Idle += Cancel;
-        try { Call(form, "RunDriveActionAsync", mount, DriveAction.Reconnect); }
-        finally { Application.Idle -= Cancel; }
+        var prompts = CancelPrompts(() => Call(form, "RunDriveActionAsync", mount, DriveAction.Reconnect));
 
         Assert.Equal(1, prompts);
         Assert.True(service.IsMounted(mount));
-        Assert.Same(process, processes[mount.Id]);
+        Assert.Same(process, Processes(service)[mount.Id]);
         Assert.DoesNotContain(logged, m => m.StartsWith("Mounting"));
+    });
+
+    // A double-click or a held Enter: a second Reconnect while the first waits at the prompt would ask
+    // again, and could stop the drive the first one has just started.
+    [Fact]
+    public void ASecondAction_OnADriveThatIsBusy_IsIgnored() => Sta(() =>
+    {
+        using var service = new RcloneMountService("no-rclone.exe");
+        var (form, mount, logged) = Running(service);
+        var process = Processes(service)[mount.Id];
+        Task? second = null;
+
+        var prompts = CancelPrompts(() =>
+        {
+            Finish(Begin(form, "RunDriveActionAsync", mount, DriveAction.Reconnect));
+            Finish(second);
+        }, whilePrompted: () => second = Begin(form, "RunDriveActionAsync", mount, DriveAction.Reconnect));
+
+        Assert.NotNull(second);
+        Assert.Equal(1, prompts);
+        Assert.Same(process, Processes(service)[mount.Id]);
+        Assert.DoesNotContain(logged, m => m.StartsWith("Mounting"));
+
+        // Free again once it has finished.
+        Assert.Equal(1, CancelPrompts(() => Call(form, "RunDriveActionAsync", mount, DriveAction.Disconnect)));
+    });
+
+    [Fact]
+    public void ADriveThatStopsResponding_MovesUnderNeedsAttention() => Sta(() =>
+    {
+        using var service = new RcloneMountService("no-rclone.exe");
+        var (form, mount, _) = Running(service);
+        Set(form, "unhealthyPollHits", new Dictionary<string, int>());
+        Set(form, "recoverDeferred", Activator.CreateInstance(Field("recoverDeferred").FieldType)!);
+        BuildPage(form);
+        Assert.Equal(new[] { "Connected  1", mount.DriveLetter }, Shown(form));
+
+        var unresponsive = new Dictionary<string, MountSample> { [mount.Id] = new() { MountId = mount.Id, Healthy = false } };
+        var polls = (int)typeof(MainForm).GetField("DetachHitThreshold", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        for (var i = 0; i < polls; i++) Call(form, "RunDetachWatchdog", unresponsive);
+
+        Assert.Equal(new[] { "Needs attention  1", mount.DriveLetter }, Shown(form));
+        Assert.Equal("Reconnect now", Rows(form).Single().PrimaryButton.Text);
     });
 
     [Fact]
@@ -191,11 +206,63 @@ public class DrivesPageTests
     {
         var form = Shell();
         ((List<Mount>)Get(form, "mounts")!).AddRange(drives);
-        var page = new Panel { Size = new Size(LayoutMetrics.TabHostWidth, 532) };
-        Call(form, "BuildDrivesPage", page);
-        Call(form, "RefreshDrives");
+        BuildPage(form);
         return form;
     }
+
+    private static void BuildPage(MainForm form)
+    {
+        Call(form, "BuildDrivesPage", new Panel { Size = new Size(LayoutMetrics.TabHostWidth, 532) });
+        Call(form, "RefreshDrives");
+    }
+
+    // One running drive (a stand-in process whose rclone does not answer, so an unmount asks first), and
+    // everything a mount needs: a wrong second mount then runs on and times out instead of stopping at a message box.
+    private static (MainForm Form, Mount Mount, List<string> Logged) Running(RcloneMountService service)
+    {
+        var form = Shell();
+        var mount = Drive(Letters[0]);
+        ((List<Mount>)Get(form, "mounts")!).Add(mount);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+        var log = new ActivityLog();
+        var logged = new List<string>();
+        log.Appended += e => logged.Add(e.Message);
+        Set(form, "activityLog", log);
+        Call(form, "BuildMountsTab", new Panel());
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        Set(form, "winFspInfo", RuntimeHelpers.GetUninitializedObject(Field("winFspInfo").FieldType));
+        CliMountTests.PretendMounted(service, mount);
+        Set(form, "mountService", service);
+        return (form, mount, logged);
+    }
+
+    private static IDictionary Processes(RcloneMountService service) => (IDictionary)typeof(RcloneMountService)
+        .GetField("processes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+
+    // Runs body and answers every pending-uploads prompt it raises with Cancel. Returns how many there were.
+    private static int CancelPrompts(Action body, Action? whilePrompted = null)
+    {
+        var prompts = 0;
+        void Cancel(object? sender, EventArgs e)
+        {
+            foreach (var prompt in Application.OpenForms.OfType<PendingUploadsDialog>()
+                         .Where(p => p.Visible && p.DialogResult == DialogResult.None).ToList())
+            {
+                prompts++;
+                var then = whilePrompted;
+                whilePrompted = null;
+                then?.Invoke();
+                prompt.DialogResult = DialogResult.Cancel;
+            }
+        }
+        Application.Idle += Cancel;
+        try { body(); }
+        finally { Application.Idle -= Cancel; }
+        return prompts;
+    }
+
+    private static FieldInfo Field(string name) => typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     // The page on a shown window off the screen, so rows can take the focus.
     private static Form Window(MainForm form)

@@ -217,6 +217,7 @@ namespace RcloneMount
             {
                 UpdateRailStatus();
                 RefreshDetail();
+                RefreshDrives();
             }
         }
 
