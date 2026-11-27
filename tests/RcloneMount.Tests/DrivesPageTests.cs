@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Drawing;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
@@ -198,6 +199,199 @@ public class DrivesPageTests
             "Show account", "Show log", "-", "Remove drive…",
         }, Menu(off));
     });
+
+    [Theory]
+    [InlineData(false, false, "Install or locate rclone to add a drive.", "Open Settings", false)]
+    [InlineData(true, false, "Add your first account. Then choose a drive letter for it.", "Add your first account", false)]
+    [InlineData(true, true, "No drives yet.", "Add drive", true)]
+    public void EmptyState_OffersTheNextStep(bool rclone, bool account, string message, string button, bool canAdd) => Sta(() =>
+    {
+        var form = Shell();
+        if (rclone) Set(form, "configService", new RcloneConfigService("no-rclone.exe"));
+        if (account) Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+
+        BuildPage(form);
+
+        Assert.Equal(new[] { message, button }, Shown(form));
+        Assert.Equal(canAdd, ((Button)Get(form, "addDriveBtn")!).Enabled);
+
+        ((List<Mount>)Get(form, "mounts")!).Add(Drive(Letters[0]));
+        Call(form, "RefreshDrives");
+
+        Assert.Equal(new[] { "Not connected  1", Letters[0] }, Shown(form));
+        Assert.Equal(canAdd, ((Button)Get(form, "addDriveBtn")!).Enabled);
+    });
+
+    [Fact]
+    public void EmptyState_OpenSettings_ShowsTheSettingsPage() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+
+        ((Button)Get(form, "driveEmptyBtn")!).PerformClick();
+
+        AssertOnly(form, AppPage.Settings);
+    });
+
+    [Theory]
+    [InlineData(Keys.D1, 0)]
+    [InlineData(Keys.D2, 1)]
+    [InlineData(Keys.D3, 2)]
+    [InlineData(Keys.D4, 3)]
+    [InlineData(Keys.D5, 4)]
+    [InlineData(Keys.D6, 5)]
+    public void Shortcuts_OpenPages(Keys digit, int at) => Sta(() =>
+    {
+        var page = new[] { AppPage.Drives, AppPage.Transfers, AppPage.Jobs, AppPage.Accounts, AppPage.Log, AppPage.Settings }[at];
+        var form = Shell();
+        using var window = Navigated(form);
+        Call(form, "ShowPage", AppPage.About);
+
+        Assert.True(Shortcut(form, Keys.Control | digit));
+
+        AssertOnly(form, page);
+        Assert.True(Entry(form, page).Item.Focused); // never left on a control of the page that went away
+    });
+
+    // Ctrl+N and Ctrl+F belong to the Drives page, and Ctrl+N to an enabled button.
+    [Fact]
+    public void Shortcuts_OnTheDrivesPage() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+        var filter = (TextBox)Get(form, "driveFilter")!;
+        filter.Text = "abc";
+
+        Assert.False(Shortcut(form, Keys.Control | Keys.N)); // disabled: no rclone
+        Assert.True(Shortcut(form, Keys.Control | Keys.F));
+        Assert.True(filter.Focused);
+        Assert.Equal("abc", filter.SelectedText);
+
+        Set(form, "configService", new RcloneConfigService("no-rclone.exe"));
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+        Call(form, "RefreshDrives");
+        var dialogs = 0;
+        void Close(object? sender, EventArgs e)
+        {
+            foreach (var dialog in Application.OpenForms.OfType<AddMountForm>()
+                         .Where(d => d.Visible && d.DialogResult == DialogResult.None).ToList())
+            {
+                dialogs++;
+                dialog.DialogResult = DialogResult.Cancel;
+            }
+        }
+        Application.Idle += Close;
+        try { Assert.True(Shortcut(form, Keys.Control | Keys.N)); }
+        finally { Application.Idle -= Close; }
+        Assert.Equal(1, dialogs);
+
+        Call(form, "ShowPage", AppPage.Log);
+
+        Assert.False(Shortcut(form, Keys.Control | Keys.N));
+        Assert.False(Shortcut(form, Keys.Control | Keys.F));
+    });
+
+    [Fact]
+    public void NavCount_FollowsAttention() => Sta(() =>
+    {
+        var form = Shell();
+        var drive = Drive(Letters[0]);
+        ((List<Mount>)Get(form, "mounts")!).Add(drive);
+        using var window = Navigated(form);
+        var item = Entry(form, AppPage.Drives).Item;
+        Assert.Equal("Drives", item.Text);
+        Assert.Null(item.AccessibleName);
+
+        drive.MountFailed = true;
+        Call(form, "RefreshDrives");
+
+        Assert.Equal("Drives · 1", item.Text);
+        Assert.Equal("Drives, 1 need attention", item.AccessibleName);
+
+        drive.MountFailed = false;
+        Call(form, "RefreshDrives");
+
+        Assert.Equal("Drives", item.Text);
+        Assert.Null(item.AccessibleName);
+    });
+
+    [Theory]
+    [InlineData("drive", "https://rclone.org/drive/#making-your-own-client-id")]
+    [InlineData("google photos", "https://rclone.org/googlephotos/#making-your-own-client-id")]
+    public void GoogleNotice_ShowsOnlyForASharedKey(string type, string guide) => Sta(() =>
+    {
+        const string name = "R&D \U0001F600"; // an ampersand, and a character two chars long before the link
+        var form = Page(Drive(Letters[0], name));
+        var notice = (LinkLabel)Get(form, "driveKeyNotice")!;
+        Assert.False(notice.Visible); // not a configured remote
+
+        var remote = new RcloneRemote { Name = name, Type = type };
+        Set(form, "remotes", new[] { remote });
+        Call(form, "RefreshDrives");
+
+        Assert.True(notice.Visible);
+        Assert.False(notice.UseMnemonic);
+        Assert.Equal($"{name} uses rclone's shared Google key, which stops working in 2026. Show me how", notice.Text);
+        var link = notice.Links.Cast<LinkLabel.Link>().Single();
+        Assert.Equal("Show me how", new StringInfo(notice.Text).SubstringByTextElements(link.Start, link.Length));
+        Assert.Equal(guide, notice.Tag);
+        Assert.Equal((Theme.WarnTint, Theme.TextPrimary, Theme.AccentHover), (notice.BackColor, notice.ForeColor, notice.LinkColor));
+
+        var wide = notice.Height;
+        Assert.True(wide >= notice.Font.Height + notice.Padding.Vertical);
+        notice.Parent!.Width = 220;
+        Assert.True(notice.Height >= wide + notice.Font.Height, $"{wide} then {notice.Height}");
+
+        // A shorter text than the old link's start: the link moves with it.
+        var next = new RcloneRemote { Name = "a", Type = type };
+        remote.Name = new string('n', 80);
+        ((List<Mount>)Get(form, "mounts")!)[0].RemoteName = remote.Name;
+        Call(form, "RefreshDrives");
+        ((List<Mount>)Get(form, "mounts")!)[0].RemoteName = next.Name;
+        Set(form, "remotes", new[] { next });
+        Call(form, "RefreshDrives");
+
+        link = notice.Links.Cast<LinkLabel.Link>().Single();
+        Assert.Equal("Show me how", notice.Text.Substring(link.Start, link.Length));
+
+        next.Parameters["client_id"] = "mine";
+        Call(form, "RefreshDrives");
+
+        Assert.False(notice.Visible);
+    });
+
+    // The side bar and the Drives page on a shown window off the screen.
+    private static Form Navigated(MainForm form)
+    {
+        var nav = new Panel { Dock = DockStyle.Left, Width = LayoutMetrics.NavWidth };
+        var content = new Panel { Location = new Point(LayoutMetrics.NavWidth, 0), Size = new Size(LayoutMetrics.TabHostWidth, 532) };
+        Call(form, "BuildNavigation", nav, content);
+        Call(form, "BuildDrivesPage", Entry(form, AppPage.Drives).Page);
+        Call(form, "ShowPage", AppPage.Drives);
+        var window = new Form
+        {
+            StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false,
+            ClientSize = new Size(LayoutMetrics.NavWidth + LayoutMetrics.TabHostWidth, 532),
+        };
+        window.Controls.Add(content);
+        window.Controls.Add(nav);
+        window.Show();
+        Call(form, "RefreshDrives");
+        return window;
+    }
+
+    private static (Panel Page, Button Item) Entry(MainForm form, AppPage page) =>
+        ((Dictionary<AppPage, (Panel Page, Button Item)>)Get(form, "pages")!)[page];
+
+    private static void AssertOnly(MainForm form, AppPage page)
+    {
+        var shown = Entry(form, page).Page;
+        Assert.Same(shown, Assert.Single(shown.Parent!.Controls.Cast<Control>(), c => c.Visible));
+    }
+
+    private static bool Shortcut(MainForm form, Keys keys) =>
+        (bool)typeof(MainForm).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(form, new object[] { new Message(), keys })!;
 
     private static Mount Drive(string letter, string remote = "r", bool failed = false) =>
         new() { RemoteName = remote, DriveLetter = letter, MountFailed = failed };

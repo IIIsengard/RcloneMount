@@ -14,6 +14,7 @@ namespace RcloneMount
     public partial class MainForm
     {
         private Dictionary<AppPage, (Panel Page, Button Item)> pages = null!;
+        private AppPage currentPage;
 
         private void BuildNavigation(Panel nav, Panel content)
         {
@@ -70,8 +71,45 @@ namespace RcloneMount
             nav.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.BorderSubtle });
         }
 
+        // Ctrl+1…6 open the pages from Drives to Settings; Ctrl+N and Ctrl+F act on the Drives page.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData is >= (Keys.Control | Keys.D1) and <= (Keys.Control | Keys.D6))
+            {
+                var page = (AppPage)((keyData & Keys.KeyCode) - Keys.D1);
+                ShowPage(page);
+                pages[page].Item.Focus(); // not left on the page that went away, where Del would still act
+                return true;
+            }
+            if (currentPage == AppPage.Drives)
+            {
+                if (keyData == (Keys.Control | Keys.N) && addDriveBtn.Enabled)
+                {
+                    BtnAddMount_Click(addDriveBtn, EventArgs.Empty);
+                    return true;
+                }
+                if (keyData == (Keys.Control | Keys.F))
+                {
+                    driveFilter.Focus();
+                    driveFilter.SelectAll();
+                    return true;
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // The Drives item counts the drives that need attention, so it shows from every page.
+        private void ShowDriveAttention(int count)
+        {
+            if (pages is null) return; // the side bar was never built
+            var item = pages[AppPage.Drives].Item;
+            item.Text = count == 0 ? "Drives" : $"Drives · {count}";
+            item.AccessibleName = count == 0 ? null : $"Drives, {count} need attention";
+        }
+
         private void ShowPage(AppPage page)
         {
+            currentPage = page;
             foreach (var (each, (panel, item)) in pages)
             {
                 panel.Visible = each == page;

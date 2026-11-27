@@ -276,9 +276,7 @@ namespace RcloneMount
                 Visible = false
             };
             clientIdWarning.LinkArea = new LinkArea(clientIdWarning.Text.IndexOf(clientIdLink, StringComparison.Ordinal), clientIdLink.Length);
-            clientIdWarning.LinkClicked += (_, _) => OpenUrl(GetSelectedRemote()?.Type == "google photos"
-                ? "https://rclone.org/googlephotos/#making-your-own-client-id"
-                : "https://rclone.org/drive/#making-your-own-client-id");
+            clientIdWarning.LinkClicked += (_, _) => OpenUrl(ClientIdGuideUrl(GetSelectedRemote()?.Type));
 
             emptyStateLabel = new Label
             {
@@ -366,6 +364,11 @@ namespace RcloneMount
             detailReconnectRemoteBtn.Enabled = showReconnect;
             UpdateStatusBar();
         }
+
+        // rclone's guide to making your own Google client_id.
+        private static string ClientIdGuideUrl(string? type) => type == "google photos"
+            ? "https://rclone.org/googlephotos/#making-your-own-client-id"
+            : "https://rclone.org/drive/#making-your-own-client-id";
 
         // Called by RefreshRemotesAsync — rebuilds the left rail's RemoteRow list.
         private void RebuildRail()

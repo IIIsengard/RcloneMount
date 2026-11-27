@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -19,6 +20,9 @@ namespace RcloneMount
         private Label driveSummary = null!;
         private Button addDriveBtn = null!;
         private Label driveNoMatch = null!;
+        private Label driveEmptyText = null!;
+        private Button driveEmptyBtn = null!;
+        private LinkLabel driveKeyNotice = null!;
         private ContextMenuStrip? driveMenu;
 
         private void BuildDrivesPage(Panel page)
@@ -50,10 +54,15 @@ namespace RcloneMount
             filterHost.Controls.Add(driveFilter);
 
             addDriveBtn = MakeToolbarButton("+ Add drive", primary: false);
-            addDriveBtn.ForeColor = Theme.Accent;
-            addDriveBtn.FlatAppearance.BorderColor = Theme.Accent;
             addDriveBtn.Size = new Size(Math.Max(100, TextRenderer.MeasureText(addDriveBtn.Text, addDriveBtn.Font).Width + 24), filterHost.Height);
             addDriveBtn.Click += BtnAddMount_Click;
+            ApplyEnabledStyling(addDriveBtn); // the stock disabled paint is unreadable in dark mode
+            void KeepAccent()
+            {
+                if (addDriveBtn.Enabled) addDriveBtn.ForeColor = addDriveBtn.FlatAppearance.BorderColor = Theme.Accent;
+            }
+            addDriveBtn.EnabledChanged += (_, _) => KeepAccent(); // runs after the styling above
+            addDriveBtn.Enabled = false; // until RefreshDrives knows there is an account
 
             var header = new Panel { Dock = DockStyle.Top, Height = driveSummary.Top + Line(driveSummary.Font) + 12, BackColor = Theme.SurfaceBase };
             header.Controls.AddRange(new Control[] { title, driveSummary, filterHost, addDriveBtn });
@@ -93,14 +102,59 @@ namespace RcloneMount
                 Margin = new Padding(0, 24, 0, 0),
             };
             driveList.Controls.Add(driveNoMatch);
+
+            // With no drives at all, the list says what to do next.
+            driveEmptyText = new Label
+            {
+                Visible = false,
+                AutoSize = true,
+                Font = new Font(Font.FontFamily, 9f),
+                ForeColor = Theme.TextSecondary,
+                Margin = new Padding(0, 24, 0, 10),
+            };
+            driveEmptyBtn = MakeToolbarButton("", primary: false);
+            driveEmptyBtn.Visible = false;
+            driveEmptyBtn.AutoSize = true;
+            driveEmptyBtn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            driveEmptyBtn.Padding = new Padding(8, 3, 8, 3);
+            driveEmptyBtn.Margin = Padding.Empty;
+            driveEmptyBtn.Click += (_, _) =>
+            {
+                if (configService is null) ShowPage(AppPage.Settings);
+                else if (remotes.Count == 0) BtnAddRemote_Click(driveEmptyBtn, EventArgs.Empty);
+                else BtnAddMount_Click(driveEmptyBtn, EventArgs.Empty);
+            };
+            driveList.Controls.Add(driveEmptyText);
+            driveList.Controls.Add(driveEmptyBtn);
             driveList.Resize += (_, _) =>
             {
+                driveEmptyText.MaximumSize = new Size(DriveRowWidth(), 0); // wraps instead of clipping
                 foreach (var row in driveList.Controls.OfType<DriveRow>()) row.Width = DriveRowWidth();
             };
 
+            driveKeyNotice = new LinkLabel
+            {
+                Dock = DockStyle.Top,
+                Visible = false,
+                UseMnemonic = false, // shows an account name
+                Padding = new Padding(10, 6, 10, 6),
+                BackColor = Theme.WarnTint,
+                ForeColor = Theme.TextPrimary,
+                LinkColor = Theme.AccentHover,
+                ActiveLinkColor = Theme.TextPrimary,
+                VisitedLinkColor = Theme.AccentHover,
+                Font = new Font(Font.FontFamily, 8.75f),
+            };
+            driveKeyNotice.LinkClicked += (_, _) => OpenUrl((string)driveKeyNotice.Tag!);
+            // Height follows the wrapped text, so a long name or a narrow window clips nothing.
+            void FitNotice() => driveKeyNotice.Height = driveKeyNotice.GetPreferredSize(new Size(driveKeyNotice.Width, 0)).Height;
+            driveKeyNotice.Resize += (_, _) => FitNotice();
+            driveKeyNotice.TextChanged += (_, _) => FitNotice();
+
             page.Controls.Add(driveList);
-            page.Controls.Add(header); // docks first, above the list
-            (header.TabIndex, driveList.TabIndex) = (0, 1);
+            page.Controls.Add(driveKeyNotice);
+            page.Controls.Add(header); // docks last-added first: header, notice, list
+            (header.TabIndex, driveKeyNotice.TabIndex, driveList.TabIndex) = (0, 1, 2);
         }
 
         // From Width, not ClientSize: the same whether or not the scrollbar shows yet.
@@ -122,9 +176,44 @@ namespace RcloneMount
                 driveList.Controls.Remove(gone);
                 gone.Dispose();
             }
-            driveSummary.Text = DriveListModel.Summary(driveList.Controls.OfType<DriveRow>().Select(r => r.State).ToList());
+            var states = driveList.Controls.OfType<DriveRow>().Select(r => r.State).ToList();
+            driveSummary.Text = DriveListModel.Summary(states);
             ArrangeDrives();
+            ShowDriveFirstStep();
             driveList.ResumeLayout();
+            ShowDriveAttention(states.Count(s => s.Group == DriveGroup.NeedsAttention));
+            ShowDriveKeyNotice();
+        }
+
+        private void ShowDriveFirstStep()
+        {
+            addDriveBtn.Enabled = configService is not null && remotes.Count > 0;
+            (driveEmptyText.Text, driveEmptyBtn.Text) =
+                configService is null ? ("Install or locate rclone to add a drive.", "Open Settings")
+                : remotes.Count == 0 ? ("Add your first account. Then choose a drive letter for it.", "Add your first account")
+                : ("No drives yet.", "Add drive");
+            driveEmptyText.Visible = driveEmptyBtn.Visible = mounts.Count == 0;
+        }
+
+        // One line, for the first drive (by letter) whose account still uses rclone's shared Google key.
+        private void ShowDriveKeyNotice()
+        {
+            var remote = mounts.OrderBy(m => m.DriveLetter, StringComparer.OrdinalIgnoreCase)
+                .Select(m => remotes.FirstOrDefault(r => r.Name == m.RemoteName))
+                .FirstOrDefault(r => r?.UsesSharedGoogleClientId == true);
+            if (remote is not null)
+            {
+                const string link = "Show me how";
+                var before = $"{remote.Name} uses rclone's shared Google key, which stops working in 2026. ";
+                driveKeyNotice.Tag = ClientIdGuideUrl(remote.Type);
+                if (driveKeyNotice.Text != before + link)
+                {
+                    driveKeyNotice.Text = before + link;
+                    // LinkArea counts text elements, not chars: an emoji in the name is one.
+                    driveKeyNotice.LinkArea = new LinkArea(new StringInfo(before).LengthInTextElements, link.Length);
+                }
+            }
+            driveKeyNotice.Visible = remote is not null;
         }
 
         private DriveRow NewDriveRow()

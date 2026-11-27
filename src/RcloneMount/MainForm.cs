@@ -734,7 +734,8 @@ namespace RcloneMount
 
                 savedRclonePath = info.ExecutablePath;
                 await SaveSettingsAsync();
-                await RefreshRemotesAsync();
+                if (!await RefreshRemotesAsync())
+                    RebuildRail(); // an unread config still updates what the Drives page offers
             }
             catch (Exception ex)
             {
