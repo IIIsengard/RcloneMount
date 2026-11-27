@@ -1795,11 +1795,11 @@ public class UiTextTests
             ["wrap"] = new() { ["type"] = type, [key] = value },
         });
 
-    private static string Dump(params string[] names) =>
+    internal static string Dump(params string[] names) =>
         "{" + string.Join(",", names.Select(n => $"\"{n}\":{{\"type\":\"local\"}}")) + "}";
 
     // A batch file standing in for rclone.exe: prints `stdout`, or fails with `stderr`, and records its arguments.
-    private static string FakeRclone(string stdout, string stderr)
+    internal static string FakeRclone(string stdout, string stderr)
     {
         var dir = Directory.CreateTempSubdirectory("rm-fake-rclone-").FullName;
         File.WriteAllText(Path.Combine(dir, "out.txt"), stdout);
@@ -1826,7 +1826,7 @@ public class UiTextTests
     private static void RunCheck(MainForm form, JobSpec spec) =>
         Call(form, "CheckRunRemotesAsync", new JobRun { Spec = spec });
 
-    private static void PumpUntil(Func<bool> done)
+    internal static void PumpUntil(Func<bool> done)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
         while (!done())

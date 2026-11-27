@@ -118,11 +118,13 @@ namespace RcloneMount
             driveEmptyBtn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             driveEmptyBtn.Padding = new Padding(8, 3, 8, 3);
             driveEmptyBtn.Margin = Padding.Empty;
+            ApplyEnabledStyling(driveEmptyBtn); // disabled while Try again reads
             driveEmptyBtn.Click += (_, _) =>
             {
                 if (configService is null) ShowPage(AppPage.Settings);
-                else if (remotes.Count == 0) BtnAddRemote_Click(driveEmptyBtn, EventArgs.Empty);
-                else BtnAddMount_Click(driveEmptyBtn, EventArgs.Empty);
+                else if (remotes.Count > 0) BtnAddMount_Click(driveEmptyBtn, EventArgs.Empty);
+                else if (remoteReadFailed) RetryRemoteRead();
+                else BtnAddRemote_Click(driveEmptyBtn, EventArgs.Empty);
             };
             driveList.Controls.Add(driveEmptyText);
             driveList.Controls.Add(driveEmptyBtn);
@@ -190,9 +192,20 @@ namespace RcloneMount
             addDriveBtn.Enabled = configService is not null && remotes.Count > 0;
             (driveEmptyText.Text, driveEmptyBtn.Text) =
                 configService is null ? ("Install or locate rclone to add a drive.", "Open Settings")
-                : remotes.Count == 0 ? ("Add your first account. Then choose a drive letter for it.", "Add your first account")
-                : ("No drives yet.", "Add drive");
-            driveEmptyText.Visible = driveEmptyBtn.Visible = mounts.Count == 0;
+                : remotes.Count > 0 ? ("No drives yet.", "Add drive")
+                : remoteReadFailed ? ("Could not read your rclone accounts.", "Try again")
+                : ("Add your first account. Then choose a drive letter for it.", "Add your first account");
+            // Until the first read ends, an empty account list says nothing: no next step to offer.
+            var known = configService is null || remotes.Count > 0 || remoteListRead || remoteReadFailed;
+            driveEmptyText.Visible = driveEmptyBtn.Visible = mounts.Count == 0 && known;
+        }
+
+        // Reads the accounts again, which asks for the config password again.
+        private async void RetryRemoteRead()
+        {
+            driveEmptyBtn.Enabled = false; // one read at a time
+            try { await RefreshRemotesAsync(); }
+            finally { driveEmptyBtn.Enabled = true; }
         }
 
         // One line, for the first drive (by letter) whose account still uses rclone's shared Google key.

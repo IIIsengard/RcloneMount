@@ -587,6 +587,7 @@ namespace RcloneMount
                 }
                 jobService = null;
                 remotes = Array.Empty<RcloneRemote>();
+                remoteListRead = remoteReadFailed = false; // the next rclone starts with no read behind it
                 RebuildRail();
                 SetStatus("rclone not detected.");
                 UpdateActionButtons();

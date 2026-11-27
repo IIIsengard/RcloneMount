@@ -135,6 +135,17 @@ namespace RcloneMount
         // Whether `remotes` holds the result of a successful last read.
         private bool remoteListRead;
 
+        // Set once a refresh has failed, until a read succeeds. Neither flag: the first read is still pending.
+        private bool remoteReadFailed;
+
+        private void NoteRemoteReadFailed()
+        {
+            remoteListRead = false;
+            if (unlockingConfig) return; // another refresh is still asking for the password
+            remoteReadFailed = true;
+            RefreshDrives();
+        }
+
         // False when the remotes could not be read, so callers don't take "unknown" for "none".
         private async Task<bool> RefreshRemotesAsync()
         {
@@ -153,7 +164,7 @@ namespace RcloneMount
                 {
                     if (!await UnlockConfigAsync(tried))
                     {
-                        remoteListRead = false;
+                        NoteRemoteReadFailed();
                         return false;
                     }
                 }
@@ -168,7 +179,7 @@ namespace RcloneMount
             }
             catch (Exception ex)
             {
-                remoteListRead = false;
+                NoteRemoteReadFailed();
                 SetStatus($"Failed to read remotes: {ex.Message}");
                 return false;
             }
@@ -578,6 +589,7 @@ namespace RcloneMount
                 beforeTaking?.Invoke(read);
                 remotes = read;
                 remoteListRead = true;
+                remoteReadFailed = false;
                 ReportMountsWithLostRemotes();
                 await MarkMissingRemotesAsync(read);
                 return read;

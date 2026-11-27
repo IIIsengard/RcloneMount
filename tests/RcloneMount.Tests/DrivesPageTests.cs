@@ -200,19 +200,25 @@ public class DrivesPageTests
         }, Menu(off));
     });
 
+    // `read` is how the account list read went: "pending" (none finished yet), "ok" or "failed".
     [Theory]
-    [InlineData(false, false, "Install or locate rclone to add a drive.", "Open Settings", false)]
-    [InlineData(true, false, "Add your first account. Then choose a drive letter for it.", "Add your first account", false)]
-    [InlineData(true, true, "No drives yet.", "Add drive", true)]
-    public void EmptyState_OffersTheNextStep(bool rclone, bool account, string message, string button, bool canAdd) => Sta(() =>
+    [InlineData(false, false, "pending", "Install or locate rclone to add a drive.", "Open Settings", false)]
+    [InlineData(true, false, "ok", "Add your first account. Then choose a drive letter for it.", "Add your first account", false)]
+    [InlineData(true, false, "failed", "Could not read your rclone accounts.", "Try again", false)]
+    [InlineData(true, false, "pending", null, null, false)]
+    [InlineData(true, true, "ok", "No drives yet.", "Add drive", true)]
+    [InlineData(true, true, "failed", "No drives yet.", "Add drive", true)] // the last list read is still there
+    public void EmptyState_OffersTheNextStep(bool rclone, bool account, string read, string? message, string? button, bool canAdd) => Sta(() =>
     {
         var form = Shell();
         if (rclone) Set(form, "configService", new RcloneConfigService("no-rclone.exe"));
         if (account) Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+        Set(form, "remoteListRead", read == "ok");
+        Set(form, "remoteReadFailed", read == "failed");
 
         BuildPage(form);
 
-        Assert.Equal(new[] { message, button }, Shown(form));
+        Assert.Equal(message is null ? Array.Empty<string>() : new[] { message, button! }, Shown(form));
         Assert.Equal(canAdd, ((Button)Get(form, "addDriveBtn")!).Enabled);
 
         ((List<Mount>)Get(form, "mounts")!).Add(Drive(Letters[0]));
@@ -221,6 +227,66 @@ public class DrivesPageTests
         Assert.Equal(new[] { "Not connected  1", Letters[0] }, Shown(form));
         Assert.Equal(canAdd, ((Button)Get(form, "addDriveBtn")!).Enabled);
     });
+
+    [Fact]
+    public void TryAgain_ReadsTheAccountsOnce_AndThePageFollows() => Sta(() =>
+    {
+        var form = Reading(FakeRclone("", "read tcp: failed"));
+        Assert.Empty(Shown(form));
+
+        Call(form, "RefreshRemotesAsync");
+
+        Assert.Equal(new[] { "Could not read your rclone accounts.", "Try again" }, Shown(form));
+        var rclone = FakeRclone(Dump(), "");
+        Set(form, "configService", new RcloneConfigService(rclone));
+        var button = (Button)Get(form, "driveEmptyBtn")!;
+
+        button.PerformClick();
+        Assert.False(button.Enabled);
+        button.PerformClick(); // a double-click: no second read
+        PumpUntil(() => button.Enabled);
+
+        Assert.Single(File.ReadAllLines(Path.Combine(Path.GetDirectoryName(rclone)!, "calls.log")));
+        Assert.Equal(new[] { "Add your first account. Then choose a drive letter for it.", "Add your first account" }, Shown(form));
+    });
+
+    // Nothing is claimed while the password is asked for; cancelling it leaves the list unread, not empty.
+    [Fact]
+    public void ALockedConfig_ShowsNothingWhileAsked_ThenTryAgain() => Sta(() =>
+    {
+        var form = Reading(FakeRclone("", "unable to decrypt configuration"));
+        string[]? whileAsked = null;
+        void Cancel(object? sender, EventArgs e)
+        {
+            foreach (var dialog in Application.OpenForms.OfType<ConfigPasswordDialog>()
+                         .Where(d => d.Visible && d.DialogResult == DialogResult.None).ToList())
+            {
+                // A second refresh, as Refresh or a run check would start one, finds the first still asking.
+                Finish(Begin(form, "RefreshRemotesAsync"));
+                Call(form, "RefreshDrives");
+                whileAsked = Shown(form);
+                dialog.DialogResult = DialogResult.Cancel;
+            }
+        }
+        Application.Idle += Cancel;
+        try { Call(form, "RefreshRemotesAsync"); }
+        finally { Application.Idle -= Cancel; }
+
+        Assert.NotNull(whileAsked);
+        Assert.Empty(whileAsked);
+        Assert.Equal(new[] { "Could not read your rclone accounts.", "Try again" }, Shown(form));
+    });
+
+    // A Drives page that a real account read repaints.
+    private static MainForm Reading(string rclone)
+    {
+        var form = Shell();
+        Set(form, "activityLog", new ActivityLog());
+        Call(form, "BuildMountsTab", new Panel());
+        Set(form, "configService", new RcloneConfigService(rclone));
+        BuildPage(form);
+        return form;
+    }
 
     [Fact]
     public void EmptyState_OpenSettings_ShowsTheSettingsPage() => Sta(() =>
