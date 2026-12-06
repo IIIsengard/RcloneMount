@@ -328,6 +328,8 @@ changes (e.g. `settings.json` shape changes that need a migration).
 - **The Drives page guides a first start** (add an account, add a drive, install or locate
   rclone, or try again when the account list could not be read) and one action at a time runs
   per drive, so a double-click cannot ask twice. The Google key notice is one line.
+  A click on a busy drive says so in the log. Connecting stops waiting as soon as rclone exits, and
+  Reconnect does not start a second rclone when the first could not be stopped.
 - **A new violet transfer-cloud app icon**, drawn in its own small frame at 16 to 24 px.
 - Trial renders of the new window from made-up data (light and dark) are in
   `docs/design/redesign/trial/`.
