@@ -155,7 +155,11 @@ namespace RcloneMount
                     // beyond the DetachHitThreshold it's already waited, so kill and
                     // start fresh.
                     activityLog.Info($"Auto-recover ({reason}): unmounting stale {m.RemoteName} → {m.DriveLetter}.");
-                    try { await mountService.UnmountAsync(m); }
+                    try
+                    {
+                        if (await mountService.UnmountAsync(m))
+                            activityLog.Warn($"Auto-recover: rclone for {m.DriveLetter} could not be stopped; the remount may take another letter.");
+                    }
                     catch (Exception ex) { activityLog.Warn($"Auto-recover unmount of {m.DriveLetter} failed: {ex.Message}"); }
                     detachedMountIds.Remove(m.Id);
                 }

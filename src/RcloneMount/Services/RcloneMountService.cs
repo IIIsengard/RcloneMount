@@ -140,15 +140,19 @@ namespace RcloneMount.Services
             }
         }
 
-        public async Task UnmountAsync(Mount mount)
+        // True when rclone is still running afterwards (the kill failed): the mount is no longer tracked,
+        // but its drive is still up, so callers must not start another one.
+        public async Task<bool> UnmountAsync(Mount mount)
         {
             if (!processes.TryRemove(mount.Id, out var mp))
-                return;
+                return false;
 
             try
             {
                 lock (shutdownGate) intentionalShutdowns.Add(mount.Id);
                 await ShutdownAsync(mp).ConfigureAwait(false);
+                try { return !mp.Process.HasExited; }
+                catch (InvalidOperationException) { return false; }
             }
             finally
             {

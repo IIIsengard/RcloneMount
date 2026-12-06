@@ -239,22 +239,25 @@ namespace RcloneMount
 
         // Unmounts and tells Explorer. Letter is the one the drive was on, taken first: by the time
         // rclone has gone, MountExited may already have put the configured letter back, and that one
-        // is usually held by whatever caused the fallback.
+        // is usually held by whatever caused the fallback. StillMounted: the drive is up, because rclone
+        // survived the kill or another process holds the letter.
         private async Task<(string Letter, bool StillMounted)> StopMountAsync(Mount m)
         {
             var live = m.DriveLetter;
-            await mountService!.UnmountAsync(m);
+            var survived = await mountService!.UnmountAsync(m);
             ShellNotifier.DriveRemoved(live);
             // If this mount was on a session-fallback letter, revert to the user's
             // configured letter now the drive is gone so the row shows their intent.
             RestoreConfiguredDriveLetter(m);
-            return (live, RcloneMountService.IsDriveMountedExternally(live));
+            return (live, survived || RcloneMountService.IsDriveMountedExternally(live));
         }
 
-        private async Task UnmountAsync(Mount selected)
+        // True when the drive is still mounted afterwards (the user kept it, declined the kill, or the
+        // unmount failed): a caller that wants a fresh mount must not start one.
+        private async Task<bool> UnmountAsync(Mount selected)
         {
-            if (mountService is null) return;
-            if (!await UploadsGuardAsync(new[] { selected }, "Unmount", interactive: true)) return;
+            if (mountService is null) return true;
+            if (!await UploadsGuardAsync(new[] { selected }, "Unmount", interactive: true)) return true;
 
             KeepUnmounted(selected);
 
@@ -274,6 +277,7 @@ namespace RcloneMount
                         SetStatus(killed > 0
                             ? $"Killed {killed} external rclone process(es) on {live}."
                             : $"No matching external rclone process found for {live}.");
+                        stillMounted = killed == 0;
                     }
                 }
                 else
@@ -282,10 +286,12 @@ namespace RcloneMount
                     NotifyMountDown(selected, live);
                 }
                 RefreshMountList();
+                return stillMounted;
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Unmount failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return true;
             }
         }
 

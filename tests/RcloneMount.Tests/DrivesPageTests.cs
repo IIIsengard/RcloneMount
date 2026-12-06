@@ -148,6 +148,19 @@ public class DrivesPageTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"waited {watch.Elapsed}");
     }
 
+    // The answer a Reconnect relies on: only a mount that is really gone may be started again.
+    [Fact]
+    public async Task Unmount_SaysWhetherTheMountIsStillAlive()
+    {
+        using var service = new RcloneMountService("no-rclone.exe");
+        var mount = Drive(Letters[0]);
+        Assert.False(await service.UnmountAsync(mount)); // nothing running
+        CliMountTests.PretendMounted(service, mount);
+
+        Assert.False(await service.UnmountAsync(mount)); // killed
+        Assert.False(service.IsMounted(mount));
+    }
+
     [Fact]
     public void ADriveThatStopsResponding_MovesUnderNeedsAttention() => Sta(() =>
     {
