@@ -327,7 +327,7 @@ namespace RcloneMount
                     case DriveAction.Reconnect:
                         // Still up when the user kept it at the uploads prompt or declined the kill, or it
                         // survived: a second rclone would take another drive letter.
-                        if (!await UnmountAsync(m)) await MountAsync(m);
+                        if (!await UnmountAsync(m, "Reconnect")) await MountAsync(m);
                         break;
                 }
             }

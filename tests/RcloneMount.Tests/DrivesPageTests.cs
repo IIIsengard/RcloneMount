@@ -102,9 +102,14 @@ public class DrivesPageTests
         var (form, mount, logged) = Running(service);
         var process = Processes(service)[mount.Id];
 
-        var prompts = CancelPrompts(() => Call(form, "RunDriveActionAsync", mount, DriveAction.Reconnect));
+        var promptButtons = new List<string>();
+        var prompts = CancelPrompts(() => Call(form, "RunDriveActionAsync", mount, DriveAction.Reconnect),
+            whilePrompted: () => promptButtons.AddRange(Application.OpenForms.OfType<PendingUploadsDialog>()
+                .SelectMany(d => d.Controls.Cast<Control>().SelectMany(c => c.Controls.Cast<Control>().Append(c)))
+                .OfType<Button>().Select(b => b.Text)));
 
         Assert.Equal(1, prompts);
+        Assert.Contains("Reconnect anyway", promptButtons); // not "Unmount anyway"
         Assert.True(service.IsMounted(mount));
         Assert.Same(process, Processes(service)[mount.Id]);
         Assert.DoesNotContain(logged, m => m.StartsWith("Mounting"));

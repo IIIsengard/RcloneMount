@@ -254,10 +254,10 @@ namespace RcloneMount
 
         // True when the drive is still mounted afterwards (the user kept it, declined the kill, or the
         // unmount failed): a caller that wants a fresh mount must not start one.
-        private async Task<bool> UnmountAsync(Mount selected)
+        private async Task<bool> UnmountAsync(Mount selected, string action = "Unmount")
         {
             if (mountService is null) return true;
-            if (!await UploadsGuardAsync(new[] { selected }, "Unmount", interactive: true)) return true;
+            if (!await UploadsGuardAsync(new[] { selected }, action, interactive: true)) return true;
 
             KeepUnmounted(selected);
 

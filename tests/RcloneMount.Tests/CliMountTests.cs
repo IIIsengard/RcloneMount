@@ -660,8 +660,13 @@ public class CliMountTests
 
     private static FieldInfo Field(string name) => typeof(MainForm).GetField(name, Private)!;
 
-    private static T Invoke<T>(MainForm form, string name, params object[] args) =>
-        (T)typeof(MainForm).GetMethod(name, Private)!.Invoke(form, args)!;
+    private static T Invoke<T>(MainForm form, string name, params object[] args)
+    {
+        var method = typeof(MainForm).GetMethod(name, Private)!;
+        // Optional parameters left out take their defaults.
+        var all = args.Concat(Enumerable.Repeat<object>(Type.Missing, method.GetParameters().Length - args.Length)).ToArray();
+        return (T)method.Invoke(form, all)!;
+    }
 
     // Runs `test` on an STA thread that owns the form's (never shown) window handle. `pump` sends a
     // request from another thread, as the pipe server does, and pumps messages until it is answered.
