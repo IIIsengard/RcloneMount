@@ -276,6 +276,36 @@ public class DrivesPageTests
         Assert.Equal(new[] { "Add your first account. Then choose a drive letter for it.", "Add your first account" }, Shown(form));
     });
 
+    // A check that reads the list (not a Try again) also ends a failure the page still shows.
+    [Fact]
+    public void ASuccessfulRead_ClearsAStaleFailure_EvenWithTheSameAccounts() => Sta(() =>
+    {
+        var form = Reading(FakeRclone(Dump(), ""));
+        Set(form, "remoteReadFailed", true);
+        Call(form, "RefreshDrives");
+        Assert.Equal(new[] { "Could not read your rclone accounts.", "Try again" }, Shown(form));
+
+        Call(form, "ReadRemotesAsync", (object?)null); // as a run check does: no rebuild of the rail
+
+        Assert.Equal(new[] { "Add your first account. Then choose a drive letter for it.", "Add your first account" }, Shown(form));
+    });
+
+    // A read that started before the newest good one must not undo it when it fails late.
+    [Theory]
+    [InlineData(0, 1, false)] // started before the good read: ignored
+    [InlineData(1, 1, true)]  // started after it
+    public void ALateFailure_OfAnOlderRead_IsIgnored(int startedAfter, int takenSince, bool noted) => Sta(() =>
+    {
+        var form = Reading("no-rclone.exe");
+        Set(form, "remoteListRead", true);
+        Set(form, "remoteReadsTaken", takenSince);
+
+        Call(form, "NoteRemoteReadFailed", startedAfter);
+
+        Assert.Equal(noted, (bool)Get(form, "remoteReadFailed")!);
+        Assert.Equal(!noted, (bool)Get(form, "remoteListRead")!);
+    });
+
     // Nothing is claimed while the password is asked for; cancelling it leaves the list unread, not empty.
     [Fact]
     public void ALockedConfig_ShowsNothingWhileAsked_ThenTryAgain() => Sta(() =>

@@ -138,8 +138,11 @@ namespace RcloneMount
         // Set once a refresh has failed, until a read succeeds. Neither flag: the first read is still pending.
         private bool remoteReadFailed;
 
-        private void NoteRemoteReadFailed()
+        // `startedAfter`: how many reads had started when the failed refresh began. A good read numbered after
+        // that is newer than this failure, which must not undo it.
+        private void NoteRemoteReadFailed(int startedAfter)
         {
+            if (remoteReadsTaken > startedAfter) return;
             remoteListRead = false;
             if (unlockingConfig) return; // another refresh is still asking for the password
             remoteReadFailed = true;
@@ -152,6 +155,7 @@ namespace RcloneMount
             if (configService is null)
                 return false;
 
+            var startedAfter = remoteReadsStarted;
             try
             {
                 SettingsService.ResolveRcloneConfigPath(); // a lookup that failed earlier is retried before mounts are judged
@@ -164,7 +168,7 @@ namespace RcloneMount
                 {
                     if (!await UnlockConfigAsync(tried))
                     {
-                        NoteRemoteReadFailed();
+                        NoteRemoteReadFailed(startedAfter);
                         return false;
                     }
                 }
@@ -179,7 +183,7 @@ namespace RcloneMount
             }
             catch (Exception ex)
             {
-                NoteRemoteReadFailed();
+                NoteRemoteReadFailed(startedAfter);
                 SetStatus($"Failed to read remotes: {ex.Message}");
                 return false;
             }
@@ -552,6 +556,9 @@ namespace RcloneMount
         // Reads are numbered as they start. Those up to `remoteReadsSettled` may no longer be taken.
         private int remoteReadsStarted, remoteReadsSettled;
 
+        // The number of the newest read whose list was taken.
+        private int remoteReadsTaken;
+
         private async Task ChangeRemoteAsync(Func<Task> change)
         {
             remoteWritesActive++;
@@ -585,11 +592,13 @@ namespace RcloneMount
                 var number = ++remoteReadsStarted;
                 var read = await service.ListRemotesAsync();
                 if (service != configService || remoteWritesActive > 0 || number <= remoteReadsSettled) continue;
-                remoteReadsSettled = number;
+                remoteReadsSettled = remoteReadsTaken = number;
                 beforeTaking?.Invoke(read);
                 remotes = read;
                 remoteListRead = true;
+                var wasFailed = remoteReadFailed;
                 remoteReadFailed = false;
+                if (wasFailed) RefreshDrives(); // the page may still say "Could not read", whatever the names are
                 ReportMountsWithLostRemotes();
                 await MarkMissingRemotesAsync(read);
                 return read;
