@@ -130,10 +130,23 @@ public class DrivesPageTests
         Assert.Equal(1, prompts);
         Assert.Same(process, Processes(service)[mount.Id]);
         Assert.DoesNotContain(logged, m => m.StartsWith("Mounting"));
+        Assert.Single(logged, m => m.Contains("busy")); // the dropped click says why
 
         // Free again once it has finished.
         Assert.Equal(1, CancelPrompts(() => Call(form, "RunDriveActionAsync", mount, DriveAction.Disconnect)));
     });
+
+    // Connect holds the drive's guard until the wait ends: a dead rclone must end it at once, not after 15 s.
+    [Fact]
+    public async Task WaitForDriveReady_EndsAtOnce_WhenRcloneIsGone()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var ready = await MainForm.WaitForDriveReadyAsync(Letters[0], TimeSpan.FromSeconds(15), () => true);
+
+        Assert.False(ready);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(3), $"waited {watch.Elapsed}");
+    }
 
     [Fact]
     public void ADriveThatStopsResponding_MovesUnderNeedsAttention() => Sta(() =>

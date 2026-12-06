@@ -122,7 +122,7 @@ namespace RcloneMount
                 SetStatus($"Mounting {live}...");
                 RefreshMountList();
 
-                var ready = await WaitForDriveReadyAsync(live, TimeSpan.FromSeconds(15));
+                var ready = await WaitForDriveReadyAsync(live, TimeSpan.FromSeconds(15), () => mountService?.IsMounted(selected) != true);
                 RefreshMountList();
                 if (ready)
                 {
@@ -140,10 +140,11 @@ namespace RcloneMount
                     }
                     NotifyMountUp(selected);
                 }
-                else
+                else if (mountService?.IsMounted(selected) == true)
                 {
                     SetStatus($"rclone launched, but {live} did not become ready within 15s. Check log for errors.");
                 }
+                // else rclone exited while we waited: MountExited reports it and marks the drive failed.
             }
             catch (Exception ex)
             {
@@ -184,11 +185,12 @@ namespace RcloneMount
             }
         }
 
-        private static async Task<bool> WaitForDriveReadyAsync(string driveLetter, TimeSpan timeout)
+        // False at the timeout, or as soon as `gone` says rclone has exited: waiting on a dead mount holds up the caller.
+        internal static async Task<bool> WaitForDriveReadyAsync(string driveLetter, TimeSpan timeout, Func<bool>? gone = null)
         {
             var root = driveLetter.TrimEnd(':') + ":\\";
             var deadline = DateTime.UtcNow + timeout;
-            while (DateTime.UtcNow < deadline)
+            while (DateTime.UtcNow < deadline && gone?.Invoke() != true)
             {
                 try
                 {

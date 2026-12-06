@@ -311,7 +311,11 @@ namespace RcloneMount
         private async Task RunDriveActionAsync(Mount m, DriveAction action)
         {
             if (action == DriveAction.Open) { OpenDrive(m); return; }
-            if (!(drivesBusy ??= new(StringComparer.Ordinal)).Add(m.Id)) return;
+            if (!(drivesBusy ??= new(StringComparer.Ordinal)).Add(m.Id))
+            {
+                SetStatus($"{m.DriveLetter} is busy. Try again in a moment.");
+                return;
+            }
             try
             {
                 switch (action)
