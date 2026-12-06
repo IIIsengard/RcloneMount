@@ -246,3 +246,39 @@ Result: ____
 **U7. First start.** Steps: use an empty rclone config and no mounts.
 Expected: the right pane says "No services yet. Click + (Add service) at the bottom left to add one."
 Result: ____
+
+---
+## 9. Drives page and side bar
+Run these on the trial build with the real settings. WARNING: auto-mount drives connect when the app starts, so exit any installed RcloneMount first (a second copy only brings the first to the front). Reference images from made-up data are in `docs/design/redesign/trial/`.
+
+**V1. Every row state.** Steps: bring drives into each state in turn: connected; connected with "starts with Windows"; off; auto-mount that failed (bad extra flag such as `--no-such-flag`); account removed from rclone.conf (rename the remote outside the app, press Try again on the Drives page or refresh); drive letter already used by another rclone; rclone running but the letter not answering (end the Explorer view of it or pause rclone); with pending uploads (Setup A).
+Expected: grouped Needs attention, Connected, Not connected, in that order, with the count after each heading. Each row shows its letter tile, "account / path", the status word in its colour, a plain reason, and the one button that fixes it (Open, Connect, Try again, Reconnect now, Edit drive…). Free space and its bar show only for a connected drive, and not when the window is narrow. Nothing draws over anything else; a long title ends in "…". The summary line under "Drives" and the count on the Drives side-bar item ("Drives · 2") match the rows.
+Result: ____
+
+**V2. Every key.** Steps: Tab into the list (one stop), then press Down, Up, Home, End, Enter, Space, Delete, Menu key (and Shift+F10) on rows in different states. Then Ctrl+1 to Ctrl+6, Ctrl+N, Ctrl+F from the list and from a side-bar item. Cancel every confirmation.
+Expected: arrows, Home and End move between rows and skip the group headings; focus ring is visible. Enter does the row's button (opens a connected drive, connects an off one). Space connects or disconnects. Delete asks before removing. Menu key and Shift+F10 open the ⋯ menu. Ctrl+1 to Ctrl+6 open Drives, Transfers, Jobs, Accounts, Log, Settings and put focus on that side-bar item. Ctrl+N opens Add drive (only when it is enabled, and only on the Drives page). Ctrl+F focuses and selects the filter box. Typing in the filter hides rows that do not match and says "No drives match" when none do.
+Result: ____
+
+**V3. The ⋯ menu.** Steps: open it from the button, by right-click on a row and by the Menu key, on a connected drive, an off drive and a drive whose account is missing.
+Expected: Disconnect or Connect (with "Space"), Edit drive…, the copy/sync/move/check/bisync items, Show account, Show log, Remove drive… (with "Del"). The transfer items are left out for a missing account. Each item does what it says; the menu closes on Esc and focus returns to the row. KNOWN: the menu is not themed in dark mode (deferred).
+Result: ____
+
+**V4. Narrator on one row.** Steps: Narrator on (Ctrl+Win+Enter). Move onto one row with the arrow keys. The row's two buttons are not Tab stops (the row's keys cover them), so use Enter and the Menu key.
+Expected: Narrator reads the drive letter, "account / path", the status word and the reason, for example "G: gdrive / whole drive, Connected, starts with Windows". The list is called "Drives". Enter's action is named ("Open"). A status change while the row has focus may not be announced (known).
+Result: ____
+
+**V5. Theme switch while open.** Steps: with the Drives page showing several rows and one focused, switch Light and Dark in Settings, then change the Windows theme.
+Expected: side bar, rows, tiles, status colours, the filter box, the notice and the status strip all follow at once; no control keeps the other theme's colours; the focus ring stays.
+Result: ____
+
+**V6. 150% scaling.** Steps: set Windows scaling to 150%, sign out and in, start the app, open the Drives page, then the other pages. Repeat at 125% and 200%.
+Expected: letters, titles and buttons are not cut off, rows grow with the text, the ⋯ and primary buttons do not overlap the text. UNCLEAR: the other pages use fixed pixel sizes and may still clip (known); report which page and where. Press 100% layout against `docs/design/redesign/trial/`.
+Result: ____
+
+**V7. Reconnect with pending uploads.** Steps: Setup A, then make the drive "Not responding" (so Reconnect now shows), or use ⋯, Disconnect while "1 upload waiting" shows. Press Reconnect now.
+Expected: the pending-uploads prompt appears before anything is stopped. Cancel keeps the drive up and does not remount it. Wait ends when the uploads are done, then the drive comes back on the same letter. Pressing Enter twice quickly asks only once. KNOWN: if you decline to stop an rclone started outside the app, the drive can come back on another letter.
+Result: ____
+
+**V8. First start and empty states.** Steps: use an empty rclone config; then a config with accounts but no drives; then temporarily rename rclone.exe's location in Settings so it is not found; then lock the config with a password and cancel the prompt.
+Expected: the list says what to do next with one button: "Add your first account", "Add drive", "Open Settings", "Try again" for an unreadable account list. Nothing is shown while the first read is still running. Add drive is greyed until an account exists.
+Result: ____

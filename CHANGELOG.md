@@ -313,6 +313,24 @@ changes (e.g. `settings.json` shape changes that need a migration).
   "rclone hung on the SFTP handshake" without re-running with a debugger.
 
 ### Changed
+- **One list of drives, and a side bar instead of tabs.** The first page is now Drives: every
+  drive letter in one list, grouped as Needs attention, Connected and Not connected, each with
+  its status in words, the reason, and the button that fixes it (Open, Connect, Try again,
+  Reconnect now, Edit drive). A side bar on the left replaces the tabs: Drives, Transfers,
+  Jobs, Accounts, then Log, Settings and About. The Drives item shows how many drives need
+  attention from any page. Accounts (the old services list) moved to its own page. The window
+  is wider by the side bar's 168 px.
+- **Keyboard and screen-reader access to the drives.** Arrows, Home and End move between
+  rows, Enter does the row's button, Space connects or disconnects, Delete removes (after a
+  confirmation), and the Menu key or Shift+F10 opens the menu. Ctrl+1 to Ctrl+6 open the pages,
+  Ctrl+N adds a drive and Ctrl+F filters. Each row has an accessible name that reads the
+  letter, account, status and reason.
+- **The Drives page guides a first start** (add an account, add a drive, install or locate
+  rclone, or try again when the account list could not be read) and one action at a time runs
+  per drive, so a double-click cannot ask twice. The Google key notice is one line.
+- **A new violet transfer-cloud app icon**, drawn in its own small frame at 16 to 24 px.
+- Trial renders of the new window from made-up data (light and dark) are in
+  `docs/design/redesign/trial/`.
 - **Smarter folder caching on mounts.** Mounts of remotes that report
   their own changes (Google Drive, OneDrive, Dropbox, Box, pCloud, and
   crypt/alias remotes on top of them) now keep folder listings for 1000 h
