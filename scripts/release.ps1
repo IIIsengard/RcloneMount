@@ -59,6 +59,8 @@ if (-not (Test-VersionString $Version)) { throw "-Version must look like 1.2.3 o
 Write-Host "Version:   $Version" -ForegroundColor Cyan
 
 if ($Upload) {
+    # Default to the repo this checkout came from. "config --get" stays silent when there is no origin.
+    if (-not $RepoUrl) { $RepoUrl = "$(git -C $repoRoot config --get remote.origin.url)" -replace '\.git$', '' }
     if (-not $RepoUrl) { throw "-Upload needs -RepoUrl or env RCLONEMOUNT_REPO_URL (e.g. https://github.com/owner/repo)." }
     if (-not $env:GITHUB_TOKEN) { throw "-Upload needs env GITHUB_TOKEN." }
 }
