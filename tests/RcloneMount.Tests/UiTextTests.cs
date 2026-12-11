@@ -100,29 +100,23 @@ public class UiTextTests
         var pane = (Panel)Get(form, "detailScroll")!;
         Assert.True(label.Visible);
         Assert.Equal(pane.ClientSize.Width - pane.Padding.Horizontal, label.Width);
-        // "+" is the button; "Add service" is its tooltip and accessible name.
-        Assert.Contains("+ (Add service)", label.Text);
-        Assert.DoesNotContain("New remote", label.Text);
+        Assert.Contains("add an account", label.Text);
     });
 
     [Fact]
-    public void RailButtons_AreNamedAfterTheirAction_AndFitTheirGlyph() => Sta(() =>
+    public void RailButtons_AreNamedAfterTheirAction_AndAreTabStops() => Sta(() =>
     {
         var form = Shell();
         using var tab = new Panel();
         Call(form, "BuildMountsTab", tab);
-        var terminal = (Button)Get(form, "railTerminalBtn")!;
 
-        var names = terminal.Parent!.Controls.OfType<Button>().Select(b => b.AccessibleName).ToArray();
+        var footer = ((Button)Get(form, "railTerminalBtn")!).Parent!.Controls.OfType<Button>().ToArray();
 
         Assert.Equal(new[]
         {
-            "Add service", "Remove selected service", "Refresh service list",
-            "Open rclone config (CLI)", "rclone terminal (run any rclone command)",
-        }, names);
-        // Narrower than this and the flat button wraps ">_" and paints only ">".
-        Assert.True(terminal.Width >= terminal.GetPreferredSize(Size.Empty).Width, $"width {terminal.Width}");
-        Assert.All(terminal.Parent!.Controls.OfType<Button>(), b => Assert.True(b.TabStop, b.AccessibleName));
+            "Refresh account list", "Open rclone config (CLI)", "rclone terminal (run any rclone command)",
+        }, footer.Select(b => b.AccessibleName));
+        Assert.All(footer, b => Assert.True(b.TabStop, b.AccessibleName));
     });
 
     [Fact]
@@ -140,7 +134,7 @@ public class UiTextTests
     });
 
     [Fact]
-    public void MountsTab_TabOrder_IsSearchServicesRailButtonsThenDetail() => Sta(() =>
+    public void MountsTab_TabOrder_IsAddAccountSearchAccountsRailButtonsThenDetail() => Sta(() =>
     {
         var (form, tab) = MountsShell("alpha");
         using var host = tab;
@@ -150,8 +144,8 @@ public class UiTextTests
             if (c.TabStop && c is TextBox or RemoteRow or Button)
                 order.Add(c is RemoteRow ? "row" : c is TextBox ? "search" : c.AccessibleName ?? c.Text);
 
-        Assert.Equal(new[] { "search", "row", "Add service" }, order.Take(3));
-        Assert.True(order.IndexOf("rclone terminal (run any rclone command)") < order.IndexOf("Add Mount"));
+        Assert.Equal(new[] { "Add account", "search", "row", "Refresh account list" }, order.Take(4));
+        Assert.True(order.IndexOf("rclone terminal (run any rclone command)") < order.IndexOf("Add drive"));
     });
 
     [Fact]
@@ -163,10 +157,10 @@ public class UiTextTests
         var rows = rail.Controls.OfType<RemoteRow>().ToArray();
 
         Assert.Equal(AccessibleRole.List, rail.AccessibleRole);
-        Assert.Equal("Services", rail.AccessibleName);
+        Assert.Equal("Accounts", rail.AccessibleName);
         Assert.All(rows, r => Assert.Equal(AccessibleRole.ListItem, r.AccessibilityObject.Role));
-        Assert.Equal("alpha, Local disk, 1 mount, 0 of 1 running", rows[0].AccessibilityObject.Name);
-        Assert.Equal("beta, Local disk, no mounts", rows[1].AccessibilityObject.Name);
+        Assert.Equal("alpha, Local disk, 1 drive, off", rows[0].AccessibilityObject.Name);
+        Assert.Equal("beta, Local disk, No drives", rows[1].AccessibilityObject.Name);
         Assert.True(rows[0].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
         Assert.False(rows[1].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
 
@@ -1500,28 +1494,28 @@ public class UiTextTests
         Set(form, "lblStatus", status);
         var rail = (Control)Get(form, "railList")!;
         string[] Rail() => rail.Controls.OfType<RemoteRow>().Select(r => r.Remote!.Name).ToArray();
-        MountRow[] Rows() => ((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>().ToArray();
+        DriveRow[] Rows() => ((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>().ToArray();
 
         Call(form, "RefreshRemotesAsync");
 
         Assert.Equal(new[] { "r", "gone" }, Rail());
         Assert.Equal("0 of 2 mounts", status.Text);
-        Assert.Null(Assert.Single(Rows()).Problem);
+        Assert.Equal("Off", Assert.Single(Rows()).State.Word);
 
         Set(form, "selectedRemoteName", "gone");
         Call(form, "DoRefreshMountList");
 
         var row = Assert.Single(Rows());
         Assert.Same(lost, row.Mount);
-        Assert.Equal("Remote not in rclone configuration. Edit to pick one.", row.Problem);
-        Assert.Equal(row.Problem, row.AccessibleDescription);
+        Assert.Equal("Remote missing", row.State.Word);
+        Assert.Contains("not in rclone configuration", row.AccessibleName);
         Assert.False(((Button)Get(form, "addMountBtn")!).Enabled);
 
         lost.RemoteName = "r"; // the user picked a remote
         Call(form, "DoRefreshMountList");
 
         Assert.Equal(new[] { "r" }, Rail());
-        Assert.All(Rows(), r => Assert.Null(r.Problem));
+        Assert.All(Rows(), r => Assert.Equal("Off", r.State.Word));
     });
 
     // A drive whose auto-mount failed must not look like one that is merely waiting.
@@ -1539,42 +1533,26 @@ public class UiTextTests
         using var broken = new RcloneMountService("no-rclone.exe");
         Set(form, "mountService", broken);
         Set(form, "selectedRemoteName", "work");
-        MountRow Row()
+        DriveRow Row()
         {
             Call(form, "DoRefreshMountList");
-            return Assert.Single(((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>());
+            return Assert.Single(((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>());
         }
-        Assert.Equal("Auto", Row().Pill().Label);
+        Assert.Equal("Off", Row().State.Word);
 
         Call(form, "AutoMountOnStartupAsync");
 
         Assert.Contains(log, e => e.Level == ActivityLevel.Error && e.Message.StartsWith("Auto-mount of work"));
-        var failed = Row();
-        Assert.Equal(("Failed", Theme.Critical, Theme.CriticalTint), failed.Pill());
-        Assert.Equal("Auto-mount failed.", failed.AccessibleDescription);
+        Assert.Equal(("Couldn't connect", DriveTone.Critical), (Row().State.Word, Row().State.Tone));
 
         Call(form, "KeepUnmounted", mount);
-        Assert.Equal("Auto", Row().Pill().Label);
-        Assert.Null(Row().AccessibleDescription);
+        Assert.Equal("Off", Row().State.Word);
 
         mount.MountFailed = true;
         using var working = new RcloneMountService(FakeRclone("", ""));
         Set(form, "mountService", working);
         Call(form, "StartRcloneAsync", mount);
         Assert.False(mount.MountFailed);
-    });
-
-    [Theory]
-    [InlineData(true, MountRowStatus.Stopped, "Failed")]
-    [InlineData(false, MountRowStatus.Stopped, "Stopped")] // nothing was automatic about it
-    [InlineData(true, MountRowStatus.Mounted, "Auto-mounted")]
-    [InlineData(true, MountRowStatus.External, "External")]
-    public void FailedPill_IsOnlyForAnIdleAutoMount(bool autoMount, MountRowStatus status, string pill) => Sta(() =>
-    {
-        using var row = new MountRow();
-        row.Bind(new Mount { AutoMount = autoMount, MountFailed = true }, status);
-
-        Assert.Equal(pill, row.Pill().Label);
     });
 
     // The rows stay when there is no list to judge by, without blaming the mounts.
@@ -1587,8 +1565,8 @@ public class UiTextTests
 
         Call(form, "RefreshRemotesAsync");
 
-        var row = Assert.Single(((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>());
-        Assert.Null(row.Problem);
+        var row = Assert.Single(((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>());
+        Assert.Equal("Off", row.State.Word);
     });
 
     [Fact]
@@ -1650,9 +1628,9 @@ public class UiTextTests
             {
                 Set(form, "selectedRemoteName", name);
                 Call(form, "DoRefreshMountList");
-                var row = Assert.Single(((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>());
+                var row = Assert.Single(((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>());
                 Assert.Equal(name, row.Mount.RemoteName);
-                Assert.Null(row.Problem);
+                Assert.Equal("Off", row.State.Word);
             }
             Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
             var entries = menu.Items.OfType<ToolStripMenuItem>()
@@ -1688,7 +1666,7 @@ public class UiTextTests
         Set(form, "mountService", service);
         Set(form, "selectedRemoteName", "r");
         Call(form, "DoRefreshMountList");
-        IEnumerable<Mount> Rows() => ((Control)Get(form, "mountsListFlow")!).Controls.OfType<MountRow>().Select(r => r.Mount);
+        IEnumerable<Mount> Rows() => ((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>().Select(r => r.Mount);
         Assert.Contains(mounted, Rows());
         try
         {

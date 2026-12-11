@@ -12,13 +12,13 @@ public class ThemeContrastTests
     private static readonly (string Text, string[] Backgrounds)[] Pairs =
     {
         ("TextPrimary",   new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "WarnTint", "AccentTint" }),
-        ("TextSecondary", new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "BorderEmphasis" }),
+        ("TextSecondary", new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "BorderEmphasis", "AccentTint" }),
         ("TextTertiary",  new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "AccentTint" }),
         ("Accent",        new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "AccentTint" }),
         ("AccentHover",   new[] { "SurfaceBase", "SurfaceRaised", "WarnTint" }),
-        ("Good",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "GoodTint" }),
-        ("Warn",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "WarnTint" }),
-        ("Critical",      new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "CriticalTint" }),
+        ("Good",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "GoodTint", "AccentTint" }),
+        ("Warn",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "WarnTint", "AccentTint" }),
+        ("Critical",      new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "CriticalTint", "AccentTint" }),
         ("Idle",          new[] { "SurfaceRaised", "IdleTint" }),
         ("TextOnAccent",  new[] { "AccentFill", "AccentFillHover" }),
         ("TextOnWarn",    new[] { "Warn" }),

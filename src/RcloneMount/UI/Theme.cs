@@ -48,7 +48,7 @@ namespace RcloneMount.UI
         // Accent: text, borders and marks on the surfaces
         public static Color Accent         => IsDark ? RGB(0x61, 0x9D, 0xFA) : RGB(0x22, 0x60, 0xE0);
         public static Color AccentHover    => IsDark ? RGB(0x82, 0xB2, 0xFB) : RGB(0x1E, 0x4F, 0xCC);
-        public static Color AccentTint     => IsDark ? RGB(0x1D, 0x2A, 0x44) : RGB(0xE8, 0xED, 0xFB);
+        public static Color AccentTint     => IsDark ? RGB(0x1A, 0x26, 0x3E) : RGB(0xE8, 0xED, 0xFB);
 
         // Fills behind TextOnAccent. Not in SnapshotAll: only dialogs and owner-drawn items use them.
         public static Color AccentFill      => IsDark ? RGB(0x2F, 0x6F, 0xE0) : Accent;

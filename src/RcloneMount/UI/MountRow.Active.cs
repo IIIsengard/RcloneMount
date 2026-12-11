@@ -4,8 +4,7 @@ using RcloneMount.Services;
 
 namespace RcloneMount.UI
 {
-    // One file moving through a drive letter. Named MountActivityRow (in a file suffixed with .Active)
-    // to avoid colliding with the mount-tab MountRow.
+    // One file moving through a drive letter.
     //
     // - Keep a copy : opens the transfer dialog to copy the file to this PC, so it is fetched once
     //   instead of being re-read from the account every time something opens it.
