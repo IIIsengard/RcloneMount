@@ -35,7 +35,7 @@ namespace RcloneMount.Services
                 return null;
             if (!Enum.TryParse<ActivityLevel>(parts[1], ignoreCase: true, out var level))
                 level = ActivityLevel.Info;
-            return new ActivityEntry(ts, level, parts[2]);
+            return new ActivityEntry(ts, level, DiagnosticBundle.RedactLogLine(parts[2])); // older builds saved secrets
         }
 
         private static string LevelTag(ActivityLevel level) => level switch
@@ -71,7 +71,8 @@ namespace RcloneMount.Services
         public void Append(ActivityLevel level, string message)
         {
             if (string.IsNullOrEmpty(message)) return;
-            var entry = new ActivityEntry(DateTime.Now, level, message);
+            // Error text can quote a token or password: neither the Log page nor activity.log keeps it.
+            var entry = new ActivityEntry(DateTime.Now, level, DiagnosticBundle.RedactLogLine(message));
             lock (gate)
             {
                 entries.Enqueue(entry);

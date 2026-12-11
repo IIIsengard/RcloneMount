@@ -40,6 +40,7 @@ namespace RcloneMount.UI
                         tb.ForeColor = Theme.TextPrimary;
                         if (Theme.IsDark)
                             TextBoxDarkChrome.Attach(tb);
+                        if (tb.Multiline) NativeTheme.ApplyDarkChromeIfDark(tb); // its scrollbar
                         break;
                     case ComboBox cb:
                         StyleComboBox(cb);

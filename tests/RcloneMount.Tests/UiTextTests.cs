@@ -282,6 +282,7 @@ public class UiTextTests
             (_, _, id) => started.Add(id), "r", "", saveCallback: job => saved.Add(job.Id));
         object? Of(string field) => typeof(TransferDialog).GetField(field, Private)!.GetValue(dialog);
         ((TextBox)Of("txtName")!).Text = "nightly";
+        ((TextBox)Of("txtDestPath")!).Text = @"C:\dest"; // the only account is the source, so the destination is this PC
         void Invoke(string name, params object[] args) => typeof(TransferDialog).GetMethod(name, Private)!.Invoke(dialog, args);
 
         Invoke("SaveJob");

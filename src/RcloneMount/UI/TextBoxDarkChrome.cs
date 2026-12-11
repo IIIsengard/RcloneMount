@@ -6,10 +6,11 @@ namespace RcloneMount.UI
 {
     // Forces a TextBox to render with a dark background by intercepting WM_ERASEBKGND
     // and painting the client rect in Theme.SurfaceRaised before the OS Edit control
-    // has a chance to blit its default (white) background. Also paints a subtle 1-px
-    // border in Theme.BorderEmphasis on WM_NCPAINT so the box still has a visible edge.
+    // has a chance to blit its default (white) background. That erase also covers the
+    // box's own border while a placeholder is showing, so the border is drawn after WM_PAINT.
     internal sealed class TextBoxDarkChrome : NativeWindow
     {
+        private const int WM_PAINT = 0x000F;
         private const int WM_ERASEBKGND = 0x0014;
         private readonly TextBox tb;
 
@@ -43,6 +44,12 @@ namespace RcloneMount.UI
                 catch { }
             }
             base.WndProc(ref m);
+            if (m.Msg == WM_PAINT)
+            {
+                using var g = Graphics.FromHwnd(m.HWnd);
+                using var pen = new Pen(Theme.Idle);
+                g.DrawRectangle(pen, 0, 0, tb.ClientSize.Width - 1, tb.ClientSize.Height - 1);
+            }
         }
     }
 }

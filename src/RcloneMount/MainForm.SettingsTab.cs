@@ -100,15 +100,16 @@ namespace RcloneMount
             btnInstallAppUpdate.Click += async (_, _) => await InstallAppUpdateAsync();
             appCard.Controls.AddRange(new Control[] { lblAppInstalled, lblAppLatest, btnCheckAppUpdate, btnInstallAppUpdate });
 
-            // Startup card — three toggle buttons on one row with short labels; tooltips
+            // Startup card — four switches on one row with short labels; tooltips
             // carry the full explanation.
             // Title left empty — the "STARTUP & UPDATES" section header already names
             // this card, and repeating the label inside was visual noise.
             var startupCard = MakeSettingsCard("", new Point(12, 374), new Size(LayoutMetrics.CardFullWidth, 66), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
-            chkStartWithWindows = new ToggleButton { Text = "Start with Windows",   Location = new Point(15,  16), Size = new Size(200, 34) };
-            chkAutoCheck        = new ToggleButton { Text = "Check for Updates",    Location = new Point(225, 16), Size = new Size(200, 34) };
-            chkAutoInstall      = new ToggleButton { Text = "Auto-Install Updates", Location = new Point(435, 16), Size = new Size(200, 34) };
-            chkNotifications    = new ToggleButton { Text = "Notifications",        Location = new Point(645, 16), Size = new Size(200, 34) };
+            ToggleButton MakeSwitch(string text) => new() { Switch = true, Text = text, AutoSize = true, Margin = new Padding(0, 0, 18, 0) };
+            chkStartWithWindows = MakeSwitch("Start with Windows");
+            chkAutoCheck        = MakeSwitch("Check for updates at startup");
+            chkAutoInstall      = MakeSwitch("Auto-Install Updates");
+            chkNotifications    = MakeSwitch("Notifications");
             chkAutoCheck.SetCheckedSilent(true);
             chkNotifications.SetCheckedSilent(true);
             iconToolTip.SetToolTip(chkAutoCheck,        "Check GitHub for rclone and WinFsp updates on each startup.");
@@ -134,7 +135,9 @@ namespace RcloneMount
                 notificationsEnabled = chkNotifications.Checked;
                 await SaveSettingsAsync();
             };
-            startupCard.Controls.AddRange(new Control[] { chkAutoCheck, chkAutoInstall, chkStartWithWindows, chkNotifications });
+            var switchRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 16, 8, 0) };
+            switchRow.Controls.AddRange(new Control[] { chkStartWithWindows, chkAutoCheck, chkAutoInstall, chkNotifications });
+            startupCard.Controls.Add(switchRow);
 
             // Appearance card — three toggle buttons acting as a segmented control.
             // Title left empty — the "APPEARANCE" section header names it.

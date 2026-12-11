@@ -289,8 +289,8 @@ namespace RcloneMount
             lastGroupSnapshotNewest = newest;
 
             // Only warns and errors get grouped — grouping infos would drown the
-            // useful signal. Keep the raw representative message so the user still
-            // sees a real, unredacted example.
+            // useful signal. Keep one representative message so the user still
+            // sees a real example.
             var groups = new Dictionary<string, (int Count, ActivityLevel Level, DateTime First, DateTime Last, string Sample)>();
             foreach (var e in snapshot)
             {
