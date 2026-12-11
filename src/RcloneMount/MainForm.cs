@@ -48,7 +48,6 @@ namespace RcloneMount
         private Label? historyHeader;
         private FlowLayoutPanel? jobsFlow;
         private Label? jobsEmpty;
-        private Label? jobsHeaderLabel;
         private Button? btnAddJob;
         private FlowLayoutPanel? queueFlow;
         private Label? queueEmpty;

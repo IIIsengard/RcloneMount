@@ -15,6 +15,10 @@ changes (e.g. `settings.json` shape changes that need a migration).
 - **Add a drive from a side panel.** Pick the folder with Browse, a free drive letter, what to keep
   on this PC (No, Only changes, Files you open) and whether it connects when Windows starts. The
   rclone cache settings are under Advanced.
+- **Jobs page.** Each saved job is a card that says what it does, when it runs next, and how the
+  last run ended (a failure in red, with the reason). Cards are grouped as Needs attention,
+  Running now, Scheduled and Manual. Each has Run (Stop while it runs), Edit and a ⋯ menu with
+  Duplicate, Show last output and Remove. Keys work as on the Drives page.
 - **Transfers page.** Failed jobs come first with Retry and Details, then what is moving now, then
   finished files as a table. All, Running, Failed and Finished filter it.
 - **One word for each thing.** The saved cloud login is an "account" and the drive letter is a

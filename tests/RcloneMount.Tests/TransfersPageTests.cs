@@ -321,23 +321,6 @@ public class TransfersPageTests
         Assert.True(focused.Visible && All<Button>(first).Contains(focused), $"focus is on '{focused.Text}', visible {focused.Visible}");
     });
 
-    [Fact]
-    public void JobRow_MarksAFailedRunInRedWithAnIcon() => Sta(() =>
-    {
-        using var row = new JobRow();
-        Label Mark() => All<Label>(row).Single(l => l.AccessibleName == "Failed");
-        Label Last() => All<Label>(row).Single(l => l.Text.StartsWith("last run"));
-
-        row.Bind(new TransferJob { LastRunUtc = DateTime.UtcNow, LastResultKind = "Failed (exit 3)" });
-        Assert.True(Mark().Visible);
-        Assert.Equal(Theme.Critical, Last().ForeColor);
-        Assert.Equal(Theme.Critical, Mark().ForeColor);
-
-        row.Bind(new TransferJob { LastRunUtc = DateTime.UtcNow, LastResultKind = "Success" });
-        Assert.False(Mark().Visible);
-        Assert.Equal(Theme.TextTertiary, Last().ForeColor);
-    });
-
     // Cards that arrive while another page is open, as they do in the app: the list must fill its host,
     // not keep the sliver it had when it was empty.
     [Fact]

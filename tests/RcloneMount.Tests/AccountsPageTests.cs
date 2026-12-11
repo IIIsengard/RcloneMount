@@ -369,8 +369,7 @@ public class AccountsPageTests
         Call(form, "RefreshJobsList");
         var flow = (Control)Get(form, "jobsFlow")!;
         JobRow[] Rows() => flow.Controls.OfType<JobRow>().ToArray();
-        static Button Edit(JobRow row) => row.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().Single(b => b.Text == "Edit");
-        var focused = Edit(Rows()[1]);
+        var focused = Rows().Single(r => r.Job.Id == "b");
         focused.Focus();
         Assert.True(focused.Focused);
 
@@ -378,11 +377,11 @@ public class AccountsPageTests
         jobs.Insert(0, new TransferJob { Id = "n", Name = "new" });
         Call(form, "RefreshJobsList");
 
-        var rows = Rows();
-        Assert.Equal(new[] { "n", "a", "b", "c" }, rows.Select(r => r.Job.Id));
-        Assert.Same(jobs[2], rows[2].Job);
-        Assert.True(Edit(rows[2]).Focused);
-        Assert.Equal(new[] { 0, 1, 2, 3 }, rows.Select(r => r.TabIndex));
+        var rows = Rows().OrderBy(r => flow.Controls.GetChildIndex(r)).ToArray();
+        Assert.Equal(new[] { "a", "b renamed", "c", "new" }, rows.Select(r => r.Job.Name)); // a Manual card each, by name
+        Assert.Same(jobs[2], focused.Job);
+        Assert.True(focused.Focused);
+        Assert.Equal(new[] { false, true, false, false }, rows.Select(r => r.TabStop)); // one Tab stop, where the focus is
 
         jobs.Clear();
         Call(form, "RefreshJobsList");
