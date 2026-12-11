@@ -53,11 +53,14 @@ namespace RcloneMount.Models
         internal static bool BringsConfigAccess(IEnumerable<string> flags) =>
             flags.Any(f => f.Split('=')[0] is "--config" or "--password-command");
 
-        // The file the --config flag names (rclone takes the last one; "" when it names none); null without the flag.
-        internal static string? ConfigFlag(IEnumerable<string> flags)
+        // The file the --config flag names; null without the flag.
+        internal static string? ConfigFlag(IEnumerable<string> flags) => FlagValue(flags, "--config");
+
+        // What the flag `name` is set to (rclone takes the last one; "" when it names nothing); null without it.
+        internal static string? FlagValue(IEnumerable<string> flags, string name)
         {
             var all = flags.ToList();
-            var i = all.FindLastIndex(f => f.Split('=')[0] == "--config");
+            var i = all.FindLastIndex(f => f.Split('=')[0] == name);
             if (i < 0) return null;
             if (all[i].Contains('=')) return all[i][(all[i].IndexOf('=') + 1)..];
             return i + 1 < all.Count ? all[i + 1] : "";

@@ -149,10 +149,11 @@ namespace RcloneMount.UI
                 AutoSize = true,
                 ForeColor = Theme.TextTertiary,
             };
+            var patternsTop = lblHelp.Top + lblHelp.PreferredHeight + 6; // below the help at any font size
             txtPatterns = new TextBox
             {
-                Location = new Point(16, 56),
-                Size = new Size(528, 220),
+                Location = new Point(16, patternsTop),
+                Size = new Size(528, 278 - patternsTop),
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
                 AcceptsReturn = true,

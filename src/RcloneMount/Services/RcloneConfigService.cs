@@ -60,15 +60,16 @@ namespace RcloneMount.Services
             return remotes;
         }
 
-        // The folders directly under remote:path, for the folder picker. configFile is the drive's own
-        // --config, when its extra flags name one.
-        public async Task<IReadOnlyList<string>> ListFoldersAsync(string remoteName, string path, string? configFile, CancellationToken ct)
+        // The folders directly under remote:path, for the folder picker. Of the drive's extra flags, only
+        // those that open its config are passed on.
+        public async Task<IReadOnlyList<string>> ListFoldersAsync(string remoteName, string path, IReadOnlyList<string> driveFlags, CancellationToken ct)
         {
             if (RcloneRemote.DriveLetterError(remoteName) is { } nameError)
                 throw new InvalidOperationException(nameError);
 
             var args = new List<string> { "lsjson", $"{remoteName}:{path}", "--dirs-only", "--no-modtime", "--no-mimetype" };
-            if (!string.IsNullOrEmpty(configFile)) args.AddRange(new[] { "--config", configFile });
+            foreach (var name in new[] { "--config", "--password-command" })
+                if (RcloneRemote.FlagValue(driveFlags, name) is { Length: > 0 } value) args.AddRange(new[] { name, value });
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(ListTimeout);

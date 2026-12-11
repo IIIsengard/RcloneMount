@@ -88,6 +88,7 @@ namespace RcloneMount.UI
 
             btnOk = new Button { Text = "Next", Location = new Point(360, 440), Size = new Size(85, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
             btnOk.Click += (_, _) => AcceptSelection();
+            btnOk.Enabled = false; // until a service is picked
             btnCancel = new Button { Text = "Cancel", Location = new Point(455, 440), Size = new Size(85, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
 
             AcceptButton = btnOk;
@@ -97,6 +98,7 @@ namespace RcloneMount.UI
 
             DialogTheme.Apply(this);
             RoundedButtons.Apply(this);
+            MainForm.ApplyEnabledStyling(btnOk); // the stock disabled paint is unreadable in dark mode
 
             Repopulate();
         }
@@ -110,6 +112,9 @@ namespace RcloneMount.UI
         {
             "ftp", "sftp", "smb", "webdav", "http", "local"
         };
+
+        // Listed first in their section, in this order.
+        private static readonly string[] Popular = { "drive", "onedrive", "dropbox" };
 
         private const string GroupCloud     = "Cloud storage";
         private const string GroupS3        = "S3-compatible services";
@@ -158,24 +163,19 @@ namespace RcloneMount.UI
             var byGroup = filtered.ToLookup(r => r.Group);
             foreach (var group in order)
             {
-                // Sort within each section by what the user actually sees on the row.
-                var items = byGroup[group].OrderBy(r => r.DisplayLabel, StringComparer.OrdinalIgnoreCase).ToList();
+                // Popular services first, then by what the user actually sees on the row.
+                var items = byGroup[group]
+                    .OrderBy(r => Array.IndexOf(Popular, r.Provider.Name) is var i && i >= 0 ? i : Popular.Length)
+                    .ThenBy(r => r.DisplayLabel, StringComparer.OrdinalIgnoreCase).ToList();
                 if (items.Count == 0) continue;
                 lstProviders.Items.Add(new SectionHeader(group));
                 foreach (var r in items) lstProviders.Items.Add(r);
             }
 
             lstProviders.EndUpdate();
-            SelectFirstProvider();
-        }
-
-        private void SelectFirstProvider()
-        {
-            for (int i = 0; i < lstProviders.Items.Count; i++)
-            {
-                if (lstProviders.Items[i] is PickerRow) { lstProviders.SelectedIndex = i; return; }
-            }
-            lblDescription.Text = string.Empty;
+            // Nothing is picked for the user; clearing the items raises no selection event.
+            lastGoodSelection = -1;
+            UpdateDescription();
         }
 
         private int lastGoodSelection = -1;
@@ -210,6 +210,7 @@ namespace RcloneMount.UI
 
         private void UpdateDescription()
         {
+            btnOk.Enabled = lstProviders.SelectedItem is PickerRow;
             if (lstProviders.SelectedItem is PickerRow row)
                 lblDescription.Text = row.DescriptionText;
             else

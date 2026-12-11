@@ -176,8 +176,9 @@ namespace RcloneMount.UI
             foreach (var r in remotes)
                 cbDestRemote.AddItem(RemoteItem(r));
             seedDestName = existingJob?.DestRemote ?? "";
+            // A new job: the first account that is not the source, else this PC (index 0, so -1 + 1).
             cbDestRemote.SelectedIndex = existingJob is not null ? IndexOfRemote(seedDestName)
-                : remotes.Count > 0 ? 1 : LocalRemoteIndex;
+                : remotes.ToList().FindIndex(r => r.Name != seedSourceName) + 1;
 
             var lblDestPath = new Label { Text = "Dest path:", Location = new Point(16, 201), AutoSize = true };
             txtDestPath = new TextBox { Location = new Point(140, 198), Width = 366, Text = existingJob?.DestPath ?? "" };

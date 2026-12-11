@@ -35,7 +35,7 @@ namespace RcloneMount.UI
         private readonly TextBox txtCacheMax;
         private readonly TextBox txtCacheMinFree;
         private readonly Label lblError;
-        private readonly CheckBox chkAutoMount;
+        private readonly ToggleButton chkAutoMount;
         private readonly Button btnOk;
         private readonly Button btnCancel;
         private readonly Button btnBrowseFolder;
@@ -54,7 +54,7 @@ namespace RcloneMount.UI
         public Mount? Result { get; private set; }
 
         // Lists the folders under account:path. Set from the owner's rclone when the panel opens.
-        internal Func<string, string, string?, CancellationToken, Task<IReadOnlyList<string>>>? ListFolders { get; set; }
+        internal Func<string, string, IReadOnlyList<string>, CancellationToken, Task<IReadOnlyList<string>>>? ListFolders { get; set; }
 
         public AddMountForm(IReadOnlyList<RcloneRemote> remotes, Mount? existing = null, IEnumerable<Mount>? allMounts = null)
         {
@@ -125,9 +125,9 @@ namespace RcloneMount.UI
             }
             lblKeep = Help("");
 
-            chkAutoMount = new CheckBox
+            chkAutoMount = new ToggleButton
             {
-                Text = "Connect when Windows starts", AutoSize = true, Font = bold,
+                Switch = true, Text = "Connect when Windows starts", AutoSize = true, Font = bold,
                 MaximumSize = new Size(contentWidth, 0), Margin = new Padding(0, 10, 0, 0),
                 Checked = existing?.AutoMount ?? true,
             };
@@ -351,9 +351,9 @@ namespace RcloneMount.UI
         {
             if (SelectedRemote is not { } remote) { Fail(cbRemote, "Select an account."); return; }
             var list = ListFolders!;
-            var config = RcloneRemote.ConfigFlag(RcloneMountService.SplitFlags(txtExtraFlags.Text));
+            var flags = RcloneMountService.SplitFlags(txtExtraFlags.Text);
             using var dlg = new RemoteFolderDialog(remote.Name, txtRemotePath.Text.Trim(),
-                (path, ct) => list(remote.Name, path, config, ct));
+                (path, ct) => list(remote.Name, path, flags, ct));
             if (dlg.ShowDialog(this) == DialogResult.OK) txtRemotePath.Text = dlg.SelectedPath;
             txtRemotePath.Focus();
         }

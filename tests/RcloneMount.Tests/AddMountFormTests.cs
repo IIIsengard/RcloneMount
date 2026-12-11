@@ -50,7 +50,7 @@ public class AddMountFormTests
         form.Show(owner);
 
         Assert.Equal(new[] { "Files you open" }, Segments(form));
-        Assert.True(Field<CheckBox>(form, "chkAutoMount").Checked);
+        Assert.True(Field<ToggleButton>(form, "chkAutoMount") is { Switch: true, Checked: true });
         Assert.Equal("Add drive", Field<Button>(form, "btnOk").Text);
         Assert.Contains(Descendants(form).OfType<Label>(), l => l.Text == "Add a drive from nas");
         Click(form, "btnOk");
@@ -304,7 +304,7 @@ public class AddMountFormTests
     {
         var exe = FakeRclone(Listing, "");
 
-        var folders = await new RcloneConfigService(exe).ListFoldersAsync("gd", "My Photos", null, default);
+        var folders = await new RcloneConfigService(exe).ListFoldersAsync("gd", "My Photos", Array.Empty<string>(), default);
 
         Assert.Equal(new[] { "Été & Co", "zoo" }, folders);
         Assert.Contains("lsjson \"gd:My Photos\" --dirs-only --no-modtime --no-mimetype", Calls(exe));
@@ -317,17 +317,30 @@ public class AddMountFormTests
         var exe = FakeRclone("", "first line\r\n2026/12/11 10:00:00 NOTICE: Failed to lsjson: directory not found");
 
         var failure = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new RcloneConfigService(exe).ListFoldersAsync("gd", "", "other.conf", default));
+            () => new RcloneConfigService(exe).ListFoldersAsync("gd", "", new[] { "--config", "other.conf" }, default));
 
         Assert.Contains("directory not found", failure.Message);
         Assert.Contains("--config other.conf", Calls(exe));
+    }
+
+    // An encrypted config opened by the drive's own password command: the list needs it too, and nothing else.
+    [Fact]
+    public async Task ListFolders_PassesTheDrivesPasswordCommand()
+    {
+        var exe = FakeRclone(Listing, "");
+        var flags = RcloneMountService.SplitFlags("--password-command \"cmd /c echo x\" --vfs-cache-mode full");
+
+        await new RcloneConfigService(exe).ListFoldersAsync("gd", "", flags, default);
+
+        Assert.Contains("--password-command \"cmd /c echo x\"", Calls(exe));
+        Assert.DoesNotContain("--vfs-cache-mode", Calls(exe));
     }
 
     // rclone reads "c:" as the local C: drive.
     [Fact]
     public async Task ListFolders_RefusesADriveLetterName() =>
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => new RcloneConfigService("no-rclone.exe").ListFoldersAsync("c", "", null, default));
+            () => new RcloneConfigService("no-rclone.exe").ListFoldersAsync("c", "", Array.Empty<string>(), default));
 
     [Fact]
     public async Task ListFolders_GivesUpAfterTheTimeout()
@@ -337,7 +350,7 @@ public class AddMountFormTests
         File.WriteAllText(exe, "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n");
 
         await Assert.ThrowsAsync<TimeoutException>(() => new RcloneConfigService(exe)
-            { ListTimeout = TimeSpan.FromMilliseconds(300) }.ListFoldersAsync("gd", "", null, default));
+            { ListTimeout = TimeSpan.FromMilliseconds(300) }.ListFoldersAsync("gd", "", Array.Empty<string>(), default));
     }
 
     // ---- folder picker ----
