@@ -8,6 +8,7 @@ using RcloneMount.Services;
 
 namespace RcloneMount.UI
 {
+    public enum MountRowStatus { Mounted, Stopped, External, Detached }
     public enum DriveGroup { NeedsAttention, Connected, NotConnected }
     public enum DriveTone { Good, Warn, Critical, Idle }
     public enum DriveAction { Open, Connect, Disconnect, Reconnect, TryAgain, Edit, Remove, More }
@@ -55,6 +56,38 @@ namespace RcloneMount.UI
                     DriveTone.Idle, DriveAction.Connect, DriveAction.Connect)
             };
         }
+
+        // A tile of the Accounts page. The account is in the page header, so the title is the folder.
+        public static string TileTitle(Mount m)
+        {
+            var path = m.RemotePath?.TrimStart('/');
+            return string.IsNullOrEmpty(path) ? "Whole drive" : path;
+        }
+
+        // The few words after the state on a tile.
+        public static string TileDetail(DriveState state, Mount m, int uploadsPending) => state.Word switch
+        {
+            "Off" => m.AutoMount ? StartsWithWindows : "manual",
+            "Not responding" => m.RetryAttempt > 0 ? $"try {m.RetryAttempt}" : "",
+            "Connected" => uploadsPending == 0 ? state.Detail
+                : uploadsPending == 1 ? "1 upload waiting" : $"{uploadsPending} uploads waiting",
+            _ => ""
+        };
+
+        // What a tile says where a connected one shows its free space.
+        public static string TileNote(DriveState state, Mount m, int uploadsPending) => state.Word switch
+        {
+            "Connected" => $"Ready in File Explorer as {m.DriveLetter}.",
+            "Connected elsewhere" => "Another rclone program connected this letter.",
+            "Not responding" =>
+                (m.RetryAttempt > 0 || m.AutoMount ? "Reconnecting by itself." : "Reconnect it to use it again.")
+                + (uploadsPending == 0 ? ""
+                    : uploadsPending == 1 ? " 1 upload is safe on this PC and will finish when it is back."
+                    : $" {uploadsPending} uploads are safe on this PC and will finish when it is back."),
+            "Remote missing" => "Edit the drive and pick another account.",
+            "Couldn't connect" => state.Detail == "see Log" ? "The Log page says why." : state.Detail,
+            _ => m.AutoMount ? "It connects when Windows starts." : "Connect it when you need it."
+        };
 
         // One redacted line for the row. Redacted before it is cut, so a cut never leaves half a secret.
         private static string FailureLine(string? reason)

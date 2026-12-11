@@ -5,15 +5,17 @@ using RcloneMount.Models;
 
 namespace RcloneMount.UI
 {
-    // One drive on the Drives page: letter tile · title over status · free space · primary button · ⋯.
+    // One drive: a row on the Drives page (letter tile · title over status · free space · primary button · ⋯),
+    // or a tile on the Accounts page (letter and title · free space · buttons).
     // Painted, except the buttons. What it says comes from DriveListModel.
     internal sealed class DriveRow : UserControl
     {
         private const int Edge = 12;    // between the row's sides, text and buttons
         private const int TileSize = 40;
+        private const int Gap = 10;     // between a tile's three parts
 
-        private readonly NavButton primaryButton = MakeButton();
-        private readonly NavButton moreButton = MakeButton();
+        private readonly Button primaryButton;
+        private readonly Button moreButton;
 
         private MountRowStatus status = MountRowStatus.Stopped;
         private bool remoteLost;
@@ -32,19 +34,40 @@ namespace RcloneMount.UI
 
         // A space poll can land after the drive is gone; only a mounted one shows it.
         internal string SpaceText => status == MountRowStatus.Mounted && spaceTotal > 0
-            ? $"{MountRow.FormatBytes(spaceTotal - spaceUsed)} free of {MountRow.FormatBytes(spaceTotal)}" : "";
+            ? $"{FormatBytes(spaceTotal - spaceUsed)} free of {FormatBytes(spaceTotal)}" : "";
+
+        // Compact size label: 1024-based, one decimal for GB and up (rclone's own convention).
+        internal static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024L) return $"{bytes} B";
+            string[] units = { "KB", "MB", "GB", "TB", "PB" };
+            double v = bytes;
+            var i = -1;
+            do { v /= 1024.0; i++; } while (v >= 1024.0 && i < units.Length - 1);
+            return i >= 2 ? $"{v:0.0} {units[i]}" : $"{v:0} {units[i]}";
+        }
 
         public Button PrimaryButton => primaryButton;
         public Button MoreButton => moreButton;
 
-        public DriveRow()
+        public bool Tile { get; }
+
+        public DriveRow() : this(tile: false) { }
+
+        public DriveRow(bool tile)
         {
+            Tile = tile;
+            primaryButton = MakeButton(tile);
+            moreButton = MakeButton(tile);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             AccessibleRole = AccessibleRole.ListItem;
             BackColor = Theme.SurfaceRaised;
             using (var titleFont = TitleFont())
             using (var statusFont = StatusFont())
-                Height = HeightFor(LineHeight(titleFont), LineHeight(statusFont));
+                Height = tile
+                    ? 2 * Edge + HeadHeight(LineHeight(titleFont), LineHeight(statusFont)) + Gap
+                        + 2 * LineHeight(statusFont) + Gap + ButtonHeight()
+                    : HeightFor(LineHeight(titleFont), LineHeight(statusFont));
 
             moreButton.Text = "⋯";
             primaryButton.Click += (_, _) => { ReturnFocus(); Raise(State.Primary); };
@@ -54,17 +77,15 @@ namespace RcloneMount.UI
             Bind(Mount, status, remoteLost: false, remote: null);
         }
 
-        private static NavButton MakeButton()
+        private static Button MakeButton(bool tile)
         {
-            var b = new NavButton
-            {
-                TabStop = false, // the row's keys cover both buttons
-                FlatStyle = FlatStyle.Flat,
-                UseVisualStyleBackColor = false,
-                BackColor = Theme.SurfaceRaised,
-                ForeColor = Theme.TextPrimary,
-                Cursor = Cursors.Hand,
-            };
+            var b = tile ? new GlyphButton() : (Button)new NavButton();
+            b.TabStop = false; // the row's keys cover both buttons
+            b.FlatStyle = FlatStyle.Flat;
+            b.UseVisualStyleBackColor = false;
+            b.BackColor = Theme.SurfaceRaised;
+            b.ForeColor = Theme.TextPrimary;
+            b.Cursor = Cursors.Hand;
             b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
             b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
             b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
@@ -105,6 +126,14 @@ namespace RcloneMount.UI
             Invalidate();
         }
 
+        // A new tile starts with what the drive's other row already knows, not with an empty bar.
+        public void TakeStats(DriveRow other)
+        {
+            (rate, uploads, spaceTotal, spaceUsed) = (other.rate, other.uploads, other.spaceTotal, other.spaceUsed);
+            Describe();
+            Invalidate();
+        }
+
         private void Describe()
         {
             // Only a live mount has throughput and space. A detached one's rclone can still be uploading.
@@ -113,6 +142,14 @@ namespace RcloneMount.UI
 
             State = DriveListModel.Describe(Mount, status, remoteLost, uploads, rate);
             primaryButton.Text = DriveListModel.ActionText(State.Primary);
+            if (primaryButton is GlyphButton glyphed)
+                glyphed.Glyph = State.Primary switch
+                {
+                    DriveAction.Open => Glyphs.Folder,
+                    DriveAction.Connect => Glyphs.Power,
+                    DriveAction.Edit => Glyphs.Edit,
+                    _ => Glyphs.Refresh,
+                };
             primaryButton.AccessibleName = $"{primaryButton.Text} {Mount.DriveLetter}";
             moreButton.AccessibleName = $"{DriveListModel.ActionText(DriveAction.More)} {Mount.DriveLetter}";
             // The row's text is painted, so screen readers get it here.
@@ -137,7 +174,7 @@ namespace RcloneMount.UI
         // Up, Down, Home and End are the page's: without this they move focus on by themselves.
         protected override bool IsInputKey(Keys keyData) =>
             keyData is Keys.Enter or Keys.Space or Keys.Delete or Keys.Apps or Keys.Up or Keys.Down or Keys.Home or Keys.End
-            || base.IsInputKey(keyData);
+            || (Tile && keyData is Keys.Left or Keys.Right) || base.IsInputKey(keyData);
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -183,12 +220,22 @@ namespace RcloneMount.UI
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            var h = Math.Max(30, LineHeight(Font) + Edge);
+            var h = ButtonHeight();
+            if (Tile)
+            {
+                var y = Height - Edge - h;
+                moreButton.SetBounds(Width - Edge - h, y, h, h);
+                primaryButton.SetBounds(Edge, y, Math.Max(0, moreButton.Left - 6 - Edge), h);
+                return;
+            }
             var w = Math.Max(104, TextRenderer.MeasureText(primaryButton.Text, primaryButton.Font).Width + 2 * Edge);
             var top = (Height - h) / 2;
             moreButton.SetBounds(Width - Edge - h, top, h, h);
             primaryButton.SetBounds(moreButton.Left - 6 - w, top, w, h);
         }
+
+        private int ButtonHeight() => Math.Max(Tile ? 28 : 30, LineHeight(Font) + Edge);
+        private static int HeadHeight(int titleLine, int statusLine) => Math.Max(TileSize, titleLine + 2 + statusLine);
 
         private Font TitleFont() => new(Font.FontFamily, 9.75f, FontStyle.Bold);
         private Font StatusFont() => new(Font.FontFamily, 8.25f);
@@ -239,6 +286,8 @@ namespace RcloneMount.UI
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
+            if (Tile) { PaintTile(g); return; }
+
             using (var back = new SolidBrush(BackColor))
                 g.FillRectangle(back, ClientRectangle);
             using (var line = new Pen(Theme.BorderSubtle))
@@ -279,20 +328,104 @@ namespace RcloneMount.UI
             if (!layout.Space.IsEmpty)
             {
                 TextRenderer.DrawText(g, spaceLabel, statusFont, layout.Space, Theme.TextSecondary, oneLine);
-                using (var track = new SolidBrush(Theme.BorderEmphasis))
-                using (var path = Drawing.RoundedRect(layout.Bar, 2))
-                    g.FillPath(track, path);
-                var used = Math.Clamp((double)spaceUsed / spaceTotal, 0, 1);
-                if (used > 0)
-                {
-                    using var fill = new SolidBrush(used >= 0.95 ? Theme.Critical : used >= 0.85 ? Theme.Warn : Theme.Accent);
-                    var filled = layout.Bar with { Width = Math.Max(4, (int)(layout.Bar.Width * used)) };
-                    using var path = Drawing.RoundedRect(filled, 2);
-                    g.FillPath(fill, path);
-                }
+                DrawBar(g, layout.Bar);
             }
 
             if (Focused && ShowFocusCues) Drawing.FocusRing(g, ClientRectangle);
+        }
+
+        private void PaintTile(Graphics g)
+        {
+            g.Clear(Theme.SurfaceBase); // what shows outside the round corners
+            using (var card = Drawing.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 2, Height - 2), 8))
+            {
+                using var back = new SolidBrush(BackColor);
+                g.FillPath(back, card);
+                using var edge = new Pen(Theme.BorderSubtle);
+                g.DrawPath(edge, card);
+            }
+
+            var (tone, tint, letter, glyph) = State.Tone switch
+            {
+                DriveTone.Good => (Theme.Good, Theme.AccentTint, Theme.Accent, Glyphs.Connected),
+                DriveTone.Warn => (Theme.Warn, Theme.WarnTint, Theme.Warn, Glyphs.Warning),
+                DriveTone.Critical => (Theme.Critical, Theme.CriticalTint, Theme.Critical, Glyphs.Failed),
+                _ => (Theme.TextSecondary, Theme.SurfaceSunken, Theme.TextSecondary, Glyphs.Power),
+            };
+            using var titleFont = TitleFont();
+            using var statusFont = StatusFont();
+            using var wordFont = new Font(statusFont, State.Tone == DriveTone.Idle ? FontStyle.Regular : FontStyle.Bold);
+            int titleLine = LineHeight(titleFont), statusLine = LineHeight(statusFont);
+            var head = HeadHeight(titleLine, statusLine);
+
+            const TextFormatFlags oneLine = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
+            const TextFormatFlags centred = TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
+
+            var square = new Rectangle(Edge, Edge + (head - TileSize) / 2, TileSize, TileSize);
+            using (var brush = new SolidBrush(tint))
+            using (var path = Drawing.RoundedRect(square, 7))
+            {
+                g.FillPath(brush, path);
+                if (State.Tone == DriveTone.Idle)
+                {
+                    using var edge = new Pen(Theme.BorderSubtle);
+                    g.DrawPath(edge, path);
+                }
+            }
+            using (var letterFont = new Font("Segoe UI Semibold", 14f))
+                TextRenderer.DrawText(g, Mount.DriveLetter?.TrimEnd(':'), letterFont, square, letter, centred);
+
+            var x = square.Right + Gap;
+            var top = Edge + (head - titleLine - 2 - statusLine) / 2;
+            TextRenderer.DrawText(g, DriveListModel.TileTitle(Mount), titleFont,
+                new Rectangle(x, top, Width - x - Edge, titleLine), Theme.TextPrimary, oneLine);
+
+            var statusTop = top + titleLine + 2;
+            var mark = new Rectangle(x, statusTop, statusLine, statusLine);
+            using (var glyphFont = Glyphs.Font(8.25f))
+                TextRenderer.DrawText(g, glyph, glyphFont, mark, tone, centred | TextFormatFlags.NoPadding);
+            // No padding: a tile is narrow, and "2 uploads waiting" has to fit beside the word.
+            const TextFormatFlags tight = oneLine | TextFormatFlags.NoPadding;
+            var wordX = mark.Right + 4;
+            var wordWidth = Math.Min(Width - wordX - Edge,
+                TextRenderer.MeasureText(g, State.Word, wordFont, Size.Empty, TextFormatFlags.NoPadding).Width);
+            TextRenderer.DrawText(g, State.Word, wordFont, new Rectangle(wordX, statusTop, wordWidth, statusLine), tone, tight);
+            var detail = DriveListModel.TileDetail(State, Mount, uploads);
+            var detailX = wordX + wordWidth + 4;
+            var rest = Width - Edge / 2 - detailX;
+            if (detail.Length > 0 && rest > statusLine)
+                TextRenderer.DrawText(g, "· " + detail, statusFont, new Rectangle(detailX, statusTop, rest, statusLine),
+                    Theme.TextSecondary, tight);
+
+            var body = new Rectangle(Edge, Edge + head + Gap, Width - 2 * Edge, 2 * statusLine);
+            if (SpaceText.Length > 0)
+            {
+                TextRenderer.DrawText(g, SpaceText, statusFont, body with { Height = statusLine }, Theme.TextSecondary, oneLine);
+                DrawBar(g, new Rectangle(body.X, body.Y + statusLine + 5, body.Width, 6));
+            }
+            else
+                TextRenderer.DrawText(g, DriveListModel.TileNote(State, Mount, uploads), statusFont, body, Theme.TextSecondary,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis
+                    | TextFormatFlags.TextBoxControl);
+
+            if (Focused && ShowFocusCues)
+            {
+                using var ring = new Pen(Theme.Accent, 2);
+                using var path = Drawing.RoundedRect(new RectangleF(1, 1, Width - 3, Height - 3), 8);
+                g.DrawPath(ring, path);
+            }
+        }
+
+        private void DrawBar(Graphics g, Rectangle bar)
+        {
+            using (var track = new SolidBrush(Theme.BorderEmphasis))
+            using (var path = Drawing.RoundedRect(bar, bar.Height / 2f))
+                g.FillPath(track, path);
+            var used = Math.Clamp((double)spaceUsed / spaceTotal, 0, 1);
+            if (used <= 0) return;
+            using var fill = new SolidBrush(used >= 0.95 ? Theme.Critical : used >= 0.85 ? Theme.Warn : Theme.Accent);
+            using var filled = Drawing.RoundedRect(bar with { Width = Math.Max(bar.Height, (int)(bar.Width * used)) }, bar.Height / 2f);
+            g.FillPath(fill, filled);
         }
     }
 }

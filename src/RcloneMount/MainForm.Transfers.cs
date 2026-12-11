@@ -356,7 +356,7 @@ namespace RcloneMount
 
         // Rebuild the JOBS list from the in-memory `jobs` collection. Cheap — jobs
         // count is expected to stay small (dozens, not thousands) so we recreate
-        // rows on every change rather than doing MountRow-style reconcile-in-place.
+        // rows on every change rather than reconciling in place.
         private void RefreshJobsList()
         {
             if (jobsFlow is null || jobsEmpty is null) return;
@@ -383,6 +383,7 @@ namespace RcloneMount
                 }
             }
             jobsFlow.ResumeLayout();
+            RefreshAccounts(); // "used by N jobs" and the account's job lines
         }
 
         private void OpenNewJobDialog()
@@ -439,6 +440,7 @@ namespace RcloneMount
                 BeginInvoke(new Action(() =>
                 {
                     RefreshActiveList();
+                    RefreshJobLines(); // "Running now" or "Waiting"
                     UpdatePowerGuard();
                 }));
             }

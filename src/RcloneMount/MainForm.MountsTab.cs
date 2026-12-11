@@ -8,79 +8,197 @@ using RcloneMount.UI;
 
 namespace RcloneMount
 {
-    // Master-detail rebuilders for the Mounts tab: the left rail (RemoteRow list),
-    // the right detail pane (settings card + mounts card), and the utility methods
-    // that keep those in sync. Also carries the debounced RefreshMountList
+    // The Accounts page: the account list on the left; on the right the selected account's header, its
+    // drives as tiles, the jobs that use it and its settings. Also carries the debounced RefreshMountList
     // coalescer so multiple state-change triggers collapse into one repaint.
     public partial class MainForm
     {
+        private const int RailWidth = 264;
+        private const int TileGap = 12, TileMinWidth = 240;
+
+        private Button railAddBtn = null!;
+        private Button railRefreshBtn = null!;
+        private Button railConfigBtn = null!;
         private Button railTerminalBtn = null!;
+        private Button addMountBtn = null!;
+        private Button detailMoreBtn = null!;
+        private bool accountConfigured; // an account of rclone's list, not a stand-in for a lost one
+        private Label emptyStateLabel = null!;
+        private Panel drivesHeading = null!;
+        private Label driveCount = null!;
+        private Label accountNoDrives = null!;
+        private FlowLayoutPanel driveTiles = null!;
+        private Panel jobsHeading = null!;
+        private Label jobCount = null!;
+        private FlowLayoutPanel jobLines = null!;
+        private AccountLine settingsLine = null!;
+        private Panel settingsBody = null!;
+        private bool settingsExpanded;
+        private ContextMenuStrip? accountMenu;
+
+        private static int TextLine(Font font) => TextRenderer.MeasureText("Ag", font).Height;
 
         private void BuildMountsTab(Panel tabMounts)
         {
             tabMounts.Padding = new Padding(0);
             tabMounts.BackColor = Theme.SurfaceBase;
 
-            // Toolbar removed — Add / Refresh / more all live in the rail footer under Remotes.
+            // Toolbar removed — Add / Refresh / more all live in the account list.
             // Keep the button fields hidden so existing Enabled-tracking + click delegates still work.
             toolbarRefreshBtn   = new Button { Visible = false };
             toolbarAddRemoteBtn = new Button { Visible = false };
             toolbarAdvancedBtn  = new Button { Visible = false };
             toolbarAdvancedBtn.Click += BtnConfigureRemotes_Click;
 
-            // Rail (left).
-            var rail = new Panel { Dock = DockStyle.Left, Width = 280, BackColor = Theme.SurfaceBase };
-            var railRightBorder = new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.BorderSubtle };
-            rail.Controls.Add(railRightBorder);
+            var rail = BuildAccountList();
 
-            var railHeader = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.SurfaceBase };
-            var railTitle = new Label
+            // Detail (right).
+            detailScroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, AutoScroll = true, Padding = new Padding(24, 4, 12, 12) };
+            BuildAccountHeader();
+
+            clientIdWarning = new KeyNotice { Visible = false, Margin = new Padding(0, 6, 0, 0) };
+            clientIdWarning.HowButton.Click += (_, _) => OpenUrl(ClientIdGuideUrl(GetSelectedRemote()?.Type));
+
+            // Shown only when there is no remote and no mount; otherwise the first row is selected.
+            emptyStateLabel = new Label
             {
-                Text = "SERVICES",
-                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold),
-                ForeColor = Theme.TextTertiary,
-                Location = new Point(16, 14),
-                AutoSize = true
+                // Not docked: a docked child of the top-down flow takes its siblings' width, and all are hidden here.
+                Height = 60,
+                TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Theme.TextSecondary,
+                Font = new Font(Font.FontFamily, 9.5f),
+                Visible = false
             };
-            railCountLabel = new Label
+
+            drivesHeading = MakeHeading("Drives", out driveCount);
+            accountNoDrives = new Label
             {
-                Text = "0",
-                Font = new Font(Font.FontFamily, 8f, FontStyle.Regular),
-                ForeColor = Theme.TextTertiary,
-                BackColor = Theme.SurfaceSunken,
-                Padding = new Padding(6, 1, 6, 1),
-                Location = new Point(0, 12),
+                Text = "No drives yet. Add drive gives this account a drive letter.",
                 AutoSize = true,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                UseMnemonic = false, // measuring a mnemonic label asks for its handle, which creates the page's
+                ForeColor = Theme.TextSecondary,
+                Font = new Font(Font.FontFamily, 9f),
+                Margin = new Padding(0, 0, 0, 4),
+                Visible = false
             };
-            railHeader.Resize += (_, _) => railCountLabel.Location = new Point(railHeader.Width - railCountLabel.Width - 16, 12);
-            railHeader.Controls.Add(railTitle);
-            railHeader.Controls.Add(railCountLabel);
+            driveTiles = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                Margin = Padding.Empty,
+                BackColor = Theme.SurfaceBase,
+                AccessibleRole = AccessibleRole.List,
+                AccessibleName = "Drives of this account",
+            };
+            jobsHeading = MakeHeading("Used by jobs", out jobCount);
+            jobLines = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                Margin = Padding.Empty,
+                BackColor = Theme.SurfaceBase,
+            };
 
-            var railSearchPanel = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Theme.SurfaceBase, Padding = new Padding(12, 4, 12, 8) };
-            var railSearchBox = new TextBox
+            // The account's rclone.conf values: shown only when asked for.
+            settingsLine = new AccountLine { Margin = new Padding(0, 0, 0, 6), Visible = false };
+            settingsLine.Click += (_, _) => { SetSettingsExpanded(!settingsExpanded); SyncDetailWidths(); };
+            settingsBody = new Panel { BackColor = Theme.SurfaceRaised, Margin = Padding.Empty, Visible = false };
+            settingsBody.Resize += (_, _) => settingsBody.Invalidate();
+            settingsBody.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawRectangle(pen, 0, 0, settingsBody.Width - 1, settingsBody.Height - 1);
+            };
+
+            // AutoSize + Dock=Top lets the flow grow with its content and detailScroll show its own scrollbar.
+            detailStack = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                FlowDirection = FlowDirection.TopDown,
+                WrapContents = false,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.SurfaceBase, // the painted children fill their corners with it
+                Padding = new Padding(0)
+            };
+            detailStack.Controls.AddRange(new Control[]
+            {
+                detailHeader, clientIdWarning, emptyStateLabel, drivesHeading, accountNoDrives, driveTiles,
+                jobsHeading, jobLines, settingsLine, settingsBody
+            });
+
+            detailScroll.Resize += (_, _) => SyncDetailWidths();
+            detailScroll.SizeChanged += (_, _) => SyncDetailWidths();
+            // Neither Resize nor SizeChanged fires on the initial layout pass, so the content
+            // would stay at its default width until the user drags the window.
+            detailScroll.HandleCreated += (_, _) => SyncDetailWidths();
+            detailScroll.Controls.Add(detailStack);
+
+            // Compose: list left, detail fill.
+            tabMounts.Controls.Add(detailScroll);
+            tabMounts.Controls.Add(rail);
+            (rail.TabIndex, detailScroll.TabIndex) = (0, 1);
+        }
+
+        // "Accounts" and Add account · filter · the accounts · Refresh, rclone config and terminal.
+        private Panel BuildAccountList()
+        {
+            var rail = new Panel { Dock = DockStyle.Left, Width = RailWidth, BackColor = Theme.SurfaceBase };
+            rail.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.BorderSubtle });
+
+            var titleFont = new Font(Font.FontFamily, 9.75f, FontStyle.Bold);
+            var railTitle = new Label { Text = "Accounts", Font = titleFont, ForeColor = Theme.TextPrimary, AutoSize = true };
+            var add = new GlyphButton
+            {
+                Text = "Add account",
+                Glyph = Glyphs.Add,
+                Font = titleFont,
+                BackColor = Theme.SurfaceBase,
+                ForeColor = Theme.Accent,
+            };
+            add.FlatAppearance.BorderSize = 0;
+            add.Fit();
+            add.Click += BtnAddRemote_Click;
+            railAddBtn = add;
+            var railHeader = new Panel { Dock = DockStyle.Top, Height = add.Height + 8, BackColor = Theme.SurfaceBase };
+            railHeader.Controls.Add(railTitle);
+            railHeader.Controls.Add(add);
+            void PlaceHeader()
+            {
+                railTitle.Location = new Point(14, (add.Height - railTitle.PreferredHeight) / 2);
+                add.Location = new Point(railHeader.Width - add.Width - 8, 0);
+            }
+            railHeader.Resize += (_, _) => PlaceHeader();
+            PlaceHeader();
+
+            var search = new TextBox
             {
                 Dock = DockStyle.Fill,
                 BorderStyle = BorderStyle.None,
                 BackColor = Theme.SurfaceRaised,
                 ForeColor = Theme.TextPrimary,
                 Font = new Font(Font.FontFamily, 9f),
-                PlaceholderText = "Search services"
+                PlaceholderText = "Filter accounts",
+                AccessibleName = "Filter accounts"
             };
-            railSearchPanel.BackColor = Theme.SurfaceBase;
-            var railSearchBoxHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceRaised, Padding = new Padding(8, 5, 8, 5) };
-            railSearchBoxHost.Paint += (_, e) =>
+            var searchHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceRaised, Padding = new Padding(28, 5, 8, 5) };
+            searchHost.Paint += (_, e) =>
             {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawRectangle(pen, 0, 0, railSearchBoxHost.Width - 1, railSearchBoxHost.Height - 1);
+                using var pen = new Pen(Theme.BorderEmphasis);
+                e.Graphics.DrawRectangle(pen, 0, 0, searchHost.Width - 1, searchHost.Height - 1);
+                using var icons = Glyphs.Font(9f);
+                TextRenderer.DrawText(e.Graphics, Glyphs.Search, icons, new Rectangle(8, 0, 20, searchHost.Height),
+                    Theme.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             };
-            railSearchBoxHost.Controls.Add(railSearchBox);
-            railSearchBox.TextChanged += (_, _) => FilterRail(railSearchBox.Text);
-            railSearchPanel.Controls.Add(railSearchBoxHost);
+            searchHost.Controls.Add(search);
+            search.TextChanged += (_, _) => FilterRail(search.Text);
+            var searchPanel = new Panel { Dock = DockStyle.Top, Height = search.PreferredHeight + 18, BackColor = Theme.SurfaceBase, Padding = new Padding(12, 0, 12, 8) };
+            searchPanel.Controls.Add(searchHost);
 
-            var railFooter = new Panel { Dock = DockStyle.Bottom, Height = 38, BackColor = Theme.SurfaceBase };
-            var railFooterBorder = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.BorderSubtle };
-            var railFooterFlow = new FlowLayoutPanel
+            var footerFlow = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
@@ -88,25 +206,23 @@ namespace RcloneMount
                 Padding = new Padding(8, 6, 8, 6),
                 BackColor = Color.Transparent
             };
-            var railAddBtn     = MakeIconButton("+",  "Add service");
-            var railRemoveBtn  = MakeIconButton("−",  "Remove selected service");
-            var railRefreshBtn = MakeIconButton("⟳", "Refresh service list");
-            var railMoreBtn    = MakeIconButton("≡", "Open rclone config (CLI)");
-            railTerminalBtn    = MakeIconButton(">_", "rclone terminal (run any rclone command)");
-            railTerminalBtn.Width = 36; // at 28 the two characters wrap and only ">" shows
-            railAddBtn.Click     += BtnAddRemote_Click;
-            railRemoveBtn.Click  += BtnDeleteRemote_Click;
+            Button Footer(string glyph, string name)
+            {
+                var b = MakeIconButton(glyph, name);
+                b.Font = Glyphs.Font(10f);
+                b.Size = new Size(32, 28);
+                footerFlow.Controls.Add(b);
+                return b;
+            }
+            railRefreshBtn = Footer(Glyphs.Refresh, "Refresh account list");
+            railConfigBtn = Footer(Glyphs.Config, "Open rclone config (CLI)");
+            railTerminalBtn = Footer(Glyphs.Terminal, "rclone terminal (run any rclone command)");
             railRefreshBtn.Click += async (_, _) => await RefreshRemotesAsync();
-            railMoreBtn.Click    += BtnConfigureRemotes_Click;
+            railConfigBtn.Click += BtnConfigureRemotes_Click;
             railTerminalBtn.Click += BtnRcloneTerminal_Click;
-            railFooterFlow.Controls.Add(railAddBtn);
-            railFooterFlow.Controls.Add(railRemoveBtn);
-            railFooterFlow.Controls.Add(railRefreshBtn);
-            railFooterFlow.Controls.Add(new Panel { Width = 4, Height = 1, BackColor = Color.Transparent });
-            railFooterFlow.Controls.Add(railMoreBtn);
-            railFooterFlow.Controls.Add(railTerminalBtn);
-            railFooter.Controls.Add(railFooterFlow);
-            railFooter.Controls.Add(railFooterBorder);
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = 42, BackColor = Theme.SurfaceBase };
+            footer.Controls.Add(footerFlow);
+            footer.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.BorderSubtle });
 
             railList = new FlowLayoutPanel
             {
@@ -117,231 +233,139 @@ namespace RcloneMount
                 BackColor = Theme.SurfaceBase,
                 Padding = new Padding(0),
                 AccessibleRole = AccessibleRole.List,
-                AccessibleName = "Services"
+                AccessibleName = "Accounts"
             };
 
             // Dock order (reverse-Z): Fill first, then Bottom, Top, Top.
             rail.Controls.Add(railList);
-            rail.Controls.Add(railFooter);
-            rail.Controls.Add(railSearchPanel);
+            rail.Controls.Add(footer);
+            rail.Controls.Add(searchPanel);
             rail.Controls.Add(railHeader);
-            // Tab goes down the rail, then across: the add order above is for docking.
-            (railSearchPanel.TabIndex, railList.TabIndex, railFooter.TabIndex) = (0, 1, 2);
+            // Tab goes down the list, then across: the add order above is for docking.
+            (railHeader.TabIndex, searchPanel.TabIndex, railList.TabIndex, footer.TabIndex) = (0, 1, 2, 3);
+            return rail;
+        }
 
-            // Detail (right).
-            detailScroll = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, AutoScroll = true, Padding = new Padding(24, 16, 0, 24) };
+        // Badge · name over "<service> · N drives" · the account's buttons on the right.
+        private void BuildAccountHeader()
+        {
+            var titleFont = new Font(Font.FontFamily, 15f, FontStyle.Bold);
+            var subFont = new Font(Font.FontFamily, 9f);
+            var height = Math.Max(52, TextLine(titleFont) + TextLine(subFont) + 8);
+            detailHeader = new Panel { Height = height, BackColor = Theme.SurfaceBase, Margin = Padding.Empty };
 
-            // Header row: badge · title/subtitle · action buttons
-            detailHeader = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Theme.SurfaceBase };
-            detailBadge = new Panel { Location = new Point(0, 10), Size = new Size(44, 44), BackColor = Color.Transparent };
-            detailBadge.Paint += (_, e) => ProviderVisuals.DrawBadge(e.Graphics, new Rectangle(0, 0, detailBadge.Width, detailBadge.Height), GetSelectedRemote());
+            detailBadge = new Panel { Location = new Point(0, (height - 44) / 2), Size = new Size(44, 44), BackColor = Color.Transparent };
+            detailBadge.Paint += (_, e) => ProviderVisuals.DrawBadge(e.Graphics, new Rectangle(0, 0, detailBadge.Width, detailBadge.Height), GetSelectedRailRemote());
 
+            var top = (height - TextLine(titleFont) - TextLine(subFont)) / 2;
             detailTitleLabel = new Label
             {
                 UseMnemonic = false,
-                Location = new Point(56, 8),
-                Font = new Font(Font.FontFamily, 15f, FontStyle.Bold),
-                ForeColor = Theme.TextPrimary,
-                AutoSize = true,
-                Text = ""
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(55, top),
+                Height = TextLine(titleFont),
+                Font = titleFont,
+                ForeColor = Theme.TextPrimary
             };
             detailSubtitleLabel = new Label
             {
                 UseMnemonic = false,
-                Location = new Point(56, 36),
-                Font = new Font(Font.FontFamily, 8.75f),
-                ForeColor = Theme.TextSecondary,
-                AutoSize = true,
-                Text = ""
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(56, top + TextLine(titleFont)),
+                Height = TextLine(subFont),
+                Font = subFont,
+                ForeColor = Theme.TextSecondary
             };
 
-            detailTestRemoteBtn = MakeToolbarButton("Test", primary: false);
-            detailTestRemoteBtn.Size = new Size(64, 28);
-            detailTestRemoteBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            detailTestRemoteBtn.Click += BtnTestRemote_Click;
-            detailDuplicateRemoteBtn = MakeToolbarButton("Duplicate", primary: false);
-            detailDuplicateRemoteBtn.Size = new Size(92, 28);
-            detailDuplicateRemoteBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            detailDuplicateRemoteBtn.Click += BtnDuplicateRemote_Click;
-            detailReconnectRemoteBtn = MakeToolbarButton("Reconnect", primary: false);
-            detailReconnectRemoteBtn.Size = new Size(92, 28);
-            detailReconnectRemoteBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            detailReconnectRemoteBtn.Click += BtnReconnectRemote_Click;
-            detailReconnectRemoteBtn.Visible = false;
-            detailEditRemoteBtn = MakeToolbarButton("Edit", primary: false);
-            detailEditRemoteBtn.Size = new Size(72, 28);
-            detailEditRemoteBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            detailEditRemoteBtn.Click += BtnEditRemote_Click;
-            detailDeleteRemoteBtn = MakeToolbarButton("Remove", primary: false);
-            detailDeleteRemoteBtn.Size = new Size(72, 28);
-            detailDeleteRemoteBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            detailDeleteRemoteBtn.Click += BtnDeleteRemote_Click;
+            // The add order is the Tab order.
+            GlyphButton Action(string text, EventHandler click)
+            {
+                var b = new GlyphButton { Text = text };
+                b.Click += click;
+                b.Fit();
+                detailHeader.Controls.Add(b);
+                return b;
+            }
+            var addDrive = Action("Add drive", (_, _) => AddMountForSelectedRemote());
+            addDrive.Glyph = Glyphs.Add;
+            addDrive.Primary = true;
+            addDrive.Fit();
+            addMountBtn = addDrive;
+            detailTestRemoteBtn = Action("Test connection", BtnTestRemote_Click);
+            detailEditRemoteBtn = Action("Edit", BtnEditRemote_Click);
+            detailMoreBtn = Action("⋯", (_, _) =>
+            {
+                accountMenu?.Dispose(); // closed by now: only one menu is open at a time
+                accountMenu = BuildAccountMenu();
+                accountMenu.Show(detailMoreBtn!, new Point(0, detailMoreBtn!.Height));
+            });
+            detailMoreBtn.AccessibleName = "More for this account";
+            detailMoreBtn.Width = detailMoreBtn.Height;
 
             detailHeader.Controls.Add(detailBadge);
             detailHeader.Controls.Add(detailTitleLabel);
             detailHeader.Controls.Add(detailSubtitleLabel);
-            detailHeader.Controls.Add(detailTestRemoteBtn);
-            detailHeader.Controls.Add(detailDuplicateRemoteBtn);
-            detailHeader.Controls.Add(detailReconnectRemoteBtn);
-            detailHeader.Controls.Add(detailEditRemoteBtn);
-            detailHeader.Controls.Add(detailDeleteRemoteBtn);
-            detailHeader.Resize += (_, _) =>
-            {
-                // Reading order right-to-left: Remove · Edit · Reconnect · Duplicate · Test.
-                detailDeleteRemoteBtn.Location    = new Point(detailHeader.Width - detailDeleteRemoteBtn.Width, 18);
-                detailEditRemoteBtn.Location      = new Point(detailDeleteRemoteBtn.Left - detailEditRemoteBtn.Width - 6, 18);
-                detailReconnectRemoteBtn.Location = new Point(detailEditRemoteBtn.Left - detailReconnectRemoteBtn.Width - 6, 18);
-                // When Reconnect is hidden its Left is still meaningful — anchor the
-                // rest to whichever of Reconnect/Edit is currently the leftmost visible.
-                var afterReconnect = detailReconnectRemoteBtn.Visible ? detailReconnectRemoteBtn.Left : detailEditRemoteBtn.Left;
-                detailDuplicateRemoteBtn.Location = new Point(afterReconnect - detailDuplicateRemoteBtn.Width - 6, 18);
-                detailTestRemoteBtn.Location      = new Point(detailDuplicateRemoteBtn.Left - detailTestRemoteBtn.Width - 6, 18);
-            };
+            detailHeader.Resize += (_, _) => LayoutAccountHeader();
+        }
 
-            // Settings card (read-only summary of remote params). Collapsible — starts
-            // collapsed each time a service is selected so the values aren't on display
-            // just from clicking a service in the rail.
-            settingsCard = MakeCard("Info", "");
-            settingsCardBody = (Panel)settingsCard.Tag!;
-            settingsCardSetExpanded = MakeCollapsible(settingsCard);
-
-            // Mounts card (per-remote mounts list + Add mount button).
-            mountsCard = MakeCard("Mounts", "");
-            mountsCardBody = (Panel)mountsCard.Tag!;
-            // Inner FlowLayoutPanel owns the actual MountRow list. AutoSize + TopDown flow
-            // means adding/removing rows re-flows without manual y-position arithmetic —
-            // the earlier absolute-positioning + Dock=Fill body dropped the second row on
-            // add because body's height didn't cascade before the row's Y was measured.
-            mountsListFlow = new FlowLayoutPanel
+        private void LayoutAccountHeader()
+        {
+            var x = detailHeader.Width;
+            foreach (var b in new[] { detailMoreBtn, detailEditRemoteBtn, detailTestRemoteBtn, addMountBtn })
             {
-                Dock = DockStyle.Top,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = Theme.SurfaceRaised,
-                Padding = new Padding(0),
-                Margin = new Padding(0),
-            };
-            mountsCardBody.Controls.Add(mountsListFlow);
-            // Card height tracks the flow's autosize so newly-added rows are visible.
-            mountsListFlow.SizeChanged += (_, _) =>
-                mountsCard.Height = Math.Max(60, mountsListFlow.Height) + 42;
-            // Keep row widths in sync with the flow's client width as the card resizes.
-            mountsListFlow.Resize += (_, _) =>
-            {
-                var w = mountsListFlow.ClientSize.Width;
-                if (w <= 0) return;
-                foreach (Control c in mountsListFlow.Controls)
-                    if (c is MountRow r) r.Width = w;
-            };
-            addMountBtn = MakeToolbarButton("Add Mount", primary: false);
-            addMountBtn.Size = new Size(90, 28);
-            addMountBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            addMountBtn.Click += (_, _) => AddMountForSelectedRemote();
-            // Attach add button to the card's header. Position it now AND on every resize —
-            // the Resize event doesn't always fire during the initial layout pass, which left
-            // the button parked at (0,0). MakeCard adds body (index 0) then header (index 1),
-            // so grab the header by scanning for the docked-top panel rather than assuming
-            // Controls[0].
-            var mountsHeaderPanel = mountsCard.Controls
-                .OfType<Panel>()
-                .First(p => p.Dock == DockStyle.Top);
-            mountsHeaderPanel.Controls.Add(addMountBtn);
-            addMountBtn.BringToFront();
-            void PositionAddMountBtn()
-            {
-                var x = Math.Max(0, mountsHeaderPanel.Width - addMountBtn.Width - 12);
-                var y = Math.Max(0, (mountsHeaderPanel.Height - addMountBtn.Height) / 2);
-                addMountBtn.Location = new Point(x, y);
+                if (!accountConfigured && b != addMountBtn) continue;
+                x -= b.Width;
+                b.Location = new Point(x, (detailHeader.Height - b.Height) / 2);
+                x -= 6;
             }
-            PositionAddMountBtn();
-            mountsHeaderPanel.Resize += (_, _) => PositionAddMountBtn();
-            mountsHeaderPanel.HandleCreated += (_, _) => PositionAddMountBtn();
+            detailTitleLabel.Width = detailSubtitleLabel.Width = Math.Max(0, x - detailTitleLabel.Left - 8);
+        }
 
-            const string clientIdLink = "Making your own client_id";
-            clientIdWarning = new LinkLabel
-            {
-                Text = "rclone is retiring the shared Google client_id this remote uses; its docs say it will stop working during 2026. "
-                     + $"Create your own: {clientIdLink} (rclone guide). Then click Edit, paste the Client ID and Client Secret, save, and click Reconnect. "
-                     + "Publish the Google app (Audience > Publish App); apps left in Testing lose sign-in after a week.",
-                Padding = new Padding(10, 6, 10, 6),
-                BackColor = Theme.WarnTint,
-                ForeColor = Theme.TextPrimary,
-                // AccentHover: Accent is 3.7:1 on the dark WarnTint; this 8.75 pt link needs 4.5:1.
-                LinkColor = Theme.AccentHover,
-                ActiveLinkColor = Theme.TextPrimary,
-                VisitedLinkColor = Theme.AccentHover,
-                Font = new Font(Font.FontFamily, 8.75f),
-                Visible = false
-            };
-            clientIdWarning.LinkArea = new LinkArea(clientIdWarning.Text.IndexOf(clientIdLink, StringComparison.Ordinal), clientIdLink.Length);
-            clientIdWarning.LinkClicked += (_, _) => OpenUrl(ClientIdGuideUrl(GetSelectedRemote()?.Type));
+        private Panel MakeHeading(string text, out Label count)
+        {
+            var bold = new Font(Font.FontFamily, 9.75f, FontStyle.Bold);
+            var title = new Label { Text = text, Font = bold, ForeColor = Theme.TextPrimary, AutoSize = true, UseMnemonic = false, Location = new Point(0, 0) };
+            var right = new Label { AutoSize = true, UseMnemonic = false, Font = new Font(Font.FontFamily, 9f), ForeColor = Theme.TextSecondary };
+            var heading = new Panel { Height = TextLine(bold), BackColor = Theme.SurfaceBase, Margin = new Padding(0, 14, 0, 8) };
+            heading.Controls.Add(title);
+            heading.Controls.Add(right);
+            void Place() => right.Location = new Point(heading.Width - right.PreferredWidth, 0);
+            heading.Resize += (_, _) => Place();
+            right.TextChanged += (_, _) => Place();
+            count = right;
+            return heading;
+        }
 
-            emptyStateLabel = new Label
-            {
-                // Shown only when there is no remote and no mount; otherwise the first row is selected.
-                Text = "No services yet. Click + (Add service) at the bottom left to add one.",
-                // Not docked: a docked child of the top-down flow takes its siblings' width, and all are hidden here.
-                Height = 60,
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.TextTertiary,
-                Font = new Font(Font.FontFamily, 9.5f),
-                Visible = false
-            };
+        // Everything on the right is as wide as the pane.
+        private void SyncDetailWidths()
+        {
+            var w = detailScroll.ClientSize.Width - detailScroll.Padding.Horizontal;
+            if (w <= 0) return;
+            foreach (var c in new Control[] { detailHeader, emptyStateLabel, drivesHeading, jobsHeading, settingsLine, settingsBody })
+                c.Width = w;
+            clientIdWarning.Fit(w);
+            accountNoDrives.MaximumSize = new Size(w, 0);
+            foreach (Control line in jobLines.Controls) line.Width = w;
+            ArrangeTiles(w);
+            detailStack.Width = w;
+        }
 
-            // Detail assembly: cards flow top-down. AutoSize + Dock=Top lets the flow panel
-            // grow with content and the outer detailScroll show its own scrollbar.
-            detailStack = new FlowLayoutPanel
+        // As many columns as fit, all the same width.
+        private void ArrangeTiles(int width)
+        {
+            var columns = Math.Max(1, (width + TileGap) / (TileMinWidth + TileGap));
+            var tileWidth = (width - TileGap * (columns - 1)) / columns;
+            driveTiles.SuspendLayout();
+            driveTiles.MaximumSize = new Size(width, 0);
+            driveTiles.MinimumSize = new Size(width, 0);
+            for (var i = 0; i < driveTiles.Controls.Count; i++)
             {
-                Dock = DockStyle.Top,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = Color.Transparent,
-                Padding = new Padding(0)
-            };
-            detailHeader.Margin = new Padding(0, 0, 0, 8);
-            emptyStateLabel.Margin = new Padding(0, 0, 0, 8);
-            clientIdWarning.Margin = new Padding(0, 0, 0, 8);
-            mountsCard.Margin = new Padding(0, 0, 0, 12);
-            settingsCard.Margin = new Padding(0, 0, 0, 0);
-            detailStack.Controls.Add(detailHeader);
-            detailStack.Controls.Add(clientIdWarning);
-            detailStack.Controls.Add(emptyStateLabel);
-            detailStack.Controls.Add(mountsCard);
-            detailStack.Controls.Add(settingsCard);
-
-            // Cards should fill horizontally; keep them synced to the scroll pane's client width.
-            void SyncCardWidths()
-            {
-                var w = detailScroll.ClientSize.Width - detailScroll.Padding.Horizontal;
-                if (detailScroll.VerticalScroll.Visible)
-                    w -= SystemInformation.VerticalScrollBarWidth;
-                if (w <= 0) return;
-                detailHeader.Width = w;
-                emptyStateLabel.Width = w;
-                clientIdWarning.Width = w;
-                // Height follows the wrapped text so no step is clipped at any width, DPI or copy edit.
-                clientIdWarning.Height = clientIdWarning.GetPreferredSize(new Size(w, 0)).Height;
-                settingsCard.Width = w;
-                mountsCard.Width = w;
-                detailStack.Width = w;
+                driveTiles.Controls[i].Margin = new Padding(0, 0, i % columns == columns - 1 ? 0 : TileGap, TileGap);
+                driveTiles.Controls[i].Width = tileWidth;
             }
-            detailScroll.Resize += (_, _) => SyncCardWidths();
-            detailScroll.SizeChanged += (_, _) => SyncCardWidths();
-            // Neither Resize nor SizeChanged fires on the initial layout pass, so cards
-            // would stay at their default narrow width until the user drags the window —
-            // sync once when the handle first exists.
-            detailScroll.HandleCreated += (_, _) => SyncCardWidths();
-
-            detailScroll.Controls.Add(detailStack);
-
-            // Compose: rail left, detail fill.
-            tabMounts.Controls.Add(detailScroll);
-            tabMounts.Controls.Add(rail);
-            (rail.TabIndex, detailScroll.TabIndex) = (0, 1);
+            driveTiles.ResumeLayout();
         }
 
         private void UpdateActionButtons()
@@ -351,18 +375,30 @@ namespace RcloneMount
             toolbarAddRemoteBtn.Enabled = hasRclone;
             toolbarRefreshBtn.Enabled = hasRclone;
             toolbarAdvancedBtn.Enabled = hasRclone;
-            railTerminalBtn.Enabled = hasRclone;
-            detailEditRemoteBtn.Enabled = hasRclone && selectedRemote is not null;
-            detailDeleteRemoteBtn.Enabled = hasRclone && selectedRemote is not null;
+            foreach (var b in new[] { railAddBtn, railRefreshBtn, railConfigBtn, railTerminalBtn })
+                b.Enabled = hasRclone;
             addMountBtn.Enabled = hasRclone && selectedRemote is not null;
-
-            // Reconnect only surfaces on OAuth backends. When the OAuth type index
-            // hasn't loaded yet (rclone slow, first launch), stay hidden — better than
-            // showing a button that would error with "not an OAuth type".
-            var showReconnect = hasRclone && selectedRemote is not null && IsOAuthType(selectedRemote.Type);
-            detailReconnectRemoteBtn.Visible = showReconnect;
-            detailReconnectRemoteBtn.Enabled = showReconnect;
+            detailEditRemoteBtn.Enabled = hasRclone && selectedRemote is not null;
+            detailMoreBtn.Enabled = hasRclone && selectedRemote is not null;
             UpdateStatusBar();
+        }
+
+        // The ⋯ menu of the header. Reconnect only for OAuth backends: while the OAuth type index hasn't
+        // loaded yet (rclone slow, first launch) it stays out rather than erroring with "not an OAuth type".
+        private ContextMenuStrip BuildAccountMenu()
+        {
+            var menu = new ContextMenuStrip { Renderer = new ThemedMenuRenderer() };
+            void Add(string text, string glyph, EventHandler click, bool critical = false)
+            {
+                var item = ThemedMenuRenderer.Item(text, glyph, critical);
+                item.Click += click;
+                menu.Items.Add(item);
+            }
+            if (IsOAuthType(GetSelectedRemote()?.Type)) Add("Reconnect", Glyphs.Refresh, BtnReconnectRemote_Click);
+            Add("Duplicate…", Glyphs.Duplicate, BtnDuplicateRemote_Click);
+            menu.Items.Add(new ToolStripSeparator());
+            Add("Remove account…", Glyphs.Remove, BtnDeleteRemote_Click, critical: true);
+            return menu;
         }
 
         // rclone's guide to making your own Google client_id.
@@ -370,12 +406,12 @@ namespace RcloneMount
             ? "https://rclone.org/googlephotos/#making-your-own-client-id"
             : "https://rclone.org/drive/#making-your-own-client-id";
 
-        // Called by RefreshRemotesAsync — rebuilds the left rail's RemoteRow list.
+        // Called by RefreshRemotesAsync — rebuilds the account list.
         private void RebuildRail()
         {
             // Remotes may have been re-fetched with fresh parameter values (e.g. after
-            // an Edit) — clear the settings-card cache so the next RefreshDetail rebuilds
-            // the card even for the same remote name.
+            // an Edit) — clear the settings cache so the next RefreshDetail rebuilds
+            // them even for the same remote name.
             renderedSettingsRemoteName = null;
             var hadFocus = railList.ContainsFocus; // disposing the rows would drop it
             railList.SuspendLayout();
@@ -385,12 +421,10 @@ namespace RcloneMount
             var entries = RailRemotes();
             foreach (var r in entries)
             {
-                var forRemote = mounts.Where(m => string.Equals(m.RemoteName, r.Name, StringComparison.Ordinal)).ToList();
-                var running = forRemote.Count(m => mountService is not null && mountService.IsMounted(m));
                 var row = new RemoteRow();
                 // From Width, not ClientSize: the same result whether or not the scrollbar is showing yet.
                 row.Width = railList.Width - SystemInformation.VerticalScrollBarWidth - row.Margin.Horizontal;
-                row.Bind(r, forRemote.Count, running, RailNote(forRemote));
+                BindRailRow(row, r);
                 var captured = r.Name;
                 row.Clicked += (_, _) => { selectedRemoteName = captured; RebuildRailSelection(); RefreshDetail(); };
                 row.KeyDown += RailRow_KeyDown;
@@ -399,7 +433,6 @@ namespace RcloneMount
             FilterRail(railQuery); // new rows start visible
             railList.ResumeLayout();
 
-            railCountLabel.Text = remotes.Count.ToString();
             if (selectedRemoteName is not null && !entries.Any(r => r.Name == selectedRemoteName))
                 selectedRemoteName = null;
             if (selectedRemoteName is null && entries.Count > 0)
@@ -421,6 +454,20 @@ namespace RcloneMount
 
         private string? RailNote(IEnumerable<Mount> forRemote) =>
             forRemote.Any(MountRemoteLost) ? "Not in rclone config" : null;
+
+        private List<Mount> MountsOfAccount(string name) =>
+            mounts.Where(m => string.Equals(m.RemoteName, name, StringComparison.Ordinal)).ToList();
+
+        private List<TransferJob> JobsUsing(string name) => jobs.Where(j => AccountListModel.Uses(j, name)).ToList();
+
+        private void BindRailRow(RemoteRow row, RcloneRemote remote)
+        {
+            var forRemote = MountsOfAccount(remote.Name);
+            var states = forRemote
+                .Select(m => DriveListModel.Describe(m, GetMountStatusEnum(m), MountRemoteLost(m), 0, 0)).ToList();
+            row.Bind(remote, AccountListModel.Status(states, JobsUsing(remote.Name).Count, remote.Type,
+                RailNote(forRemote) is not null));
+        }
 
         private void RebuildRailSelection()
         {
@@ -464,238 +511,250 @@ namespace RcloneMount
             railList.ScrollControlIntoView(row);
         }
 
-        // Called whenever the selected remote or the mount set changes — repaints the right pane.
+        // The job list or a run changed: the "used by" words and job lines follow.
+        private void RefreshAccounts()
+        {
+            if (railList is null) return; // the page was never built
+            UpdateRailStatus();
+            RefreshDetail();
+        }
+
+        // A run started, moved or ended: only the job lines say so. The queue reports every progress step,
+        // so this must not repaint the whole page.
+        private void RefreshJobLines()
+        {
+            if (railList is null || GetSelectedRailRemote() is not { } remote) return;
+            RebuildJobLines(remote.Name, JobsUsing(remote.Name));
+        }
+
+        // Called whenever the selected account, the mount set or a job changes — repaints the right pane.
         private void RefreshDetail()
         {
-            // Freeze layout on the detail area so the badge-invalidate, title/subtitle
-            // updates, settings-card rebuild, and mounts-card reconcile land as a single
-            // paint instead of five sequential ones — that's what shows as flicker when
-            // switching between services in the rail.
+            // Freeze layout on the detail area so everything below lands as a single paint.
             detailScroll.SuspendLayout();
             detailStack.SuspendLayout();
             try
             {
                 var remote = GetSelectedRailRemote();
-
-                if (remote is null)
-                {
-                    detailHeader.Visible = false;
-                    settingsCard.Visible = false;
-                    mountsCard.Visible = false;
-                    clientIdWarning.Visible = false;
-                    emptyStateLabel.Visible = true;
-                    UpdateActionButtons();
-                    return;
-                }
-
-                emptyStateLabel.Visible = false;
-                detailHeader.Visible = true;
-                mountsCard.Visible = true;
-                // settingsCard.Visible is managed by RebuildSettingsCard — for OAuth-only
-                // remotes with no user-visible params it stays hidden across refreshes.
-                // Unconditionally re-enabling here would let it flash back on for every
-                // mount-state tick or stats poll.
-
-                var configured = GetSelectedRemote() is not null;
-                detailTestRemoteBtn.Visible = detailDuplicateRemoteBtn.Visible = configured;
-                detailEditRemoteBtn.Visible = detailDeleteRemoteBtn.Visible = configured;
-                clientIdWarning.Visible = configured && remote.UsesSharedGoogleClientId;
-                detailBadge.Invalidate();
-                detailTitleLabel.Text = remote.Name;
-
-                var forRemote = mounts.Where(m => string.Equals(m.RemoteName, remote.Name, StringComparison.Ordinal)).ToList();
-                var running = forRemote.Count(m => mountService is not null && mountService.IsMounted(m));
-                var typeLabel = RailNote(forRemote) ?? ProviderVisuals.FriendlyType(remote.Type);
-                var summary = forRemote.Count == 0 ? "no mounts yet" : $"{running} of {forRemote.Count} mount(s) running";
-                detailSubtitleLabel.Text = typeLabel.Length == 0 ? summary : $"{typeLabel} · {summary}";
-
-                // Only rebuild the settings card and collapse it when the SELECTED remote
-                // changes. Rebuilding on every mount-state tick was a big flicker source
-                // (and rudely re-collapsed a user who had just expanded the card to look).
-                if (!string.Equals(renderedSettingsRemoteName, remote.Name, StringComparison.Ordinal))
-                {
-                    RebuildSettingsCard(remote);
-                    settingsCardSetExpanded(false);
-                    renderedSettingsRemoteName = remote.Name;
-                }
-                RebuildMountsCard(remote, forRemote);
-                UpdateActionButtons();
+                emptyStateLabel.Visible = remote is null;
+                detailHeader.Visible = drivesHeading.Visible = remote is not null;
+                if (remote is null) ShowNoAccount();
+                else ShowAccount(remote);
             }
             finally
             {
+                UpdateActionButtons();
+                LayoutAccountHeader();
+                SyncDetailWidths();
                 detailStack.ResumeLayout(true);
                 detailScroll.ResumeLayout(true);
             }
         }
 
-        private void RebuildSettingsCard(RcloneRemote remote)
+        private void ShowNoAccount()
         {
-            settingsCardBody.SuspendLayout();
-            foreach (Control c in settingsCardBody.Controls) c.Dispose();
-            settingsCardBody.Controls.Clear();
+            accountConfigured = false;
+            foreach (var c in new Control[] { clientIdWarning, accountNoDrives, driveTiles, jobsHeading, jobLines, settingsLine, settingsBody })
+                c.Visible = false;
+            emptyStateLabel.Text =
+                configService is null ? "Install or locate rclone on the Settings page to add an account."
+                : remoteReadFailed ? "Could not read your rclone accounts. Use Refresh below the list."
+                : remoteListRead ? "No accounts yet. Choose Add account to add your first one."
+                : "Reading your rclone accounts…";
+        }
 
-            // Name/Type/Mounts live in the header now — this card shows only the actual
-            // provider settings stored in rclone.conf so it isn't duplicating the header.
-            var pairs = new List<(string Key, string Value)>();
-            foreach (var kv in remote.Parameters)
+        private void ShowAccount(RcloneRemote remote)
+        {
+            accountConfigured = GetSelectedRemote() is not null;
+            detailTestRemoteBtn.Visible = detailEditRemoteBtn.Visible = detailMoreBtn.Visible = accountConfigured;
+
+            var forRemote = MountsOfAccount(remote.Name);
+            var users = JobsUsing(remote.Name);
+            detailBadge.Invalidate();
+            detailTitleLabel.Text = remote.Name;
+            detailSubtitleLabel.Text = AccountListModel.Subtitle(
+                RailNote(forRemote) ?? ProviderVisuals.FriendlyType(remote.Type), forRemote.Count, users.Count);
+
+            // Only on a change of account: a mount-state tick must not re-collapse what was just opened.
+            if (!string.Equals(renderedSettingsRemoteName, remote.Name, StringComparison.Ordinal))
             {
-                if (pairs.Count >= 8) break;
-                var name = kv.Key.ToLowerInvariant();
-                // The whole card is behind a collapsed chevron now, so we only strip the
-                // true auth credentials — everything else is fine to show once the user
-                // deliberately expands the card.
-                if (name is "type" or "token" or "client_secret" or "password" or "pass"
-                          or "password2" or "secret_access_key" or "service_account_credentials"
-                          or "refresh_token")
-                    continue;
-                if (string.IsNullOrWhiteSpace(kv.Value)) continue;
-                pairs.Add((kv.Key, kv.Value));
+                clientIdWarning.ShowSteps(false);
+                RebuildSettings(remote);
+                renderedSettingsRemoteName = remote.Name;
             }
+            clientIdWarning.Visible = accountConfigured && remote.UsesSharedGoogleClientId;
 
-            // OAuth-only remotes (Google Drive, OneDrive, etc.) often have no user-visible
-            // params after we filter out the auth token — hide the whole card in that case
-            // instead of showing an empty box.
-            if (pairs.Count == 0)
+            RebuildDriveTiles(forRemote);
+            RebuildJobLines(remote.Name, users);
+        }
+
+        // Tiles are kept by mount and only rebound, so a refresh never takes the focus away from one.
+        private void RebuildDriveTiles(List<Mount> forRemote)
+        {
+            var tiles = driveTiles.Controls.OfType<DriveRow>().ToDictionary(t => t.Mount.Id);
+            driveTiles.SuspendLayout();
+            for (var i = 0; i < forRemote.Count; i++)
             {
-                settingsCard.Visible = false;
-                settingsCardBody.ResumeLayout();
-                return;
+                var m = forRemote[i];
+                var added = !tiles.Remove(m.Id, out var tile);
+                if (added) driveTiles.Controls.Add(tile = NewDriveTile());
+                tile!.Bind(m, GetMountStatusEnum(m), MountRemoteLost(m), remotes.FirstOrDefault(r => r.Name == m.RemoteName));
+                if (added && driveList?.Controls.OfType<DriveRow>().FirstOrDefault(r => r.Mount.Id == m.Id) is { } known)
+                    tile.TakeStats(known);
+                driveTiles.Controls.SetChildIndex(tile, i);
             }
+            foreach (var gone in tiles.Values)
+            {
+                driveTiles.Controls.Remove(gone);
+                gone.Dispose();
+            }
+            SetTileTabStop(null);
+            driveTiles.ResumeLayout();
 
-            settingsCard.Visible = true;
-            int y = 8;
+            var connected = driveTiles.Controls.OfType<DriveRow>().Count(t => t.State.Group == DriveGroup.Connected);
+            driveCount.Text = forRemote.Count == 0 ? "" : $"{connected} of {forRemote.Count} connected";
+            driveTiles.Visible = forRemote.Count > 0;
+            accountNoDrives.Visible = forRemote.Count == 0;
+        }
+
+        private DriveRow NewDriveTile()
+        {
+            var tile = new DriveRow(tile: true) { TabStop = false };
+            tile.ActionRequested += async (_, action) => await RunDriveActionAsync(tile.Mount, action);
+            tile.MenuRequested += (_, _) => ShowDriveMenu(tile);
+            tile.KeyDown += DriveTile_KeyDown;
+            tile.Enter += (_, _) => SetTileTabStop(tile);
+            return tile;
+        }
+
+        // The tiles are one Tab stop: the given one, else the one that has it, else the first.
+        private void SetTileTabStop(DriveRow? stop)
+        {
+            var tiles = driveTiles.Controls.OfType<DriveRow>().ToList();
+            stop ??= tiles.FirstOrDefault(t => t.TabStop) ?? tiles.FirstOrDefault();
+            foreach (var tile in tiles) tile.TabStop = tile == stop;
+        }
+
+        private void DriveTile_KeyDown(object? sender, KeyEventArgs e)
+        {
+            if (sender is not DriveRow from || e.Modifiers != Keys.None) return;
+            var tiles = driveTiles.Controls.OfType<DriveRow>().ToList();
+            var at = tiles.IndexOf(from);
+            int? to = e.KeyCode switch
+            {
+                Keys.Left or Keys.Up => at - 1,
+                Keys.Right or Keys.Down => at + 1,
+                Keys.Home => 0,
+                Keys.End => tiles.Count - 1,
+                _ => null,
+            };
+            if (to is not { } index) return;
+            e.Handled = true;
+            var tile = tiles[Math.Clamp(index, 0, tiles.Count - 1)];
+            tile.Select();
+            detailScroll.ScrollControlIntoView(tile);
+        }
+
+        // The jobs whose source or destination is the account. Lines are kept by job, as the tiles are.
+        private void RebuildJobLines(string account, List<TransferJob> users)
+        {
+            var lines = jobLines.Controls.OfType<AccountLine>().ToDictionary(l => (string)l.Tag!);
+            var runs = jobQueue?.Snapshot();
+            jobLines.SuspendLayout();
+            for (var i = 0; i < users.Count; i++)
+            {
+                var job = users[i];
+                if (!lines.Remove(job.Id, out var line))
+                {
+                    line = new AccountLine { Tag = job.Id, Margin = new Padding(0, 0, 0, 6), Width = settingsLine.Width };
+                    line.Click += (_, _) => ShowJobsPage();
+                    jobLines.Controls.Add(line);
+                }
+                var active = runs?.Where(r => r.JobId == job.Id && r.IsActive)
+                    .OrderByDescending(r => r.State == JobRunState.Running).FirstOrDefault()?.State;
+                var (state, failed) = AccountListModel.JobState(job, active);
+                line.Show(Glyphs.Calendar, string.IsNullOrWhiteSpace(job.Name) ? "(unnamed job)" : job.Name,
+                    AccountListModel.JobSummary(job, account), state, failed, chevron: true);
+                jobLines.Controls.SetChildIndex(line, i);
+            }
+            foreach (var gone in lines.Values)
+            {
+                jobLines.Controls.Remove(gone);
+                gone.Dispose();
+            }
+            jobLines.ResumeLayout();
+            jobCount.Text = users.Count.ToString();
+            jobsHeading.Visible = jobLines.Visible = users.Count > 0;
+        }
+
+        private void ShowJobsPage()
+        {
+            if (pages is null) return; // the side bar was never built
+            ShowPage(AppPage.Jobs);
+            pages[AppPage.Jobs].Item.Focus(); // not left on the page that went away
+        }
+
+        // Never shown, even when the settings are opened.
+        private static bool IsSecret(string name)
+        {
+            var n = name.ToLowerInvariant();
+            return n is "type" or "key" or "pass" or "cookie" or "key_pem" or "sas_url" or "service_account_credentials"
+                || new[] { "password", "password2", "_pass", "secret", "token", "_key" }.Any(n.EndsWith);
+        }
+
+        private void RebuildSettings(RcloneRemote remote)
+        {
+            settingsBody.SuspendLayout();
+            foreach (Control c in settingsBody.Controls) c.Dispose();
+            settingsBody.Controls.Clear();
+
+            // Name, type and drives are in the header: this shows only the settings stored in rclone.conf.
+            var pairs = remote.Parameters
+                .Where(kv => !IsSecret(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value)).Take(8).ToList();
+            settingsBody.Width = Math.Max(400, settingsBody.Width);
+            var font = new Font(Font.FontFamily, 9f);
+            var y = 8;
             foreach (var (k, v) in pairs)
             {
-                var lbl = new Label
+                settingsBody.Controls.Add(new Label
                 {
                     UseMnemonic = false,
-                    Text = k.ToUpperInvariant(),
-                    Location = new Point(12, y + 2),
-                    Size = new Size(150, 18),
-                    Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold),
-                    ForeColor = Theme.TextTertiary
-                };
-                var val = new Label
+                    AutoEllipsis = true,
+                    Text = k,
+                    Location = new Point(12, y),
+                    Size = new Size(150, TextLine(font)),
+                    Font = font,
+                    ForeColor = Theme.TextSecondary
+                });
+                settingsBody.Controls.Add(new Label
                 {
                     UseMnemonic = false,
                     Text = v,
                     Location = new Point(170, y),
-                    Size = new Size(settingsCardBody.Width - 190, 22),
-                    Font = new Font(Font.FontFamily, 9f),
+                    Size = new Size(settingsBody.Width - 182, TextLine(font)),
+                    Font = font,
                     ForeColor = Theme.TextPrimary,
                     AutoEllipsis = true,
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-                };
-                settingsCardBody.Controls.Add(lbl);
-                settingsCardBody.Controls.Add(val);
-                y += 26;
+                });
+                y += TextLine(font) + 8;
             }
-            settingsCardBody.Height = Math.Max(48, y + 10);
-            // Deliberately NOT setting settingsCard.Height here — the caller collapses
-            // the card immediately after via settingsCardSetExpanded(false), which sets
-            // the correct collapsed height. Setting it here would flip-flop the height
-            // (expanded → collapsed within the same layout pass) and reflow detailStack
-            // twice, which shows as a flicker on service switch.
-            settingsCardBody.ResumeLayout();
+            settingsBody.Height = y + 4;
+            settingsBody.ResumeLayout();
+
+            // An account that only holds a sign-in token has nothing to show: no line that opens nothing.
+            settingsLine.Tag = remote.Parameters.TryGetValue("scope", out var scope) && scope.Length > 0
+                ? $"Stored in rclone.conf · scope: {scope}" : "Stored in rclone.conf";
+            settingsLine.Visible = pairs.Count > 0;
+            SetSettingsExpanded(false);
         }
 
-        // Reconcile-in-place. Existing MountRow controls are kept and just re-bound to
-        // fresh state; new mounts get a new row; missing mounts get their row removed.
-        // Rows live inside mountsListFlow (a FlowLayoutPanel) so the layout engine — not
-        // us — handles y-positioning; that fixes the "second row invisible" bug the
-        // previous absolute-positioning had (body.Height didn't cascade in time).
-        private void RebuildMountsCard(RcloneRemote remote, List<Mount> forRemote)
+        private void SetSettingsExpanded(bool expanded)
         {
-            mountsListFlow.SuspendLayout();
-
-            // Empty state: hide the flow, show a single label sibling inside the body.
-            var emptyLabel = mountsCardBody.Controls.OfType<Label>().FirstOrDefault(l => (l.Tag as string) == "empty");
-            if (forRemote.Count == 0)
-            {
-                mountsListFlow.Visible = false;
-                if (emptyLabel is null)
-                {
-                    emptyLabel = new Label
-                    {
-                        Text = "No mounts for this remote yet.  Click \"+ Add mount\" to create one.",
-                        Dock = DockStyle.Top,
-                        Height = 60,
-                        TextAlign = ContentAlignment.MiddleCenter,
-                        ForeColor = Theme.TextTertiary,
-                        Font = new Font(Font.FontFamily, 9f),
-                        Tag = "empty"
-                    };
-                    mountsCardBody.Controls.Add(emptyLabel);
-                    emptyLabel.BringToFront();
-                }
-                emptyLabel.Visible = true;
-                mountsCard.Height = 60 + 42;
-                mountsListFlow.ResumeLayout();
-                return;
-            }
-
-            if (emptyLabel is not null) emptyLabel.Visible = false;
-            mountsListFlow.Visible = true;
-
-            // Index existing rows by mount id.
-            var existing = mountsListFlow.Controls.OfType<MountRow>()
-                .ToDictionary(r => r.Mount.Id, r => r);
-            var wantedIds = new HashSet<string>();
-
-            var flowWidth = mountsListFlow.ClientSize.Width;
-
-            foreach (var m in forRemote)
-            {
-                wantedIds.Add(m.Id);
-                MountRow row;
-                if (!existing.TryGetValue(m.Id, out row!))
-                {
-                    row = new MountRow
-                    {
-                        Width = flowWidth > 0 ? flowWidth : mountsCardBody.Width,
-                        Margin = new Padding(0)
-                    };
-                    var captured = m;
-                    row.MountRequested    += async (_, _) => await MountAsync(captured);
-                    row.UnmountRequested  += async (_, _) => await UnmountAsync(captured);
-                    row.OpenRequested     += (_, _) => OpenDrive(captured);
-                    row.EditRequested     += async (_, _) => await EditMountAsync(captured);
-                    row.RemoveRequested   += async (_, _) => await RemoveMountAsync(captured);
-                    row.TransferRequested += (_, args) => OpenTransferDialog(captured, args.Operation);
-                    mountsListFlow.Controls.Add(row);
-                }
-                row.Bind(m, GetMountStatusEnum(m),
-                    MountRemoteLost(m) ? "Remote not in rclone configuration. Edit to pick one." : null);
-            }
-
-            // Drop rows for mounts that are no longer present.
-            foreach (var kv in existing)
-            {
-                if (!wantedIds.Contains(kv.Key))
-                {
-                    mountsListFlow.Controls.Remove(kv.Value);
-                    kv.Value.Dispose();
-                }
-            }
-
-            // Enforce iteration order in the flow (Controls order == visual order for FLP).
-            for (var i = 0; i < forRemote.Count; i++)
-            {
-                var row = mountsListFlow.Controls.OfType<MountRow>()
-                    .First(r => r.Mount.Id == forRemote[i].Id);
-                mountsListFlow.Controls.SetChildIndex(row, i);
-            }
-
-            // Keep every row's width synced to the flow's client width.
-            foreach (Control c in mountsListFlow.Controls)
-                if (c is MountRow r && flowWidth > 0) r.Width = flowWidth;
-
-            mountsListFlow.ResumeLayout();
-            // FLP is AutoSize=true — its SizeChanged handler on card build already updates
-            // mountsCard.Height. But if the size didn't actually change (same row count,
-            // same width), the handler doesn't fire; set the card height explicitly here
-            // to cover that path.
-            mountsCard.Height = Math.Max(60, mountsListFlow.Height) + 42;
+            settingsExpanded = expanded;
+            settingsLine.Show(expanded ? Glyphs.ChevronDown : Glyphs.ChevronRight, "Account settings",
+                (string)settingsLine.Tag!, expanded ? "Hide" : "Show");
+            settingsBody.Visible = expanded;
         }
 
         // Refresh coalescer. Multiple RefreshMountList() calls in the same tick (auto-
@@ -721,8 +780,8 @@ namespace RcloneMount
 
         private void DoRefreshMountList()
         {
-            // Legacy name — now updates rail counts/dots and repaints the detail pane.
-            // An edited or removed mount can add or drop a stand-in rail entry.
+            // Legacy name — now updates the account list and repaints the detail pane.
+            // An edited or removed mount can add or drop a stand-in account.
             if (railList.Controls.OfType<RemoteRow>().Select(r => r.Remote?.Name).SequenceEqual(RailRemotes().Select(r => r.Name)))
             {
                 UpdateRailStatus();
@@ -735,13 +794,8 @@ namespace RcloneMount
 
         private void UpdateRailStatus()
         {
-            foreach (Control c in railList.Controls)
-            {
-                if (c is not RemoteRow row || row.Remote is null) continue;
-                var forRemote = mounts.Where(m => string.Equals(m.RemoteName, row.Remote.Name, StringComparison.Ordinal)).ToList();
-                var running = forRemote.Count(m => mountService is not null && mountService.IsMounted(m));
-                row.Bind(row.Remote, forRemote.Count, running, RailNote(forRemote));
-            }
+            foreach (var row in railList.Controls.OfType<RemoteRow>())
+                if (row.Remote is not null) BindRailRow(row, row.Remote);
         }
 
         private string? railQuery;
@@ -764,7 +818,5 @@ namespace RcloneMount
 
         private RcloneRemote? GetSelectedRailRemote() =>
             RailRemotes().FirstOrDefault(r => string.Equals(r.Name, selectedRemoteName, StringComparison.Ordinal));
-
-        private string CurrentRemoteType() => GetSelectedRailRemote()?.Type ?? "";
     }
 }

@@ -5,9 +5,8 @@ using RcloneMount.Models;
 
 namespace RcloneMount.UI
 {
-    // A single row on the JOBS strip of the Transfers tab. Non-owner-drawn (unlike
-    // MountRow) because the strip's fixed height doesn't need the pixel-perfect
-    // layout MountRow does; regular Labels + Buttons keep this small.
+    // A single row on the JOBS strip of the Transfers tab. Not owner-drawn: the strip's
+    // fixed height does not need pixel-perfect layout, so regular Labels + Buttons keep this small.
     public sealed class JobRow : UserControl
     {
         private const int RowHeight = 44;

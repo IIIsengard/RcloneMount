@@ -88,31 +88,19 @@ namespace RcloneMount
         // assigned by BuildMountsTab (a non-constructor method); same pattern as the
         // other tab extractions.
         private FlowLayoutPanel railList = null!;
-        private Label railCountLabel = null!;
         private Panel detailScroll = null!;
         private FlowLayoutPanel detailStack = null!;
         private Panel detailHeader = null!;
         private Panel detailBadge = null!;
         private Label detailTitleLabel = null!;
         private Label detailSubtitleLabel = null!;
-        private LinkLabel clientIdWarning = null!;
-        private Button detailReconnectRemoteBtn = null!;
+        private KeyNotice clientIdWarning = null!;
         private Button detailEditRemoteBtn = null!;
-        private Button detailDeleteRemoteBtn = null!;
-        private Button detailDuplicateRemoteBtn = null!;
         private Button detailTestRemoteBtn = null!;
         // Provider types whose schema exposes a `token` option — i.e. OAuth backends.
         // Populated by LoadProvidersAsync so BuildMountsTab can show/hide the Reconnect
         // button per-selection without hitting rclone on every rail click.
         private readonly HashSet<string> oauthProviderTypes = new(StringComparer.OrdinalIgnoreCase);
-        private Panel settingsCard = null!;
-        private Panel settingsCardBody = null!;
-        private Action<bool> settingsCardSetExpanded = null!;
-        private Panel mountsCard = null!;
-        private Panel mountsCardBody = null!;
-        private FlowLayoutPanel mountsListFlow = null!;
-        private Button addMountBtn = null!;
-        private Label emptyStateLabel = null!;
         private Button toolbarAddRemoteBtn = null!;
         private Button toolbarRefreshBtn = null!;
         private Button toolbarAdvancedBtn = null!;
@@ -286,17 +274,10 @@ namespace RcloneMount
             NativeTheme.ApplyDarkChromeIfDark(Page(AppPage.Settings));
             NativeTheme.ApplyDarkChromeIfDark(Page(AppPage.About));
 
-            // Double-buffer the mount-area containers so the multi-refresh sequence during
-            // startup (initial paint → post-rclone-detect rebuild → per-mount
-            // auto-mount refreshes) blends into a single frame instead of flashing 3-4×.
-            // Also the cards themselves + their bodies: switching services rebuilds the
-            // settings-card body (dispose+recreate all children) and reconciles the
-            // mounts-card children — buffering those containers turns the churn into a
-            // single frame.
-            EnableDoubleBuffering(mountsCardBody);
-            EnableDoubleBuffering(mountsCard);
-            EnableDoubleBuffering(settingsCardBody);
-            EnableDoubleBuffering(settingsCard);
+            // Double-buffer the list containers so the multi-refresh sequence during startup (initial
+            // paint → post-rclone-detect rebuild → per-mount auto-mount refreshes) blends into a
+            // single frame instead of flashing 3-4×.
+            EnableDoubleBuffering(driveTiles);
             EnableDoubleBuffering(detailScroll);
             EnableDoubleBuffering(detailStack);
             EnableDoubleBuffering(railList);
@@ -1012,7 +993,7 @@ namespace RcloneMount
 
         // Live theme swap: snapshot palette before/after, build a color remap, walk the entire
         // control tree replacing any occurrence of an old palette color with the corresponding
-        // new one. Custom-painted controls (RemoteRow, MountRow, cards, chips, pill tabs) read
+        // new one. Custom-painted controls (RemoteRow, DriveRow, chips, pill tabs) read
         // Theme.X inside their OnPaint methods so they update automatically on Invalidate.
         // A themed replacement for GroupBox: opaque bordered panel with a bold title label
         // near the top-left. Same coordinate system as GroupBox so child Location values

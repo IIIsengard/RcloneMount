@@ -11,14 +11,14 @@ public class ThemeContrastTests
     // Every text colour with every background the app draws it on. All of it is small text: AA needs 4.5:1.
     private static readonly (string Text, string[] Backgrounds)[] Pairs =
     {
-        ("TextPrimary",   new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "WarnTint" }),
-        ("TextSecondary", new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "BorderEmphasis" }),
+        ("TextPrimary",   new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "WarnTint", "AccentTint" }),
+        ("TextSecondary", new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "BorderEmphasis", "AccentTint" }),
         ("TextTertiary",  new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg" }),
         ("Accent",        new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "AccentTint" }),
         ("AccentHover",   new[] { "SurfaceBase", "SurfaceRaised", "WarnTint" }),
-        ("Good",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "GoodTint" }),
-        ("Warn",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "WarnTint" }),
-        ("Critical",      new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "CriticalTint" }),
+        ("Good",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "GoodTint", "AccentTint" }),
+        ("Warn",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "WarnTint", "AccentTint" }),
+        ("Critical",      new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "CriticalTint", "AccentTint" }),
         ("Idle",          new[] { "SurfaceRaised", "IdleTint" }),
         ("TextOnAccent",  new[] { "AccentFill", "AccentFillHover" }),
         ("TextOnWarn",    new[] { "Warn" }),

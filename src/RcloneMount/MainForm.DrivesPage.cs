@@ -387,7 +387,7 @@ namespace RcloneMount
                     Add(text, Glyphs.Transfers, () => OpenTransferDialog(m, op));
                 menu.Items.Add(new ToolStripSeparator());
             }
-            Add("Show account", Glyphs.Account, () =>
+            if (!row.Tile) Add("Show account", Glyphs.Account, () => // a tile is on its account's page already
             {
                 selectedRemoteName = m.RemoteName;
                 RebuildRailSelection();

@@ -1,21 +1,22 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using RcloneMount.Models;
 
 namespace RcloneMount.UI
 {
-    // A single row in the left rail of the Mounts page: badge + name + subtitle + status dot.
+    // One account in the list of the Accounts page: badge · name · its drives' state in words.
     // Owner-painted so the accent bar + tint look consistent regardless of the system theme.
     public class RemoteRow : UserControl
     {
+        private const int BadgeSize = 28;
+
         private bool selected;
         private bool hover;
+        private AccountStatus status = new("", "", DriveTone.Idle, "");
 
         public RcloneRemote? Remote { get; private set; }
-        public int MountsCount { get; private set; }
-        public int RunningCount { get; private set; }
-        private string? note; // shown instead of the provider type
 
         public event EventHandler? Clicked;
 
@@ -28,8 +29,11 @@ namespace RcloneMount.UI
         public RemoteRow()
         {
             DoubleBuffered = true;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-            Height = 50;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            using (var name = NameFont())
+            using (var sub = SubFont())
+                Height = Math.Max(52, LineHeight(name) + LineHeight(sub) + 18);
+            Margin = new Padding(12, 0, 0, 2);
             Cursor = Cursors.Hand;
             AccessibleRole = AccessibleRole.ListItem;
             BackColor = Theme.SurfaceBase;
@@ -37,6 +41,10 @@ namespace RcloneMount.UI
             MouseLeave += (_, _) => { hover = false; Invalidate(); };
             Click += (_, _) => Activate();
         }
+
+        private Font NameFont() => new(Font.FontFamily, 9.75f, FontStyle.Bold);
+        private Font SubFont() => new(Font.FontFamily, 8.75f);
+        private static int LineHeight(Font font) => TextRenderer.MeasureText("Ag", font).Height;
 
         private void Activate() => Clicked?.Invoke(this, EventArgs.Empty);
 
@@ -72,15 +80,14 @@ namespace RcloneMount.UI
             public override void DoDefaultAction() => row.Activate();
         }
 
-        public void Bind(RcloneRemote remote, int mountsCount, int runningCount, string? note = null)
+        internal void Bind(RcloneRemote remote, AccountStatus status)
         {
-            this.note = note;
             Remote = remote;
-            MountsCount = mountsCount;
-            RunningCount = runningCount;
-            // The row is painted, and its status is a coloured dot: screen readers get both in words.
-            var running = mountsCount == 0 ? "" : $", {runningCount} of {mountsCount} running";
-            AccessibleName = $"{remote.Name}, {FormatSubtitle().Replace(" ·", ",")}{running}";
+            this.status = status;
+            // The row is painted: screen readers get the name, the service and the state in words.
+            var type = ProviderVisuals.FriendlyType(remote.Type);
+            var words = status.Text.Replace(" ·", ",");
+            AccessibleName = string.Join(", ", new[] { remote.Name, type, words }.Where(p => p.Length > 0));
             Invalidate();
         }
 
@@ -91,74 +98,57 @@ namespace RcloneMount.UI
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
-            // Background — hover / selected tint
-            var bg = selected ? Theme.RailActiveBg
+            g.Clear(Theme.SurfaceBase);
+            var bg = selected ? Theme.AccentTint
                    : hover    ? Theme.RailHoverBg
                               : Theme.SurfaceBase;
             using (var brush = new SolidBrush(bg))
-                g.FillRectangle(brush, ClientRectangle);
+            using (var path = Drawing.RoundedRect(new RectangleF(0, 0, Width - 1, Height - 1), 4))
+                g.FillPath(brush, path);
 
             // Accent bar on left when selected
             if (selected)
             {
                 using var accent = new SolidBrush(Theme.Accent);
-                g.FillRectangle(accent, new Rectangle(0, 8, 3, Height - 16));
+                using var path = Drawing.RoundedRect(new RectangleF(2, (Height - 20) / 2f, 3, 20), 1.5f);
+                g.FillPath(accent, path);
             }
 
-            const int padX = 10;
-            const int badgeSize = 32;
-            var badge = new Rectangle(padX + 2, (Height - badgeSize) / 2, badgeSize, badgeSize);
+            var badge = new Rectangle(10, (Height - BadgeSize) / 2, BadgeSize, BadgeSize);
             ProviderVisuals.DrawBadge(g, badge, Remote);
 
-            // Labels
-            var textX = badge.Right + 10;
-            var textRight = Width - 24; // reserve room for status dot
-            var textW = textRight - textX;
+            using var nameFont = NameFont();
+            using var subFont = SubFont();
+            const TextFormatFlags oneLine = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis
+                | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var x = badge.Right + 10;
+            var width = Math.Max(0, Width - x - 8);
+            int nameLine = LineHeight(nameFont), subLine = LineHeight(subFont);
+            var top = (Height - nameLine - 2 - subLine) / 2;
+            TextRenderer.DrawText(g, Remote?.Name ?? "", nameFont, new Rectangle(x, top, width, nameLine),
+                Theme.TextPrimary, oneLine);
 
-            var nameFont = new Font(Font.FontFamily, 9.5f, FontStyle.Bold);
-            var subFont  = new Font(Font.FontFamily, 8.25f);
-
-            var name = Remote?.Name ?? "";
-            var sub  = FormatSubtitle();
-
-            TextRenderer.DrawText(g, name, nameFont,
-                new Rectangle(textX, 8, textW, 18), Theme.TextPrimary,
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.Top);
-            TextRenderer.DrawText(g, sub, subFont,
-                new Rectangle(textX, 26, textW, 16), Theme.TextTertiary,
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.Top);
-
-            nameFont.Dispose();
-            subFont.Dispose();
-
-            // Status dot
-            var dot = new Rectangle(Width - 22, (Height - 8) / 2, 8, 8);
-            var dotColor = ResolveStatusColor(out var tintColor);
-            using (var tint = new SolidBrush(tintColor))
-                g.FillEllipse(tint, Rectangle.Inflate(dot, 3, 3));
-            using (var solid = new SolidBrush(dotColor))
-                g.FillEllipse(solid, dot);
-
-            // Bottom hairline
-            using var line = new Pen(Theme.BorderSubtle);
-            g.DrawLine(line, textX, Height - 1, Width - 8, Height - 1);
+            var tone = status.Tone switch
+            {
+                DriveTone.Good => Theme.Good,
+                DriveTone.Warn => Theme.Warn,
+                DriveTone.Critical => Theme.Critical,
+                _ => Theme.TextSecondary,
+            };
+            var at = x;
+            foreach (var (text, colour) in new[]
+                { (status.Plain, Theme.TextSecondary), (status.Toned, tone), (status.Suffix, Theme.TextSecondary) })
+            {
+                if (text.Length == 0 || at >= x + width) continue;
+                // Measured without EndEllipsis: with it and no room, every text comes out tiny.
+                var part = TextRenderer.MeasureText(g, text, subFont, Size.Empty,
+                    oneLine & ~TextFormatFlags.EndEllipsis).Width;
+                TextRenderer.DrawText(g, text, subFont, new Rectangle(at, top + nameLine + 2, x + width - at, subLine),
+                    colour, oneLine);
+                at += part;
+            }
 
             if (Focused && ShowFocusCues) Drawing.FocusRing(g, ClientRectangle);
-        }
-
-        private string FormatSubtitle()
-        {
-            var type = note ?? ProviderVisuals.FriendlyType(Remote?.Type);
-            var count = MountsCount == 0 ? "no mounts" : MountsCount == 1 ? "1 mount" : $"{MountsCount} mounts";
-            return type.Length == 0 ? count : $"{type} · {count}";
-        }
-
-        private Color ResolveStatusColor(out Color tint)
-        {
-            if (MountsCount == 0) { tint = Color.FromArgb(0, Theme.IdleTint); return Color.FromArgb(80, Theme.Idle); }
-            if (RunningCount == MountsCount) { tint = Theme.GoodTint; return Theme.Good; }
-            if (RunningCount == 0) { tint = Theme.IdleTint; return Theme.Idle; }
-            tint = Theme.WarnTint; return Theme.Warn;
         }
     }
 }

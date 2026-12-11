@@ -108,33 +108,16 @@ namespace RcloneMount
         private string? CurrentBusyReason() => PowerGuard.BusyReason(
             jobQueue?.Snapshot().Count(r => r.State == Models.JobRunState.Running) ?? 0, uploadsPendingTotal);
 
-        // Push the fresh per-mount rate onto any MountRow currently visible in the mounts
-        // card. Rows are transient (recreated on rebuild) so we walk the panel instead of
-        // caching references.
+        // Push the fresh per-mount rate and space onto the drive rows of the Drives page and the tiles of
+        // the Accounts page. A reading without space keeps the last one: /operations/about often times out.
         private void ApplyPerMountStats(IReadOnlyDictionary<string, MountSample> perMount)
         {
-            foreach (Control c in mountsListFlow.Controls)
-            {
-                if (c is MountRow row && perMount.TryGetValue(row.Mount.Id, out var sample))
-                {
-                    row.UpdateLiveRate(sample.BytesPerSecond);
-                    row.UpdateUploadsPending(sample.UploadsPending);
-                    // Only push when the poller has a fresh reading. A transient failure
-                    // (Google Drive's /operations/about routinely trips the 2s HTTP
-                    // timeout) would otherwise blank the bar for 30s until the cache
-                    // refreshes, which shows as flicker. The row zeros itself when the
-                    // mount is unmounted (MountRow.Bind), so we only *need* to clear here
-                    // on a real state change.
-                    if (sample.HasSpaceInfo)
-                        row.UpdateSpace(sample.TotalBytes, sample.UsedBytes);
-                }
-            }
-            if (driveList is null) return; // the Drives page was never built
-            foreach (var row in driveList.Controls.OfType<DriveRow>())
+            foreach (var row in new[] { driveList, driveTiles }.Where(host => host is not null) // never built
+                         .SelectMany(host => host.Controls.OfType<DriveRow>()))
             {
                 if (!perMount.TryGetValue(row.Mount.Id, out var sample)) continue;
                 row.UpdateStats(sample.BytesPerSecond, sample.UploadsPending);
-                if (sample.HasSpaceInfo) row.UpdateSpace(sample.TotalBytes, sample.UsedBytes); // as above
+                if (sample.HasSpaceInfo) row.UpdateSpace(sample.TotalBytes, sample.UsedBytes);
             }
         }
 
