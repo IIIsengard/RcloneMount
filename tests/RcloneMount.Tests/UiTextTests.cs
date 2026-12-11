@@ -1808,10 +1808,12 @@ public class UiTextTests
     internal static void PumpUntil(Func<bool> done)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
+        var context = SynchronizationContext.Current; // restored as in Finish: DoEvents drops it
         while (!done())
         {
             Assert.True(DateTime.UtcNow < deadline, "timed out");
             Application.DoEvents();
+            SynchronizationContext.SetSynchronizationContext(context);
             Thread.Sleep(5);
         }
     }
