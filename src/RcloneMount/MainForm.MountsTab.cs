@@ -425,8 +425,7 @@ namespace RcloneMount
             renderedSettingsRemoteName = null;
             var hadFocus = railList.ContainsFocus; // disposing the rows would drop it
             railList.SuspendLayout();
-            foreach (Control c in railList.Controls) c.Dispose();
-            railList.Controls.Clear();
+            DisposeChildren(railList);
 
             var entries = RailRemotes();
             foreach (var r in entries)
@@ -537,6 +536,8 @@ namespace RcloneMount
             RebuildJobLines(remote.Name, JobsUsing(remote.Name));
         }
 
+        private string? shownAccountName;
+
         // Called whenever the selected account, the mount set or a job changes — repaints the right pane.
         private void RefreshDetail()
         {
@@ -546,6 +547,9 @@ namespace RcloneMount
             try
             {
                 var remote = GetSelectedRailRemote();
+                // Another account starts at the top; a refresh of the same one keeps its place.
+                if (remote?.Name != shownAccountName) detailScroll.AutoScrollPosition = Point.Empty;
+                shownAccountName = remote?.Name;
                 emptyStateLabel.Visible = remote is null;
                 detailHeader.Visible = drivesHeading.Visible = remote is not null;
                 if (remote is null) ShowNoAccount();
@@ -686,6 +690,7 @@ namespace RcloneMount
                 line.Show(Glyphs.Calendar, string.IsNullOrWhiteSpace(job.Name) ? "(unnamed job)" : job.Name,
                     AccountListModel.JobSummary(job, account), state, failed, chevron: true);
                 jobLines.Controls.SetChildIndex(line, i);
+                line.TabIndex = i;
             }
             foreach (var gone in lines.Values)
             {
@@ -708,15 +713,21 @@ namespace RcloneMount
         private static bool IsSecret(string name)
         {
             var n = name.ToLowerInvariant();
-            return n is "type" or "key" or "pass" or "cookie" or "key_pem" or "sas_url" or "service_account_credentials"
-                || new[] { "password", "password2", "_pass", "secret", "token", "_key" }.Any(n.EndsWith);
+            return n is "type" or "key" or "pass" or "cookie" or "cookies" or "key_pem" or "sas_url" or "service_account_credentials"
+                    or "access_grant" or "connection_string" or "headers"
+                || new[] { "password", "password2", "_pass", "passphrase", "secret", "token", "_key" }.Any(n.EndsWith);
+        }
+
+        // Disposing a control takes it out of its list, so the walk is over a copy.
+        private static void DisposeChildren(Control parent)
+        {
+            foreach (var child in parent.Controls.Cast<Control>().ToArray()) child.Dispose();
         }
 
         private void RebuildSettings(RcloneRemote remote)
         {
             settingsBody.SuspendLayout();
-            foreach (Control c in settingsBody.Controls) c.Dispose();
-            settingsBody.Controls.Clear();
+            DisposeChildren(settingsBody);
 
             // Name, type and drives are in the header: this shows only the settings stored in rclone.conf.
             var pairs = remote.Parameters

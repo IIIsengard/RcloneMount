@@ -41,6 +41,61 @@ public class QuickWinsTests
         Assert.Equal(Theme.Accent, ((ToggleButton)Get(form, "themeRadioAuto")!).ForeColor);
     });
 
+    // Display scaling grows the text, not the pixels the page is laid out in.
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(1.5f)]
+    [InlineData(2f)]
+    public void SettingsPage_NothingClips_AtDisplayScaling(float scale) => Sta(() =>
+    {
+        var form = Shell();
+        using var window = new Form
+        {
+            StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false,
+            ClientSize = new Size(LayoutMetrics.TabHostWidth, 578),
+        };
+        using var font = new Font(window.Font.FontFamily, window.Font.Size * scale);
+        window.Font = form.Font = font;
+        var page = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+        window.Controls.Add(page);
+        Call(form, "BuildSettingsTab", page);
+        // At a real display scale the point-sized fonts grow too; the form's font does not reach them.
+        foreach (var c in Descendants(page).Where(c => !c.Font.Equals(font)).ToList())
+            c.Font = new Font(c.Font.FontFamily, c.Font.Size * scale, c.Font.Style);
+        window.Show();
+        page.PerformLayout();
+
+        var shown = Descendants(page).Where(c => c.Visible && !(c is Label && c.Text.Length == 0)).ToArray();
+        foreach (var c in shown)
+        {
+            var parent = c.Parent!;
+            var what = $"{c.GetType().Name} '{c.Text}' {c.Bounds} in {parent.ClientSize}";
+            Assert.True(c.Right <= parent.ClientSize.Width, "cut at the right: " + what);
+            if (parent != page) Assert.True(c.Bottom <= parent.ClientSize.Height, "cut at the bottom: " + what);
+            if (c is Button or Label { AutoEllipsis: false })
+            {
+                var needs = c.GetPreferredSize(Size.Empty);
+                Assert.True(c.Width >= needs.Width && c.Height >= needs.Height, $"too small, needs {needs}: {what}");
+            }
+            else if (c is TextBox or ThemedDropDown)
+                Assert.True(c.Height >= c.Font.Height, "too low: " + what);
+            foreach (var other in shown.Where(o => o != c && o.Parent == parent))
+                Assert.False(Rectangle.Inflate(c.Bounds, 0, -1).IntersectsWith(Rectangle.Inflate(other.Bounds, 0, -1)),
+                    $"{what} covers '{other.Text}' {other.Bounds}");
+        }
+
+        if (scale != 1f) return;
+        // The look at 100 %.
+        Point At(string text) => shown.First(c => c.Text == text).Location;
+        Assert.Equal(new Point(860, 30), At("Change..."));
+        Assert.Equal(new Point(1005, 70), At("Open"));
+        Assert.Equal(new Point(870, 24), At("Install Update"));
+        Assert.Equal(new Point(965, 34), At("Reset"));
+        Assert.Equal(new Point(275, 16), At("Dark"));
+        Assert.Equal(new Point(165, 90), shown.Where(c => c.Text == "Download && Install").Last().Location);
+        Assert.Equal(796, page.Controls.OfType<Panel>().Last().Top);
+    });
+
     [Fact]
     public void ASwitch_FlipsOnClick_AndSaysSo() => Sta(() =>
     {

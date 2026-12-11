@@ -354,35 +354,38 @@ namespace RcloneMount
             }));
         }
 
-        // Rebuild the JOBS list from the in-memory `jobs` collection. Cheap — jobs
-        // count is expected to stay small (dozens, not thousands) so we recreate
-        // rows on every change rather than reconciling in place.
+        // Brings the JOBS list in line with `jobs`. Rows are kept by job, so a finished run's refresh
+        // never takes the focus away from one.
         private void RefreshJobsList()
         {
             UpdateNavBadges();
             if (jobsFlow is null || jobsEmpty is null) return;
             jobsFlow.SuspendLayout();
-            foreach (Control c in jobsFlow.Controls) c.Dispose();
-            jobsFlow.Controls.Clear();
+            var spare = jobsFlow.Controls.OfType<JobRow>().ToList();
 
             var any = jobs.Count > 0;
             jobsEmpty.Visible = !any;
             jobsFlow.Visible = any;
 
-            if (any)
+            var w = jobsFlow.ClientSize.Width;
+            for (var i = 0; i < jobs.Count; i++)
             {
-                var w = jobsFlow.ClientSize.Width;
-                foreach (var j in jobs)
+                var row = spare.Find(r => r.Job.Id == jobs[i].Id);
+                if (row is null)
                 {
-                    var row = new JobRow { Width = w > 0 ? w : 400, Margin = new Padding(0, 0, 0, 2) };
-                    var captured = j;
-                    row.RunRequested    += (_, _) => RunSavedJob(captured);
-                    row.EditRequested   += (_, _) => EditSavedJob(captured);
-                    row.DeleteRequested += async (_, _) => await DeleteSavedJobAsync(captured);
-                    row.Bind(j);
-                    jobsFlow.Controls.Add(row);
+                    var added = row = new JobRow { Margin = new Padding(0, 0, 0, 2) };
+                    added.RunRequested    += (_, _) => RunSavedJob(added.Job);
+                    added.EditRequested   += (_, _) => EditSavedJob(added.Job);
+                    added.DeleteRequested += async (_, _) => await DeleteSavedJobAsync(added.Job);
+                    jobsFlow.Controls.Add(added);
                 }
+                else spare.Remove(row);
+                row.Width = w > 0 ? w : 400;
+                row.Bind(jobs[i]);
+                jobsFlow.Controls.SetChildIndex(row, i);
+                row.TabIndex = i;
             }
+            foreach (var gone in spare) gone.Dispose();
             jobsFlow.ResumeLayout();
             RefreshAccounts(); // "used by N jobs" and the account's job lines
         }

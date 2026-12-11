@@ -382,7 +382,7 @@ namespace RcloneMount
                 selectedRemoteName = m.RemoteName;
                 RebuildRailSelection();
                 RefreshDetail();
-                ShowPage(AppPage.Accounts);
+                OpenFromKeyboard(AppPage.Accounts);
             });
             var output = mountService?.IsMounted(m) == true ? mountService.GetRecentStderr(m) : m.RcloneOutput;
             if (output is { Count: > 0 })
@@ -392,7 +392,7 @@ namespace RcloneMount
                         DriveListModel.OutputText(output));
                     box.ShowDialog(this);
                 });
-            else Add("Show log", Glyphs.Log, () => ShowPage(AppPage.Log));
+            else Add("Show log", Glyphs.Log, () => OpenFromKeyboard(AppPage.Log));
             menu.Items.Add(new ToolStripSeparator());
             Add(DriveListModel.ActionText(DriveAction.Remove), Glyphs.Remove, () => Run(DriveAction.Remove), "Del",
                 critical: true);

@@ -38,7 +38,7 @@ public class UiTextTests
         AssertAmpersandsShow(queued, 3);
 
         using var mounted = new MountActivityRow();
-        mounted.Bind(new TransferInfo { FileName = "Tom & Jerry.mkv", RemoteName = "r", DriveLetter = "X:" });
+        mounted.Bind(new TransferInfo { FileName = "Tom & Jerry.mkv", RemoteName = "r", DriveLetter = "X:", IsUpload = false });
         AssertAmpersandsShow(mounted, 2);
     });
 

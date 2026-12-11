@@ -686,6 +686,28 @@ public class DrivesPageTests
         Assert.DoesNotContain("Show log", texts);
     });
 
+    // The page that goes away must not keep the focus: Del and Space would still act on its drive.
+    [Theory]
+    [InlineData("Show account", AppPage.Accounts)]
+    [InlineData("Show log", AppPage.Log)]
+    public void DriveMenu_ShowingAnotherPage_TakesTheFocusThere(string entry, AppPage page) => Sta(() =>
+    {
+        var form = Shell();
+        ((List<Mount>)Get(form, "mounts")!).Add(Drive(Letters[0]));
+        Set(form, "activityLog", new ActivityLog());
+        using var window = Navigated(form);
+        Call(form, "BuildMountsTab", Entry(form, AppPage.Accounts).Page);
+        var row = Rows(form).Single();
+        row.Focus();
+        using var menu = (ContextMenuStrip)typeof(MainForm).GetMethod("BuildDriveMenu", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(form, new object[] { row })!;
+
+        menu.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == entry).PerformClick();
+
+        AssertOnly(form, page);
+        Assert.True(Entry(form, page).Item.Focused);
+    });
+
     [Fact]
     public void RcloneOutput_IsRedactedBeforeItIsShown()
     {

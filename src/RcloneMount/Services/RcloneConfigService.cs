@@ -60,16 +60,16 @@ namespace RcloneMount.Services
             return remotes;
         }
 
-        // The folders directly under remote:path, for the folder picker. Of the drive's extra flags, only
-        // those that open its config are passed on.
-        public async Task<IReadOnlyList<string>> ListFoldersAsync(string remoteName, string path, IReadOnlyList<string> driveFlags, CancellationToken ct)
+        // The folders directly under remote:path, for the folder picker. Of the drive's extra flags, those
+        // that open its config or belong to a backend in `backendTypes` are passed on.
+        public async Task<IReadOnlyList<string>> ListFoldersAsync(string remoteName, string path, IReadOnlyList<string> driveFlags,
+            CancellationToken ct, IEnumerable<string>? backendTypes = null)
         {
             if (RcloneRemote.DriveLetterError(remoteName) is { } nameError)
                 throw new InvalidOperationException(nameError);
 
             var args = new List<string> { "lsjson", $"{remoteName}:{path}", "--dirs-only", "--no-modtime", "--no-mimetype" };
-            foreach (var name in new[] { "--config", "--password-command" })
-                if (RcloneRemote.FlagValue(driveFlags, name) is { Length: > 0 } value) args.AddRange(new[] { name, value });
+            args.AddRange(ListingFlags(driveFlags, backendTypes ?? Array.Empty<string>()));
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(ListTimeout);
@@ -86,6 +86,27 @@ namespace RcloneMount.Services
                 .Select(item => item.GetProperty("Name").GetString() ?? "")
                 .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
+        }
+
+        // --config, --password-command and the --<backend>-... flags (a team drive, a root folder), with values.
+        private static IEnumerable<string> ListingFlags(IReadOnlyList<string> flags, IEnumerable<string> backendTypes)
+        {
+            var prefixes = backendTypes.Where(t => t.Length > 0).Select(t => t switch
+            {
+                // The backends whose flags are not named after them.
+                "google cloud storage" => "--gcs-",
+                "google photos" => "--gphotos-",
+                "oracleobjectstorage" => "--oos-",
+                _ => $"--{t.Replace(' ', '-')}-",
+            }).ToList();
+            for (var i = 0; i < flags.Count; i++)
+            {
+                var name = flags[i].Split('=')[0];
+                if (name is not ("--config" or "--password-command") && !prefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)))
+                    continue;
+                yield return flags[i];
+                if (!flags[i].Contains('=') && i + 1 < flags.Count && !flags[i + 1].StartsWith('-')) yield return flags[++i];
+            }
         }
 
         public Task DeleteRemoteAsync(string name) => RunExpectSuccessAsync("config", "delete", name);
@@ -566,11 +587,19 @@ namespace RcloneMount.Services
             using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { } });
             var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = proc.StandardError.ReadToEndAsync();
-            try { await proc.WaitForExitAsync(ct).ConfigureAwait(false); }
+            // The pipes too: a grandchild (password command) can keep them open after rclone exits.
+            var finished = Task.WhenAll(stdoutTask, stderrTask, proc.WaitForExitAsync());
+            try { await finished.WaitAsync(ct).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
-                // Cancellation-token registration already killed the process — swallow
-                // and fall through so we return whatever we captured before the kill.
+                // The registration above killed the process. Return what it wrote, unless the pipes stay open.
+                if (await Task.WhenAny(finished, Task.Delay(DrainWait)).ConfigureAwait(false) != finished)
+                {
+                    proc.StandardOutput.Dispose();
+                    proc.StandardError.Dispose();
+                    _ = finished.ContinueWith(t => t.Exception, TaskScheduler.Default); // a closed pipe's error is expected
+                    return ("", "", -1);
+                }
             }
             return (await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false), proc.HasExited ? proc.ExitCode : -1);
         }

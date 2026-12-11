@@ -32,7 +32,7 @@ namespace RcloneMount.UI
         {
             this.remoteName = remoteName;
             this.list = list;
-            current = startPath;
+            current = startPath.TrimStart('/'); // as the mount does
             Icon = AppIcon.Get();
             Text = "Choose a folder";
             StartPosition = FormStartPosition.CenterParent;
@@ -149,7 +149,7 @@ namespace RcloneMount.UI
             return line.Length <= MaxErrorLength ? line : line[..(MaxErrorLength - 1)] + "…";
         }
 
-        // "" is the account's root. A leading "/" (an absolute SFTP path) is kept.
+        // "" is the account's root.
         private static string Child(string path, string name) =>
             path.Length == 0 || path.EndsWith('/') ? path + name : path + "/" + name;
 
@@ -157,7 +157,7 @@ namespace RcloneMount.UI
         {
             var trimmed = path.TrimEnd('/');
             var slash = trimmed.LastIndexOf('/');
-            return slash < 0 ? "" : slash == 0 ? (trimmed.Length > 0 ? "/" : "") : trimmed[..slash];
+            return slash < 0 ? "" : trimmed[..slash];
         }
 
         private void DrawFolder(object? sender, DrawItemEventArgs e)

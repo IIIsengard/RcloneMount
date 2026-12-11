@@ -546,7 +546,7 @@ namespace RcloneMount
         {
             var remote = GetSelectedRemote();
             if (remote is null) { BtnAddMount_Click(this, EventArgs.Empty); return; }
-            using var dlg = new AddMountForm(remotes);
+            using var dlg = new AddMountForm(remotes, existing: null, allMounts: mounts);
             dlg.PresetRemoteName(remote.Name);
             if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result is not null)
             {

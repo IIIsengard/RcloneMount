@@ -237,11 +237,17 @@ namespace RcloneMount.UI
             lblStatus.ForeColor = run.State == JobRunState.Failed ? Theme.Critical : Theme.TextSecondary;
 
             btnCancel.Text = run.State == JobRunState.Running ? "Stop" : "Cancel";
-            btnCancel.Visible = run.State is JobRunState.Queued or JobRunState.Running;
-            btnRetry.Visible = run.State is JobRunState.Failed or JobRunState.Cancelled && !run.JobDeleted;
-            btnDetails.Visible = run.State == JobRunState.Failed;
-            btnRemove.Visible = run.IsTerminal;
-            foreach (var b in new[] { btnCancel, btnRetry, btnDetails, btnRemove })
+            var buttons = new[]
+            {
+                (Button: btnCancel, Shown: run.State is JobRunState.Queued or JobRunState.Running),
+                (Button: btnRetry, Shown: run.State is JobRunState.Failed or JobRunState.Cancelled && !run.JobDeleted),
+                (Button: btnDetails, Shown: run.State == JobRunState.Failed),
+                (Button: btnRemove, Shown: run.IsTerminal),
+            };
+            // Shown before hidden: hiding the focused one first would strand focus on it or send it elsewhere.
+            foreach (var (button, shown) in buttons.OrderByDescending(b => b.Shown))
+                button.Visible = shown;
+            foreach (var (b, _) in buttons)
                 b.AccessibleName = $"{b.Text} {name}";
 
             LayoutCard();

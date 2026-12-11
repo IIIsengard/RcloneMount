@@ -32,6 +32,14 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
+- **Add drive** on an account's page no longer offers a drive letter that another, disconnected drive uses.
+- A file a drive is uploading is no longer shown as being read, with an offer to copy it to this PC.
+- Account settings no longer show cookies, passphrases, access grants, connection strings or
+  headers, and signed-URL signatures are redacted from logs and the bug-report bundle.
+- The Settings page is no longer cut off at 150 % display scaling.
+- When a transfer finishes, keyboard focus moves to that transfer's next button instead of
+  staying on the hidden Cancel, and the Jobs list no longer loses the focused row.
+- Rebuilding the account and job lists no longer leaks the old rows.
 - At large Windows text sizes, rows and buttons on the Jobs page are no longer cut off.
 - With no services, the Mounts tab now says what to do, naming the + (Add service) button.
   The message was invisible and named a button that does not exist.

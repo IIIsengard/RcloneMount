@@ -30,14 +30,15 @@ namespace RcloneMount.UI
             Transfer = t;
             var file = string.IsNullOrEmpty(t.FileName) ? "(unnamed)" : t.FileName;
             var name = file[(file.LastIndexOf('/') + 1)..];
-            lblName.Text = $"{t.DriveLetter} is {(t.IsUpload ? "uploading" : "reading")} {name}";
+            var doing = t.IsUpload switch { true => "uploading", false => "reading", _ => "transferring" };
+            lblName.Text = $"{t.DriveLetter} is {doing} {name}";
             lblRoute.Text = $"{t.RemoteName} / {file}";
             SetTile(Glyphs.Transfers, Theme.AccentTint, Theme.Accent);
             SetProgress(t.TransferredBytes, t.TotalBytes);
             lblStatus.Text = Moving(t.TransferredBytes, t.TotalBytes, t.BytesPerSecond) + TimeLeft(t.EtaSeconds);
             lblStatus.ForeColor = Theme.TextSecondary;
 
-            btnCopyLocal.Visible = !t.IsUpload;
+            btnCopyLocal.Visible = t.IsUpload == false; // only a file known to come from the account
             btnCopyLocal.AccessibleName = $"Keep a copy of {name} on this PC";
             btnUnmount.AccessibleName = $"Disconnect {t.DriveLetter}";
             LayoutCard();

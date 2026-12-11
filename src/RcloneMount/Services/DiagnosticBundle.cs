@@ -152,6 +152,11 @@ namespace RcloneMount.Services
             @"(Authorization\s*:\s*(?:Bearer|Basic|Token|Digest)\s+)[^\s""']+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // The signature of a signed URL (Azure SAS "sig=", S3 "X-Amz-Signature="), up to the next parameter.
+        private static readonly Regex UrlSignatureRegex = new(
+            @"(\b(?:sig|signature)=)[^&\s""']+",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         public static string RedactSensitiveFlags(string extraFlags)
         {
             if (string.IsNullOrWhiteSpace(extraFlags)) return extraFlags;
@@ -159,7 +164,7 @@ namespace RcloneMount.Services
                 $"{m.Groups[1].Value}{m.Groups[2].Value}[REDACTED]");
             var afterHeaders = AuthHeaderRegex.Replace(afterFlags, m =>
                 $"{m.Groups[1].Value}[REDACTED]");
-            return afterHeaders;
+            return UrlSignatureRegex.Replace(afterHeaders, "$1[REDACTED]");
         }
 
         // key=value secrets as rclone config commands spell them (pass=…, token={…}, sftp-key-file=…).

@@ -283,16 +283,29 @@ namespace RcloneMount.UI
         {
             base.OnLoad(e);
             if (ListFolders is null && (Owner as MainForm)?.ConfigService is { } service)
-                ListFolders = service.ListFoldersAsync;
+                // Every account's backend: a crypt or alias account takes the flags of the one it wraps.
+                ListFolders = (name, path, flags, ct) => service.ListFoldersAsync(name, path, flags, ct, remotes.Select(r => r.Type));
             btnBrowseFolder.Enabled = ListFolders is not null;
 
             if (Owner is { Visible: true, WindowState: not FormWindowState.Minimized } owner)
             {
-                var inside = owner.RectangleToScreen(owner.ClientRectangle);
-                var width = Math.Min(panelWidth, inside.Width);
-                Bounds = new Rectangle(inside.Right - width, inside.Top, width, inside.Height);
+                Bounds = DockBounds(owner.RectangleToScreen(owner.ClientRectangle), panelWidth,
+                    Screen.FromControl(owner).WorkingArea);
             }
             else CenterToScreen();
+        }
+
+        // On the owner's right edge, pulled back from off the screen or under the taskbar.
+        internal static Rectangle DockBounds(Rectangle owner, int panelWidth, Rectangle screen)
+        {
+            var width = Math.Min(panelWidth, owner.Width);
+            var bounds = new Rectangle(owner.Right - width, owner.Top, width, owner.Height);
+            if (!screen.IntersectsWith(owner)) return bounds; // nothing of the owner is in view to dock to
+            bounds.Width = Math.Min(bounds.Width, screen.Width);
+            bounds.Height = Math.Min(bounds.Height, screen.Height);
+            bounds.X = Math.Clamp(bounds.X, screen.Left, screen.Right - bounds.Width);
+            bounds.Y = Math.Clamp(bounds.Y, screen.Top, screen.Bottom - bounds.Height);
+            return bounds;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -491,10 +504,11 @@ namespace RcloneMount.UI
             return row;
         }
 
-        private static void MarkFocus(Button button) => button.Paint += (_, e) =>
+        // Not by BackColor: a live theme switch can leave the primary button a fill that no longer matches.
+        private void MarkFocus(Button button) => button.Paint += (_, e) =>
         {
             if (!button.Focused) return;
-            using var pen = new Pen(button.BackColor == Theme.AccentFill ? Theme.TextOnAccent : Theme.Accent, 2);
+            using var pen = new Pen(button == btnOk ? Theme.TextOnAccent : Theme.Accent, 2);
             e.Graphics.DrawRectangle(pen, 2, 2, button.Width - 5, button.Height - 5);
         };
 

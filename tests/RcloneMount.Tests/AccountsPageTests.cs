@@ -214,7 +214,8 @@ public class AccountsPageTests
     {
         var form = Page(Drive(Letters[0], "work"));
         var remote = new RcloneRemote { Name = "work", Type = "drive" };
-        foreach (var (k, v) in new[] { ("scope", "drive"), ("token", "T0"), ("key", "K0"), ("sas_url", "S0"), ("client_secret", "C0"), ("pass", "P0") })
+        foreach (var (k, v) in new[] { ("scope", "drive"), ("token", "T0"), ("key", "K0"), ("sas_url", "S0"), ("client_secret", "C0"), ("pass", "P0"),
+                     ("cookies", "X1"), ("passphrase", "X2"), ("access_grant", "X3"), ("connection_string", "X4"), ("headers", "X5") })
             remote.Parameters[k] = v;
         Set(form, "remotes", new[] { remote, new RcloneRemote { Name = "plain", Type = "local" } });
         Set(form, "selectedRemoteName", "work");
@@ -232,7 +233,7 @@ public class AccountsPageTests
         Assert.EndsWith("Hide", line.AccessibleName);
         var shown = string.Join(" ", body.Controls.OfType<Label>().Select(l => l.Text));
         Assert.Contains("drive", shown);
-        foreach (var secret in new[] { "T0", "K0", "S0", "C0", "P0" }) Assert.DoesNotContain(secret, shown);
+        foreach (var secret in new[] { "T0", "K0", "S0", "C0", "P0", "X1", "X2", "X3", "X4", "X5" }) Assert.DoesNotContain(secret, shown);
 
         Set(form, "selectedRemoteName", "plain");
         Call(form, "RefreshDetail");
@@ -274,6 +275,118 @@ public class AccountsPageTests
         Assert.Equal("Install or locate rclone on the Settings page to add an account.", empty.Text);
         Assert.All(new[] { "railAddBtn", "railRefreshBtn", "railConfigBtn", "railTerminalBtn" },
             name => Assert.False(((Button)Get(form, name)!).Enabled, name));
+    });
+
+    // The header's "Add drive" must not offer a letter another drive has, connected or not.
+    [Fact]
+    public void AddDriveFromAnAccount_LeavesOutConfiguredLetters() => Sta(() =>
+    {
+        var form = Page(Drive(Letters[0], "work"));
+        string[]? offered = null;
+        void Close(object? sender, EventArgs e)
+        {
+            foreach (var dialog in Application.OpenForms.OfType<AddMountForm>()
+                         .Where(d => d.Visible && d.DialogResult == DialogResult.None).ToList())
+            {
+                var box = (ThemedDropDown)typeof(AddMountForm)
+                    .GetField("cbDriveLetter", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .GetValue(dialog)!;
+                offered = box.Items.Cast<object>().Select(i => i.ToString()!).ToArray();
+                dialog.DialogResult = DialogResult.Cancel;
+            }
+        }
+        Application.Idle += Close;
+        try { Call(form, "AddMountForSelectedRemote"); }
+        finally { Application.Idle -= Close; }
+
+        Assert.NotNull(offered);
+        Assert.Contains(Letters[1], offered);
+        Assert.DoesNotContain(Letters[0], offered);
+    });
+
+    [Fact]
+    public void AnotherAccount_StartsAtTheTop_ARefreshKeepsThePlace() => Sta(() =>
+    {
+        var form = Page(Enumerable.Range(0, 8).Select(i => Drive(Letters[0], i < 4 ? "work" : "other")).ToArray());
+        using var window = Shown(form);
+        window.Controls[0].Height = 160; // short enough to scroll
+        var scroll = (Panel)Get(form, "detailScroll")!;
+        scroll.AutoScrollPosition = new Point(0, 120);
+        var at = scroll.AutoScrollPosition.Y;
+        Assert.True(at < 0);
+
+        Call(form, "RebuildRail"); // a new account list: still the same account
+        Assert.Equal(at, scroll.AutoScrollPosition.Y);
+
+        Set(form, "selectedRemoteName", "other");
+        Call(form, "RefreshDetail");
+        Assert.Equal(0, scroll.AutoScrollPosition.Y);
+    });
+
+    [Fact]
+    public void JobLines_TabInTheOrderShown() => Sta(() =>
+    {
+        var form = Page(Drive(Letters[0], "work"));
+        var jobs = (List<TransferJob>)Get(form, "jobs")!;
+        jobs.Add(new TransferJob { Name = "first", SourceRemote = "work" });
+        Call(form, "RefreshAccounts");
+        jobs.Insert(0, new TransferJob { Name = "newer", SourceRemote = "work" });
+        Call(form, "RefreshAccounts");
+
+        Assert.Equal(new[] { 0, 1 }, Lines(form).Select(l => l.TabIndex));
+        Assert.StartsWith("newer", Lines(form)[0].AccessibleName);
+    });
+
+    // Disposing a control takes it out of its list: a plain foreach would skip every other one.
+    [Fact]
+    public void RebuiltRowsAndSettings_AreAllDisposed() => Sta(() =>
+    {
+        var form = Page();
+        var remote = new RcloneRemote { Name = "work", Type = "local" };
+        foreach (var key in new[] { "a", "b", "c" }) remote.Parameters[key] = key;
+        Set(form, "remotes", new[] { remote, new RcloneRemote { Name = "other", Type = "local" } });
+        Call(form, "RebuildRail");
+        var old = ((Control)Get(form, "railList")!).Controls.Cast<Control>()
+            .Concat(((Control)Get(form, "settingsBody")!).Controls.Cast<Control>()).ToArray();
+        Assert.Equal(8, old.Length);
+
+        Call(form, "RebuildRail");
+
+        Assert.All(old, c => Assert.True(c.IsDisposed));
+    });
+
+    [Fact]
+    public void ARefreshedJobsList_KeepsTheFocus_OnTheSameJob() => Sta(() =>
+    {
+        var form = Shell();
+        var jobs = (List<TransferJob>)Get(form, "jobs")!;
+        jobs.AddRange(new[] { new TransferJob { Id = "a", Name = "a" }, new TransferJob { Id = "b", Name = "b" }, new TransferJob { Id = "c", Name = "c" } });
+        var tab = new Panel { Size = new Size(900, 520) };
+        Call(form, "BuildJobsTab", tab);
+        using var window = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ClientSize = tab.Size };
+        window.Controls.Add(tab);
+        window.Show();
+        Call(form, "RefreshJobsList");
+        var flow = (Control)Get(form, "jobsFlow")!;
+        JobRow[] Rows() => flow.Controls.OfType<JobRow>().ToArray();
+        static Button Edit(JobRow row) => row.Controls.OfType<FlowLayoutPanel>().Single().Controls.OfType<Button>().Single(b => b.Text == "Edit");
+        var focused = Edit(Rows()[1]);
+        focused.Focus();
+        Assert.True(focused.Focused);
+
+        jobs[1] = new TransferJob { Id = "b", Name = "b renamed" }; // a saved edit puts a new object in
+        jobs.Insert(0, new TransferJob { Id = "n", Name = "new" });
+        Call(form, "RefreshJobsList");
+
+        var rows = Rows();
+        Assert.Equal(new[] { "n", "a", "b", "c" }, rows.Select(r => r.Job.Id));
+        Assert.Same(jobs[2], rows[2].Job);
+        Assert.True(Edit(rows[2]).Focused);
+        Assert.Equal(new[] { 0, 1, 2, 3 }, rows.Select(r => r.TabIndex));
+
+        jobs.Clear();
+        Call(form, "RefreshJobsList");
+        Assert.All(rows, r => Assert.True(r.IsDisposed));
     });
 
     private static Mount Drive(string letter, string remote) => new() { DriveLetter = letter, RemoteName = remote };

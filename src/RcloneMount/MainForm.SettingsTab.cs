@@ -17,6 +17,13 @@ namespace RcloneMount
     {
         private void BuildSettingsTab(Panel tabPrereq)
         {
+            // Display scaling and Windows text size grow the text, not pixels: every metric below is
+            // written for 100 % (a 16 px line) and grows with the line. Widths stay within the page.
+            var scale = Math.Max(1f, Font.Height / 16f);
+            int S(int px) => (int)Math.Round(px * scale);
+            // Right of this a card is under the page's scroll bar.
+            var inner = LayoutMetrics.CardFullWidth - SystemInformation.VerticalScrollBarWidth;
+
             // Small uppercase section headers group the eight items into four blocks.
             Label MakeSectionHeader(string text, int y) => new()
             {
@@ -28,40 +35,60 @@ namespace RcloneMount
                 ForeColor = Theme.TextTertiary,
                 BackColor = Color.Transparent
             };
-            // Y positions below shift when sections are added. The App section slots
-            // in between PREREQUISITES and STARTUP & UPDATES so update UI sits next to
-            // the rclone/WinFsp version panels users already look at.
-            var hdrPrereq     = MakeSectionHeader("PREREQUISITES",       12);
-            var hdrApp        = MakeSectionHeader("RCLONEMOUNT",         230);
-            var hdrStartup    = MakeSectionHeader("STARTUP & UPDATES",   346);
-            var hdrAppearance = MakeSectionHeader("APPEARANCE",          462);
-            var hdrData       = MakeSectionHeader("BACKUP & DATA",       576);
+            // Sections stack: each starts under the one before, at `y`. The App section sits between
+            // PREREQUISITES and STARTUP & UPDATES, next to the rclone/WinFsp version panels.
+            var y = 12;
+            Label Section(string text)
+            {
+                var header = MakeSectionHeader(text, y);
+                y += S(28);
+                return header;
+            }
+
+            var hdrPrereq = Section("PREREQUISITES");
+            // The two cards sit side by side, unless the wider button row no longer fits half the page.
+            var stacked = 15 + S(170) + 10 + S(140) + 15 > (inner - LayoutMetrics.CardGutter) / 2;
+            var halfWidthNow = stacked ? inner - LayoutMetrics.CardGutter * 2 : LayoutMetrics.CardHalfWidth;
+            Label Version(string text, int top) => new()
+            {
+                UseMnemonic = false, AutoEllipsis = true, Location = new Point(15, S(top)),
+                Size = new Size(halfWidthNow - 30, S(22)), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Text = text, TextAlign = ContentAlignment.MiddleLeft,
+            };
+            Button At(string text, int x, int top, int width) =>
+                new() { Text = text, Location = new Point(x, S(top)), Size = new Size(S(width), S(30)) };
 
             // rclone and WinFsp side by side. Two-row button layout because the buttons
             // don't fit on one line at the halved card width.
-            var rcloneGroup = MakeSettingsCard("rclone", new Point(12, 40), new Size(LayoutMetrics.CardHalfWidth, 170), AnchorStyles.Top | AnchorStyles.Left);
-            lblRcloneInstalled = new Label { UseMnemonic = false, Location = new Point(15, 30), Size = new Size(500, 22), Text = "Detecting rclone...", TextAlign = ContentAlignment.MiddleLeft };
-            lblRcloneLatest    = new Label { Location = new Point(15, 56), Size = new Size(500, 22), Text = "Latest: (not checked)", TextAlign = ContentAlignment.MiddleLeft };
-            btnLocateRclone  = new Button { Text = "Locate rclone.exe...", Location = new Point(15, 90),  Size = new Size(170, 30) };
+            var rcloneGroup = MakeSettingsCard("rclone", new Point(12, y), new Size(halfWidthNow, S(170)), AnchorStyles.Top | AnchorStyles.Left);
+            lblRcloneInstalled = Version("Detecting rclone...", 30);
+            lblRcloneLatest    = Version("Latest: (not checked)", 56);
+            var second = 15 + S(170) + 10; // the second button column
+            btnLocateRclone  = At("Locate rclone.exe...", 15, 90, 170);
             btnLocateRclone.Click += BtnLocateRclone_Click;
-            btnCheckRclone   = new Button { Text = "Check for Update",     Location = new Point(195, 90), Size = new Size(140, 30) };
+            btnCheckRclone   = At("Check for Update", second, 90, 140);
             btnCheckRclone.Click += async (_, _) => await CheckRcloneUpdateAsync(showMessages: true);
-            btnInstallRclone = new Button { Text = "Download && Install",  Location = new Point(15, 128), Size = new Size(170, 30), Enabled = false };
+            btnInstallRclone = At("Download && Install", 15, 128, 170);
+            btnInstallRclone.Enabled = false;
             btnInstallRclone.Click += async (_, _) => await InstallRcloneUpdateAsync();
-            var btnRcloneWebsite = new Button { Text = "Open rclone.org",  Location = new Point(195, 128), Size = new Size(140, 30) };
+            var btnRcloneWebsite = At("Open rclone.org", second, 128, 140);
             btnRcloneWebsite.Click += (_, _) => OpenUrl("https://rclone.org/downloads/");
             rcloneGroup.Controls.AddRange(new Control[] { lblRcloneInstalled, lblRcloneLatest, btnLocateRclone, btnCheckRclone, btnInstallRclone, btnRcloneWebsite });
 
-            var winFspGroup = MakeSettingsCard("WinFsp", new Point(554, 40), new Size(LayoutMetrics.CardHalfWidth, 170), AnchorStyles.Top | AnchorStyles.Left);
-            lblWinFspInstalled = new Label { UseMnemonic = false, Location = new Point(15, 30), Size = new Size(500, 22), Text = "Detecting WinFsp...", TextAlign = ContentAlignment.MiddleLeft };
-            lblWinFspLatest    = new Label { Location = new Point(15, 56), Size = new Size(500, 22), Text = "Latest: (not checked)", TextAlign = ContentAlignment.MiddleLeft };
-            btnCheckWinFsp   = new Button { Text = "Check for Update",    Location = new Point(15, 90),  Size = new Size(140, 30) };
+            var winFspAt = stacked ? new Point(12, y + S(170) + LayoutMetrics.CardGutter)
+                : new Point(LayoutMetrics.CardGutter * 2 + halfWidthNow, y);
+            var winFspGroup = MakeSettingsCard("WinFsp", winFspAt, new Size(halfWidthNow, S(170)), AnchorStyles.Top | AnchorStyles.Left);
+            lblWinFspInstalled = Version("Detecting WinFsp...", 30);
+            lblWinFspLatest    = Version("Latest: (not checked)", 56);
+            btnCheckWinFsp   = At("Check for Update", 15, 90, 140);
             btnCheckWinFsp.Click += async (_, _) => await CheckWinFspUpdateAsync(showMessages: true);
-            btnInstallWinFsp = new Button { Text = "Download && Install", Location = new Point(165, 90), Size = new Size(170, 30), Enabled = false };
+            btnInstallWinFsp = At("Download && Install", 15 + S(140) + 10, 90, 170);
+            btnInstallWinFsp.Enabled = false;
             btnInstallWinFsp.Click += async (_, _) => await InstallWinFspUpdateAsync();
-            var btnWinFspWebsite = new Button { Text = "Open winfsp.dev", Location = new Point(15, 128), Size = new Size(140, 30) };
+            var btnWinFspWebsite = At("Open winfsp.dev", 15, 128, 140);
             btnWinFspWebsite.Click += (_, _) => OpenUrl("https://winfsp.dev/rel/");
             winFspGroup.Controls.AddRange(new Control[] { lblWinFspInstalled, lblWinFspLatest, btnCheckWinFsp, btnInstallWinFsp, btnWinFspWebsite });
+            y = winFspGroup.Bottom + S(20);
 
             // Two-column layout that stretches with the tab. Standard Anchor tricks
             // can't split a container in half — either the cards run into each other or
@@ -70,6 +97,7 @@ namespace RcloneMount
             {
                 var cardArea = tabPrereq.ClientSize.Width - LayoutMetrics.CardGutter * 2;
                 if (cardArea <= 0) return;
+                if (stacked) { rcloneGroup.Width = winFspGroup.Width = cardArea; return; }
                 var halfWidth = (cardArea - LayoutMetrics.CardGutter) / 2;
                 if (halfWidth < 260) halfWidth = 260;
                 rcloneGroup.Width = halfWidth;
@@ -80,31 +108,31 @@ namespace RcloneMount
             tabPrereq.HandleCreated += (_, _) => LayoutPrereqCards();
 
             // App card — version + release-channel state. Compact single row.
-            var appCard = MakeSettingsCard("", new Point(12, 258), new Size(LayoutMetrics.CardFullWidth, 76), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
-            lblAppInstalled = new Label
+            var hdrApp = Section("RCLONEMOUNT");
+            var appCard = MakeSettingsCard("", new Point(12, y), new Size(LayoutMetrics.CardFullWidth, S(76)), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            var checkAt = 720 - 2 * (S(140) - 140); // moves left as the two buttons widen
+            Label AppLine(string text, int top) => new()
             {
-                Text = $"Installed: RcloneMount v{AppVersion}",
-                Location = new Point(15, 14), Size = new Size(500, 22),
+                Text = text, AutoEllipsis = true, Location = new Point(15, S(top)), Size = new Size(checkAt - 20, S(22)),
                 TextAlign = ContentAlignment.MiddleLeft,
             };
-            lblAppLatest = new Label
-            {
-                Text = "Latest: (not checked)",
-                Location = new Point(15, 40), Size = new Size(500, 22),
-                TextAlign = ContentAlignment.MiddleLeft,
-                ForeColor = Theme.TextSecondary,
-            };
-            btnCheckAppUpdate = new Button { Text = "Check for Update", Location = new Point(720, 24), Size = new Size(140, 30) };
+            lblAppInstalled = AppLine($"Installed: RcloneMount v{AppVersion}", 14);
+            lblAppLatest = AppLine("Latest: (not checked)", 40);
+            lblAppLatest.ForeColor = Theme.TextSecondary;
+            btnCheckAppUpdate = At("Check for Update", checkAt, 24, 140);
             btnCheckAppUpdate.Click += async (_, _) => await CheckAppUpdateAsync(showMessages: true);
-            btnInstallAppUpdate = new Button { Text = "Install Update", Location = new Point(870, 24), Size = new Size(140, 30), Enabled = false };
+            btnInstallAppUpdate = At("Install Update", checkAt + S(150), 24, 140);
+            btnInstallAppUpdate.Enabled = false;
             btnInstallAppUpdate.Click += async (_, _) => await InstallAppUpdateAsync();
             appCard.Controls.AddRange(new Control[] { lblAppInstalled, lblAppLatest, btnCheckAppUpdate, btnInstallAppUpdate });
+            y = appCard.Bottom + S(12);
 
             // Startup card — four switches on one row with short labels; tooltips
             // carry the full explanation.
             // Title left empty — the "STARTUP & UPDATES" section header already names
             // this card, and repeating the label inside was visual noise.
-            var startupCard = MakeSettingsCard("", new Point(12, 374), new Size(LayoutMetrics.CardFullWidth, 66), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            var hdrStartup = Section("STARTUP & UPDATES");
+            var startupCard = MakeSettingsCard("", new Point(12, y), new Size(LayoutMetrics.CardFullWidth, S(66)), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             ToggleButton MakeSwitch(string text) => new() { Switch = true, Text = text, AutoSize = true, Margin = new Padding(0, 0, 18, 0) };
             chkStartWithWindows = MakeSwitch("Start with Windows");
             chkAutoCheck        = MakeSwitch("Check for updates at startup");
@@ -135,17 +163,26 @@ namespace RcloneMount
                 notificationsEnabled = chkNotifications.Checked;
                 await SaveSettingsAsync();
             };
-            var switchRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8, 16, 8, 0) };
+            // Font set so the switches measure with it before the card is on the page.
+            var switchRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(8, S(16), 8, 0), Font = Font };
             switchRow.Controls.AddRange(new Control[] { chkStartWithWindows, chkAutoCheck, chkAutoInstall, chkNotifications });
             startupCard.Controls.Add(switchRow);
+            // The switches wrap onto more lines when their labels are large.
+            startupCard.Height = Math.Max(S(66), switchRow.GetPreferredSize(new Size(inner, 0)).Height + S(16));
+            y = startupCard.Bottom + S(22);
 
             // Appearance card — three toggle buttons acting as a segmented control.
             // Title left empty — the "APPEARANCE" section header names it.
-            var appearanceCard = MakeSettingsCard("", new Point(12, 490), new Size(LayoutMetrics.CardFullWidth, 66), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
-            var lblTheme = new Label { Text = "Theme:", Location = new Point(15, 20), AutoSize = true };
-            themeRadioAuto  = new ToggleButton { Text = "System", Location = new Point(85,  16), Size = new Size(90, 32), AutoToggle = false };
-            themeRadioLight = new ToggleButton { Text = "Light",  Location = new Point(180, 16), Size = new Size(90, 32), AutoToggle = false };
-            themeRadioDark  = new ToggleButton { Text = "Dark",   Location = new Point(275, 16), Size = new Size(90, 32), AutoToggle = false };
+            var hdrAppearance = Section("APPEARANCE");
+            var appearanceCard = MakeSettingsCard("", new Point(12, y), new Size(LayoutMetrics.CardFullWidth, S(66)), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            var lblTheme = new Label { Text = "Theme:", Location = new Point(15, S(20)), AutoSize = true };
+            ToggleButton Choice(string text, int at) => new()
+            {
+                Text = text, Location = new Point(15 + S(70) + at * S(95), S(16)), Size = new Size(S(90), S(32)), AutoToggle = false,
+            };
+            themeRadioAuto  = Choice("System", 0);
+            themeRadioLight = Choice("Light", 1);
+            themeRadioDark  = Choice("Dark", 2);
             themeRadioAuto.SetCheckedSilent(true);
             appearanceCard.Controls.AddRange(new Control[] { lblTheme, themeRadioAuto, themeRadioLight, themeRadioDark });
 
@@ -171,65 +208,74 @@ namespace RcloneMount
             themeRadioLight.Click += (_, _) => PickTheme(themeRadioLight, "Light");
             themeRadioDark.Click  += (_, _) => PickTheme(themeRadioDark,  "Dark");
 
+            y = appearanceCard.Bottom + S(20);
+
             // Settings backup card.
             // All interior controls use fixed positions (Anchor default = Top+Left) so
             // the card can safely stretch with tabPrereq without dragging children with it.
-            var backupCard = MakeSettingsCard("App Backup", new Point(12, 604), new Size(LayoutMetrics.CardFullWidth, 180), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            var hdrData = Section("BACKUP & DATA");
+            var backupCard = MakeSettingsCard("App Backup", new Point(12, y), new Size(LayoutMetrics.CardFullWidth, S(180)), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            // The buttons end at the card's right edge; the folder box and the list take what is left.
+            var fieldX = 15 + S(110) + 5;
+            var defaultX = inner - S(90);
+            var changeX = defaultX - 5 - S(100);
+            var openX = inner - S(50);
+            var restoreX = openX - 5 - S(140);
 
             // Row 1 — configurable backup folder.
             var lblBackupFolder = new Label
             {
                 Text = "Backups Folder:",
-                Location = new Point(15, 34),
-                Size = new Size(110, 24),
+                Location = new Point(15, S(34)),
+                Size = new Size(S(110), S(24)),
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.TextSecondary
             };
             var txtBackupFolder = new TextBox
             {
-                Location = new Point(130, 32),
-                Size = new Size(720, 26),
+                Location = new Point(fieldX, S(32)),
+                Size = new Size(changeX - 10 - fieldX, S(26)),
                 ReadOnly = true,
                 BackColor = Theme.SurfaceBase,
                 ForeColor = Theme.TextPrimary,
                 BorderStyle = BorderStyle.FixedSingle
             };
-            var btnChangeFolder = new Button { Text = "Change...", Location = new Point(860, 30), Size = new Size(100, 30) };
-            var btnResetFolder  = new Button { Text = "Default",  Location = new Point(965, 30), Size = new Size(90, 30) };
+            var btnChangeFolder = At("Change...", changeX, 30, 100);
+            var btnResetFolder  = At("Default", defaultX, 30, 90);
 
             // Row 2 — pick one of the auto-saved snapshots.
             var lblRestoreFrom = new Label
             {
                 Text = "Recent Backups:",
-                Location = new Point(15, 74),
-                Size = new Size(110, 24),
+                Location = new Point(15, S(74)),
+                Size = new Size(S(110), S(24)),
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.TextSecondary
             };
             var cboBackups = new ThemedDropDown
             {
-                Location = new Point(130, 72),
-                Size = new Size(720, 26)
+                Location = new Point(fieldX, S(72)),
+                Size = new Size(restoreX - 10 - fieldX, S(26))
             };
-            var btnRestoreBackup = new Button { Text = "Restore Selected", Location = new Point(860, 70), Size = new Size(140, 30), Enabled = false };
-            var btnOpenBackupFolder = new Button { Text = "Open folder", Location = new Point(1005, 70), Size = new Size(50, 30) };
+            var btnRestoreBackup = At("Restore Selected", restoreX, 70, 140);
+            btnRestoreBackup.Enabled = false;
+            var btnOpenBackupFolder = At("Open", openX, 70, 50);
 
             // Row 3 — restore from an arbitrary file (first-run migration path), and a
             // manual "backup now" that snapshots regardless of whether anything changed.
-            var btnRestoreFromFile = new Button { Text = "Restore from File...", Location = new Point(130, 110), Size = new Size(180, 30) };
-            var btnBackupNow       = new Button { Text = "Backup Now",           Location = new Point(320, 110), Size = new Size(140, 30) };
+            var btnRestoreFromFile = At("Restore from File...", fieldX, 110, 180);
+            var btnBackupNow       = At("Backup Now", fieldX + S(180) + 10, 110, 140);
 
             var lblBackupCount = new Label
             {
                 Text = "",
-                Location = new Point(15, 148),
-                Size = new Size(1040, 20),
+                Location = new Point(15, S(148)),
+                Size = new Size(inner - 15, S(20)),
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.TextTertiary
             };
 
             cboBackups.SelectedIndexChanged += (_, _) => btnRestoreBackup.Enabled = cboBackups.SelectedIndex >= 0;
-            btnOpenBackupFolder.Text = "Open";
             btnOpenBackupFolder.Click += (_, _) =>
             {
                 try
@@ -262,12 +308,13 @@ namespace RcloneMount
             backupsFolderTextbox = txtBackupFolder;
 
             // Transfer totals card — persisted lifetime counters, restart-proof.
-            var totalsCard = MakeSettingsCard("Transfer totals", new Point(12, 796), new Size(LayoutMetrics.CardFullWidth, 110), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
+            y = backupCard.Bottom + S(12);
+            var totalsCard = MakeSettingsCard("Transfer totals", new Point(12, y), new Size(LayoutMetrics.CardFullWidth, S(110)), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             var totalsBig = new Label
             {
                 Text = "↓ 0 B   ·   ↑ 0 B   ·   Total 0 B",
-                Location = new Point(15, 34),
-                Size = new Size(700, 26),
+                Location = new Point(15, S(34)),
+                Size = new Size(700, S(26)),
                 Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.TextPrimary
@@ -275,12 +322,12 @@ namespace RcloneMount
             var totalsSince = new Label
             {
                 Text = "",
-                Location = new Point(15, 66),
-                Size = new Size(700, 20),
+                Location = new Point(15, S(66)),
+                Size = new Size(700, S(20)),
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Theme.TextTertiary
             };
-            var btnResetTotals = new Button { Text = "Reset", Location = new Point(965, 34), Size = new Size(90, 30) };
+            var btnResetTotals = At("Reset", inner - S(90), 34, 90);
             btnResetTotals.Click += async (_, _) => await ResetLifetimeTotalsAsync();
             totalsCard.Controls.Add(totalsBig);
             totalsCard.Controls.Add(totalsSince);

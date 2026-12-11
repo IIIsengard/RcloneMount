@@ -353,6 +353,73 @@ public class AddMountFormTests
             { ListTimeout = TimeSpan.FromMilliseconds(300) }.ListFoldersAsync("gd", "", Array.Empty<string>(), default));
     }
 
+    // A team drive or a root folder changes what "gd:" is: the list must open the same one the drive does.
+    [Fact]
+    public async Task ListFolders_PassesTheBackendsFlags_NotTheMountOnes()
+    {
+        var exe = FakeRclone(Listing, "");
+        var flags = RcloneMountService.SplitFlags(
+            "--drive-team-drive 0AB --vfs-cache-mode full --drive-shared-with-me --drive-root-folder-id=xyz " +
+            "--dir-cache-time 1h --gcs-bucket-policy-only --sftp-user me");
+
+        await new RcloneConfigService(exe).ListFoldersAsync("gd", "", flags, default,
+            new[] { "drive", "google cloud storage", "" });
+
+        Assert.Contains("--no-mimetype --drive-team-drive 0AB --drive-shared-with-me --drive-root-folder-id=xyz --gcs-bucket-policy-only\r\n",
+            Calls(exe));
+    }
+
+    // rclone is gone, but something a password command started still holds its pipes.
+    [Fact]
+    public async Task ListFolders_GivesUp_WhenAChildKeepsThePipesOpen()
+    {
+        var dir = Directory.CreateTempSubdirectory("rm-held-pipes-").FullName;
+        var exe = Path.Combine(dir, "rclone.cmd");
+        File.WriteAllText(exe, "@echo off\r\necho []\r\nstart /b ping -n 12 127.0.0.1\r\n");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<TimeoutException>(() => new RcloneConfigService(exe)
+            { ListTimeout = TimeSpan.FromSeconds(1) }.ListFoldersAsync("gd", "", Array.Empty<string>(), default));
+
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(8), clock.Elapsed.ToString());
+    }
+
+    // ---- where the panel opens ----
+
+    [Theory]
+    [InlineData(100, 100, 1000, 600, 660, 100, 440, 600)]  // inside the screen: the owner's right edge
+    [InlineData(1500, 100, 1000, 600, 1480, 100, 440, 600)] // hangs off the right
+    [InlineData(100, 700, 1000, 600, 660, 440, 440, 600)]   // under the taskbar
+    [InlineData(-900, -50, 1000, 1200, 0, 0, 440, 1040)]    // off the left and the top, taller than the screen
+    public void ThePanel_StaysInsideTheWorkingArea(int x, int y, int width, int height, int atX, int atY, int w, int h) =>
+        Assert.Equal(new Rectangle(atX, atY, w, h),
+            AddMountForm.DockBounds(new Rectangle(x, y, width, height), 440, new Rectangle(0, 0, 1920, 1040)));
+
+    // A theme switch while the panel is open leaves the primary button's ring visible on its own fill.
+    [Fact]
+    public void ThePrimaryButtonsFocusRing_StandsOut_AfterALiveThemeSwitch() => Sta(() =>
+    {
+        var before = Theme.Mode;
+        Theme.SetMode(ThemeMode.Light);
+        try
+        {
+            var main = Shell();
+            using var form = new AddMountForm(Remotes);
+            form.Show(main);
+            Call(main, "LiveSwitchTheme", ThemeMode.Dark);
+            var ok = Field<Button>(form, "btnOk");
+            ok.Focus();
+            // The colour map can miss a fill: the ring must not be chosen by it.
+            ok.BackColor = Color.Black;
+
+            using var picture = new Bitmap(ok.Width, ok.Height);
+            ok.DrawToBitmap(picture, new Rectangle(Point.Empty, ok.Size));
+
+            Assert.Equal(Theme.TextOnAccent.ToArgb(), picture.GetPixel(ok.Width / 2, 2).ToArgb());
+        }
+        finally { Theme.SetMode(before); }
+    });
+
     // ---- folder picker ----
 
     private static string Status(RemoteFolderDialog dialog) => Field<Label>(dialog, "lblStatus").Text;
@@ -403,7 +470,8 @@ public class AddMountFormTests
 
     [Theory]
     [InlineData("", "docs", "docs")]
-    [InlineData("/", "srv", "/srv")] // sftp: an absolute path stays absolute
+    [InlineData("/", "srv", "srv")] // the mount drops a leading "/", so the picker does too
+    [InlineData("/home", "me", "home/me")]
     public void Picker_UseThisFolder_TakesTheSelectedOne(string start, string selected, string expected) => Sta(() =>
     {
         using var dialog = new RemoteFolderDialog("nas", start,

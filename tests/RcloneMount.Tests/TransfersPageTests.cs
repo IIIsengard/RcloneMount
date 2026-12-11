@@ -261,13 +261,64 @@ public class TransfersPageTests
         using var row = new MountActivityRow();
         Button Copy() => All<Button>(row).Single(b => b.Text == "Keep a copy on this PC…");
 
-        row.Bind(new TransferInfo { FileName = "d/a.mp4", RemoteName = "r", DriveLetter = "G:" });
+        row.Bind(new TransferInfo { FileName = "d/a.mp4", RemoteName = "r", DriveLetter = "G:", IsUpload = false });
         Assert.Equal("G: is reading a.mp4", row.Title);
         Assert.True(Copy().Visible);
 
         row.Bind(new TransferInfo { FileName = "a.mp4", RemoteName = "r", DriveLetter = "G:", IsUpload = true });
         Assert.Equal("G: is uploading a.mp4", row.Title);
         Assert.False(Copy().Visible);
+
+        row.Bind(new TransferInfo { FileName = "a.mp4", RemoteName = "r", DriveLetter = "G:" });
+        Assert.Equal("G: is transferring a.mp4", row.Title);
+        Assert.False(Copy().Visible);
+    });
+
+    // rclone tags no group for a mount: srcFs and dstFs, as core/stats gives them, say the direction.
+    [Theory]
+    [InlineData(@"{""srcFs"":""gd:""}", false)]                       // a read through the VFS
+    [InlineData(@"{""dstFs"":""gd:docs""}", true)]                    // a streamed upload, cache off
+    [InlineData(@"{""srcFs"":"":local{a1B2c}://?/C:/cache/vfs/gd"",""dstFs"":""gd:""}", true)]  // write-back
+    [InlineData(@"{""srcFs"":""gd:"",""dstFs"":"":local{a1B2c}://?/C:/cache/vfs/gd""}", false)] // into the cache
+    [InlineData(@"{""srcFs"":""gd:"",""dstFs"":""gd:""}", null)]
+    [InlineData(@"{}", null)]                                          // an rclone too old to say
+    [InlineData(@"{""group"":""global_stats""}", null)]
+    public void MountTransfers_TakeTheirDirectionFromTheFileSystems(string json, bool? upload)
+    {
+        using var item = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(upload, RcloneStatsPoller.IsUpload(item.RootElement));
+    }
+
+    // Cancel goes away when a run ends. Focus must move to a button of that card that is still there.
+    [Theory]
+    [InlineData(JobRunState.Failed)]
+    [InlineData(JobRunState.Cancelled)]
+    [InlineData(JobRunState.Completed)]
+    public void AFinishedRun_KeepsTheFocusOnItsOwnCard(JobRunState end) => Sta(() =>
+    {
+        using var window = new Form
+        {
+            StartPosition = FormStartPosition.Manual, Location = new Point(-3000, 100), ShowInTaskbar = false, Width = 900, Height = 600,
+        };
+        var spec = new JobSpec { SourceRemote = "r", DestRemote = "r" };
+        var run = new JobRun { Spec = spec, State = JobRunState.Running };
+        using var first = new QueueRow { Width = 800 };
+        using var second = new QueueRow { Width = 800, Top = 200 };
+        window.Controls.Add(first);
+        window.Controls.Add(second);
+        first.Bind(run);
+        second.Bind(new JobRun { Spec = spec, State = JobRunState.Queued });
+        window.Show();
+        var stop = All<Button>(first).Single(b => b.Text == "Stop");
+        stop.Focus();
+        Assert.True(stop.Focused);
+
+        run.State = end;
+        run.FinishedUtc = DateTime.UtcNow;
+        first.Bind(run);
+
+        var focused = Assert.Single(All<Button>(first).Concat(All<Button>(second)), b => b.Focused);
+        Assert.True(focused.Visible && All<Button>(first).Contains(focused), $"focus is on '{focused.Text}', visible {focused.Visible}");
     });
 
     [Fact]
