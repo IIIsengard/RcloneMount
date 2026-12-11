@@ -319,6 +319,14 @@ namespace RcloneMount.UI
 
         private static string RemoteItem(RcloneRemote r) => $"{r.Name} ({ProviderVisuals.FriendlyType(r.Type)})";
 
+        // "Keep a copy on this PC": a real copy into a local folder, not the usual dry run to another account.
+        internal void CopyToThisPc(string folder)
+        {
+            cbDestRemote.SelectedIndex = LocalRemoteIndex;
+            txtDestPath.Text = folder;
+            chkDryRun.Checked = false;
+        }
+
         // The app renamed a remote while this window is open: the selections stay, their name changes.
         internal void RenameRemote(string oldName, string newName)
         {

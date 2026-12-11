@@ -171,12 +171,19 @@ namespace RcloneMount.Services
         private static readonly Regex SecretJsonRegex = new(
             @"(""[A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*""\s*:\s*"")(?:\\.|[^""\\])+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // The password in https://user:pass@host.
+        private static readonly Regex UrlPasswordRegex = new(
+            @"(\b[a-z][a-z0-9+.-]*://[^/\s:@""]+:)[^/\s""]+(?=@)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         // Logs written before v1.1 could hold failed-command args with secrets in them.
         // Also what the app shows of rclone's own words.
-        internal static string RedactLogLine(string line) =>
-            SecretKeyValueRegex.Replace(SecretJsonRegex.Replace(RedactSensitiveFlags(line), "$1[REDACTED]"),
-                m => $"{m.Groups[1].Value}[REDACTED]");
+        internal static string RedactLogLine(string line)
+        {
+            line = SecretJsonRegex.Replace(line, "$1[REDACTED]");
+            line = UrlPasswordRegex.Replace(line, "$1[REDACTED]");
+            return SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]");
+        }
 
         private static async Task CopyRedactedLogIfExistsAsync(ZipArchive zip, string sourcePath, string entryName)
         {

@@ -25,6 +25,7 @@ namespace RcloneMount.UI
         public const string Close = "";
         public const string Search = "";
         public const string Terminal = "";
+        public const string Failed = "\uEA39";
         public const string Config = "";
 
         // Fluent Icons ships with Windows 11; Windows 10 has MDL2 Assets.

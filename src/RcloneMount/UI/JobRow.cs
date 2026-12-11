@@ -21,6 +21,8 @@ namespace RcloneMount.UI
         private readonly Label lblName;
         private readonly Label lblRoute;
         private readonly Label lblLast;
+        private readonly Label lblFailed; // the icon beside a failed run
+        private bool lastRunFailed;
         private readonly FlowLayoutPanel actions;
         private readonly Button btnRun;
         private readonly Button btnEdit;
@@ -36,7 +38,8 @@ namespace RcloneMount.UI
             {
                 UseMnemonic = false,
                 Location = new Point(12, 6),
-                AutoSize = true,
+                AutoSize = false,
+                AutoEllipsis = true, // ends before the last-run text
                 Font = new Font(Font.FontFamily, Font.Size, FontStyle.Bold),
                 ForeColor = Theme.TextPrimary,
                 Text = "",
@@ -45,7 +48,8 @@ namespace RcloneMount.UI
             {
                 UseMnemonic = false,
                 Location = new Point(12, 24),
-                AutoSize = true,
+                AutoSize = false,
+                AutoEllipsis = true,
                 Font = new Font(FontFamily.GenericMonospace, Font.Size - 0.5f),
                 ForeColor = Theme.TextSecondary,
                 Text = "",
@@ -56,6 +60,16 @@ namespace RcloneMount.UI
                 AutoSize = true,
                 ForeColor = Theme.TextTertiary,
                 Text = "",
+            };
+
+            lblFailed = new Label
+            {
+                Text = Glyphs.Failed,
+                Font = Glyphs.Font(9f),
+                AutoSize = true,
+                ForeColor = Theme.Critical,
+                AccessibleName = "Failed",
+                Visible = false,
             };
 
             actions = new FlowLayoutPanel
@@ -80,6 +94,7 @@ namespace RcloneMount.UI
 
             Controls.Add(lblName);
             Controls.Add(lblRoute);
+            Controls.Add(lblFailed);
             Controls.Add(lblLast);
             Controls.Add(actions);
             RoundedButtons.Apply(this);
@@ -104,6 +119,10 @@ namespace RcloneMount.UI
                 lblLast.Text = "never run";
             }
             lblLast.Text += NextRunLabel(job);
+            lastRunFailed = job.LastRunUtc is not null && job.DeletedRemote() is null
+                && job.LastResultKind?.StartsWith("Failed", StringComparison.Ordinal) == true;
+            lblFailed.Visible = lastRunFailed;
+            lblLast.ForeColor = lastRunFailed ? Theme.Critical : Theme.TextTertiary;
             // A stopped job says why, in the route line: it is wide enough and always visible.
             lblRoute.ForeColor = Theme.TextSecondary;
             if (job.DeletedRemote() is { } deleted)
@@ -132,7 +151,11 @@ namespace RcloneMount.UI
             actions.Location = new Point(Width - actions.PreferredSize.Width - 10,
                                          (Height - actions.PreferredSize.Height) / 2);
             // Push the last-run label leftwards if actions grew wider than expected.
-            lblLast.Location = new Point(Math.Max(260, actions.Left - lblLast.Width - 16), 24);
+            lblLast.Location = new Point(Math.Max(260, actions.Left - lblLast.PreferredWidth - 16), 6);
+            lblFailed.Location = new Point(lblLast.Left - lblFailed.PreferredWidth, 6);
+            var nameEnd = lastRunFailed ? lblFailed.Left : lblLast.Text.Length > 0 ? lblLast.Left : actions.Left;
+            lblName.Size = new Size(Math.Max(60, nameEnd - lblName.Left - 8), lblName.PreferredHeight);
+            lblRoute.Size = new Size(Math.Max(60, actions.Left - lblRoute.Left - 8), lblRoute.PreferredHeight);
         }
 
         private static Button MakeMiniButton(string text)

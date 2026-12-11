@@ -28,6 +28,8 @@ namespace RcloneMount.Models
 
         public JobSpec Spec { get; internal set; } = new(); // replaced only when a remote is renamed
 
+        public bool Scheduled { get; init; } // started by its schedule, not by hand
+
         // The saved job this run came from was deleted: it must not be retried.
         public bool JobDeleted { get; internal set; }
 
@@ -42,6 +44,7 @@ namespace RcloneMount.Models
         // read the same.
         public string? Outcome { get; set; }
         public string? LastError { get; set; }
+        public string? ErrorDetail { get; set; } // the end of rclone's output, for the Details window
 
         // Latest progress snapshot pushed by RcloneJobService. Null until the
         // run flips to Running. UI reads this per redraw.

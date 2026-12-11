@@ -47,7 +47,6 @@ namespace RcloneMount
         private ListBox? historyList;
         private Label? historyEmpty;
         private Label? historyHeader;
-        private Label? activeHeader;
         private FlowLayoutPanel? jobsFlow;
         private Label? jobsEmpty;
         private Label? jobsHeaderLabel;

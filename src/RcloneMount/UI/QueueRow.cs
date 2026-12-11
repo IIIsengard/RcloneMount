@@ -1,229 +1,67 @@
 using System;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
 
 namespace RcloneMount.UI
 {
-    // A single row on the QUEUE strip of the Transfers tab. One JobRun per
-    // row; state chip on the left, name + route above, live progress /
-    // outcome below, Cancel / Retry / Remove on the right depending on
-    // state. Same visual pattern as JobRow — non-owner-drawn, small.
-    public sealed class QueueRow : UserControl
+    // One card on the Transfers page: icon tile · title over route and status (and a progress bar) · buttons.
+    // QueueRow is a job run, MountActivityRow a file moving through a drive.
+    public abstract class TransferCard : UserControl
     {
-        private const int RowHeight = 56;
+        private const int Edge = 12;
 
-        public JobRun Run { get; private set; } = new();
-
-        public event EventHandler? CancelRequested;
-        public event EventHandler? RetryRequested;
-        public event EventHandler? RemoveRequested;
-
-        private readonly Label lblState;
-        private readonly Label lblName;
-        private readonly Label lblRoute;
-        private readonly Label lblStatus;
-        private readonly ProgressBar bar;
+        private readonly Label lblTile;
+        protected readonly Label lblName;
+        protected readonly Label lblState; // the operation, as a chip
+        protected readonly Label lblRoute;
+        protected readonly Label lblStatus;
         private readonly FlowLayoutPanel actions;
-        private readonly Button btnCancel;
-        private readonly Button btnRetry;
-        private readonly Button btnRemove;
+        private double? filled; // null: no bar
+        private Rectangle bar;
 
-        public QueueRow()
+        public string Title => lblName.Text;
+
+        protected TransferCard()
         {
             DoubleBuffered = true;
-            Height = RowHeight;
+            ResizeRedraw = true;
             BackColor = Theme.SurfaceRaised;
 
-            lblState = new Label
-            {
-                Location = new Point(10, 8),
-                Size = new Size(78, 20),
-                Font = new Font(Font.FontFamily, 7.5f, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                BorderStyle = BorderStyle.FixedSingle,
-                Text = "",
-            };
-            lblName = new Label
-            {
-                UseMnemonic = false,
-                Location = new Point(96, 6),
-                AutoSize = false,
-                Size = new Size(400, 18),
-                AutoEllipsis = true,
-                Font = new Font(Font.FontFamily, Font.Size, FontStyle.Bold),
-                ForeColor = Theme.TextPrimary,
-                Text = "",
-            };
-            lblRoute = new Label
-            {
-                UseMnemonic = false,
-                Location = new Point(96, 24),
-                AutoSize = false,
-                Size = new Size(400, 16),
-                AutoEllipsis = true,
-                Font = new Font(FontFamily.GenericMonospace, Font.Size - 0.5f),
-                ForeColor = Theme.TextSecondary,
-                Text = "",
-            };
-            bar = new ProgressBar
-            {
-                Location = new Point(96, 42),
-                Size = new Size(300, 8),
-                Style = ProgressBarStyle.Continuous,
-                Minimum = 0,
-                Maximum = 1000,
-                Value = 0,
-                Visible = false,
-            };
-            lblStatus = new Label
-            {
-                UseMnemonic = false,
-                Location = new Point(400, 40),
-                AutoSize = false,
-                Size = new Size(280, 14),
-                AutoEllipsis = true,
-                ForeColor = Theme.TextTertiary,
-                Font = new Font(Font.FontFamily, 7.5f),
-                Text = "",
-            };
-
+            var small = new Font(Font.FontFamily, 8.25f);
+            lblTile = new Label { Font = Glyphs.Font(12f), TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+            lblName = Line(new Font(Font.FontFamily, 9.5f, FontStyle.Bold), Theme.TextPrimary);
+            lblState = Line(small, Theme.TextSecondary);
+            lblState.BackColor = Theme.SurfaceSunken;
+            lblState.TextAlign = ContentAlignment.MiddleCenter;
+            lblRoute = Line(small, Theme.TextSecondary);
+            lblStatus = Line(small, Theme.TextSecondary);
             actions = new FlowLayoutPanel
             {
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                FlowDirection = FlowDirection.LeftToRight,
                 AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = false,
-                Padding = new Padding(0),
                 Margin = new Padding(0),
                 BackColor = Color.Transparent,
             };
-            btnCancel = MakeMiniButton("Cancel");
-            btnRetry  = MakeMiniButton("Retry");
-            btnRemove = MakeMiniButton("Remove");
-            btnCancel.Click += (_, _) => CancelRequested?.Invoke(this, EventArgs.Empty);
-            btnRetry.Click  += (_, _) => RetryRequested?.Invoke(this, EventArgs.Empty);
-            btnRemove.Click += (_, _) => RemoveRequested?.Invoke(this, EventArgs.Empty);
-            actions.Controls.Add(btnCancel);
-            actions.Controls.Add(btnRetry);
-            actions.Controls.Add(btnRemove);
-
-            Controls.Add(lblState);
-            Controls.Add(lblName);
-            Controls.Add(lblRoute);
-            Controls.Add(bar);
-            Controls.Add(lblStatus);
-            Controls.Add(actions);
-            RoundedButtons.Apply(this);
-            Resize += (_, _) => RepositionActions();
-            RepositionActions();
+            Controls.AddRange(new Control[] { lblTile, lblName, lblState, lblRoute, lblStatus, actions });
+            Resize += (_, _) => LayoutCard();
         }
 
-        public void Bind(JobRun run)
+        private static Label Line(Font font, Color colour) =>
+            new() { UseMnemonic = false, AutoSize = false, AutoEllipsis = true, Font = font, ForeColor = colour };
+
+        protected Button AddButton(string text, Action click)
         {
-            Run = run;
-            var stateText = run.State switch
-            {
-                JobRunState.Queued    => "QUEUED",
-                JobRunState.Running   => "RUNNING",
-                JobRunState.Completed => "DONE",
-                JobRunState.Failed    => "FAILED",
-                JobRunState.Cancelled => "CANCELLED",
-                _ => "?",
-            };
-            var (chipBg, chipFg) = ChipColoursFor(run.State);
-            lblState.Text = stateText;
-            lblState.BackColor = chipBg;
-            lblState.ForeColor = chipFg;
-
-            lblName.Text = string.IsNullOrWhiteSpace(run.DisplayName) ? "(unnamed run)" : run.DisplayName;
-
-            var s = run.Spec;
-            var opWord = s.OperationVerb;
-            var srcDisplay = FormatSpec(s.SourceRemote, s.SourcePath);
-            var dstDisplay = FormatSpec(s.DestRemote, s.DestPath);
-            lblRoute.Text = $"{opWord}  {srcDisplay}  →  {dstDisplay}" + (s.DryRun ? "  · dry-run" : "");
-
-            // Progress bar + status line reflect state.
-            if (run.State == JobRunState.Running && run.Progress is { } p)
-            {
-                bar.Visible = true;
-                if (p.TotalBytes > 0)
-                {
-                    var ratio = Math.Clamp((double)p.BytesTransferred / p.TotalBytes, 0, 1);
-                    bar.Style = ProgressBarStyle.Continuous;
-                    bar.Value = (int)Math.Round(ratio * bar.Maximum);
-                }
-                else
-                {
-                    bar.Style = ProgressBarStyle.Marquee;
-                }
-                var etaStr = p.EtaSeconds is { } eta && double.IsFinite(eta) && eta > 0 ? FormatDuration(eta) : "—";
-                lblStatus.Text =
-                    $"{FormatBytes(p.BytesTransferred)}"
-                    + (p.TotalBytes > 0 ? $" / {FormatBytes(p.TotalBytes)}" : "")
-                    + $"  ↕ {FormatRate(p.SpeedBytesPerSecond)}"
-                    + $"  ETA {etaStr}"
-                    + (p.Errors > 0 ? $"  ✕ {p.Errors}" : "");
-                lblStatus.ForeColor = Theme.TextSecondary;
-            }
-            else if (run.State == JobRunState.Queued)
-            {
-                bar.Visible = false;
-                lblStatus.Text = "Waiting to start";
-                lblStatus.ForeColor = Theme.TextTertiary;
-            }
-            else
-            {
-                bar.Visible = false;
-                var outcome = run.Outcome ?? "";
-                var err = run.LastError;
-                lblStatus.Text = string.IsNullOrEmpty(err) ? outcome : $"{outcome} — {err}";
-                lblStatus.ForeColor = run.State == JobRunState.Failed ? Theme.Critical : Theme.TextTertiary;
-            }
-
-            // Action visibility per state.
-            btnCancel.Visible = run.State is JobRunState.Queued or JobRunState.Running;
-            btnRetry.Visible  = run.State is JobRunState.Failed or JobRunState.Cancelled && !run.JobDeleted;
-            btnRemove.Visible = run.IsTerminal;
-
-            RepositionActions();
-        }
-
-        private void RepositionActions()
-        {
-            actions.PerformLayout();
-            actions.Location = new Point(Width - actions.PreferredSize.Width - 10,
-                                         (Height - actions.PreferredSize.Height) / 2);
-            // Nudge the name / route / progress widths so they don't overrun the buttons.
-            var maxLeftWidth = Math.Max(120, actions.Left - 96 - 8);
-            lblName.Size = new Size(maxLeftWidth, lblName.Height);
-            lblRoute.Size = new Size(maxLeftWidth, lblRoute.Height);
-            var barWidth = Math.Max(80, (int)(maxLeftWidth * 0.65));
-            bar.Size = new Size(barWidth, bar.Height);
-            lblStatus.Location = new Point(bar.Right + 8, 40);
-            lblStatus.Size = new Size(Math.Max(60, actions.Left - lblStatus.Left - 8), lblStatus.Height);
-        }
-
-        private static (Color bg, Color fg) ChipColoursFor(JobRunState state) => state switch
-        {
-            JobRunState.Queued    => (Theme.SurfaceSunken, Theme.TextSecondary),
-            JobRunState.Running   => (Theme.AccentTint, Theme.Accent),
-            JobRunState.Completed => (Theme.SurfaceSunken, Theme.TextSecondary),
-            JobRunState.Failed    => (Theme.CriticalTint, Theme.Critical),
-            JobRunState.Cancelled => (Theme.SurfaceSunken, Theme.TextTertiary),
-            _ => (Theme.SurfaceSunken, Theme.TextTertiary),
-        };
-
-        private static Button MakeMiniButton(string text)
-        {
-            var b = new Button
+            var b = new NavButton
             {
                 Text = text,
-                AutoSize = false,
-                Size = new Size(64, 26),
-                Margin = new Padding(0, 0, 6, 0),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(8, 1, 8, 1),
+                Margin = new Padding(6, 0, 0, 0),
                 FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false,
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.5f),
@@ -232,16 +70,93 @@ namespace RcloneMount.UI
                 ForeColor = Theme.TextPrimary,
             };
             b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
-            b.FlatAppearance.BorderSize = 1;
             b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
             b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
+            b.Click += (_, _) => click();
+            actions.Controls.Add(b);
             return b;
         }
 
-        private static string FormatSpec(string remote, string path)
+        protected void SetTile(string glyph, Color tint, Color mark)
         {
-            var p = path ?? "";
-            return string.IsNullOrEmpty(remote) ? p : $"{remote}:{p.TrimStart('/')}";
+            lblTile.Text = glyph;
+            lblTile.BackColor = tint;
+            lblTile.ForeColor = mark;
+        }
+
+        // A null total means no bar; zero is a transfer whose size is not known yet (an empty track).
+        protected void SetProgress(long done, long? total)
+        {
+            filled = total is not { } all ? null : all > 0 ? Math.Clamp((double)done / all, 0, 1) : 0;
+            Invalidate();
+        }
+
+        // Heights follow the font line heights, so nothing clips when text is scaled.
+        protected void LayoutCard()
+        {
+            static int LineHeight(Control c) => TextRenderer.MeasureText("Ag", c.Font).Height;
+            var title = LineHeight(lblName);
+            var line = LineHeight(lblRoute) + 2;
+            var tile = title + line;
+            lblTile.SetBounds(Edge, Edge, tile, tile);
+
+            actions.PerformLayout();
+            var buttons = actions.PreferredSize;
+            actions.Location = new Point(Width - buttons.Width - Edge, Edge);
+            var x = lblTile.Right + Edge;
+            var width = Math.Max(120, actions.Left - x - Edge);
+
+            var y = Edge - 2;
+            lblName.SetBounds(x, y, width, title);
+            y += title + 2;
+            var chip = lblState.Text.Length == 0 ? 0 : TextRenderer.MeasureText(lblState.Text, lblState.Font).Width + 8;
+            lblState.SetBounds(x, y, chip, line);
+            var after = chip == 0 ? 0 : chip + 8;
+            lblRoute.SetBounds(x + after, y, width - after, line);
+            y += line + 2;
+            bar = filled is null ? Rectangle.Empty : new Rectangle(x, y + 2, width, 5);
+            if (filled is not null) y += 11;
+            var status = lblStatus.Text.Length == 0 ? 0 : line;
+            lblStatus.SetBounds(x, y, width, status);
+            Height = Math.Max(y + status, Math.Max(lblTile.Bottom, actions.Top + buttons.Height)) + Edge - 2;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(Theme.BorderSubtle);
+            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+            if (filled is not { } part) return;
+            using var track = new SolidBrush(Theme.BorderEmphasis);
+            e.Graphics.FillRectangle(track, bar);
+            using var done = new SolidBrush(Theme.Accent);
+            e.Graphics.FillRectangle(done, bar with { Width = (int)Math.Round(bar.Width * part) });
+        }
+
+        // rclone's own error text: secrets out, one line, and short enough to read.
+        internal static string SafeError(string? text, int max = 200)
+        {
+            var line = DiagnosticBundle.RedactLogLine(string.Join(' ',
+                (text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)));
+            return line.Length <= max ? line : line[..max] + "…";
+        }
+
+        internal static string Ago(DateTime utc)
+        {
+            var ts = DateTime.UtcNow - utc;
+            if (ts.TotalSeconds < 60) return "just now";
+            if (ts.TotalMinutes < 60) return $"{(int)ts.TotalMinutes} min ago";
+            return ts.TotalHours < 24 ? $"{(int)ts.TotalHours} h ago" : $"{(int)ts.TotalDays} d ago";
+        }
+
+        protected static string Moving(long done, long total, double bytesPerSecond) =>
+            FormatBytes(done) + (total > 0 ? $" of {FormatBytes(total)}" : "") + $"  ·  {FormatBytes((long)Math.Max(0, bytesPerSecond))}/s";
+
+        protected static string TimeLeft(double? eta)
+        {
+            if (eta is not { } s || !double.IsFinite(s) || s <= 0) return "";
+            var left = s < 60 ? $"{(int)s} s" : s < 3600 ? $"{(int)(s / 60)} min" : $"{(int)(s / 3600)} h {(int)(s % 3600 / 60)} min";
+            return $"  ·  about {left} left";
         }
 
         private static string FormatBytes(long bytes)
@@ -253,16 +168,94 @@ namespace RcloneMount.UI
             while (v >= 1024 && i < u.Length - 1) { v /= 1024; i++; }
             return v >= 100 ? $"{v:F0} {u[i]}" : $"{v:F1} {u[i]}";
         }
+    }
 
-        private static string FormatRate(double bytesPerSecond) => FormatBytes((long)Math.Max(0, bytesPerSecond)) + "/s";
+    // A job run: waiting, running or ended. The title says the state in words; the tile colour repeats it.
+    public sealed class QueueRow : TransferCard
+    {
+        public JobRun Run { get; private set; } = new();
 
-        private static string FormatDuration(double seconds)
+        public event EventHandler? CancelRequested;
+        public event EventHandler? RetryRequested;
+        public event EventHandler? RemoveRequested;
+        public event EventHandler? DetailsRequested;
+
+        private readonly Button btnCancel;
+        private readonly Button btnRetry;
+        private readonly Button btnDetails;
+        private readonly Button btnRemove;
+
+        public QueueRow()
         {
-            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0) return "—";
-            var s = (int)seconds;
-            if (s < 60) return $"{s}s";
-            if (s < 3600) return $"{s / 60}m {s % 60}s";
-            return $"{s / 3600}h {(s % 3600) / 60}m";
+            btnCancel  = AddButton("Cancel",  () => CancelRequested?.Invoke(this, EventArgs.Empty));
+            btnRetry   = AddButton("Retry",   () => RetryRequested?.Invoke(this, EventArgs.Empty));
+            btnDetails = AddButton("Details", () => DetailsRequested?.Invoke(this, EventArgs.Empty));
+            btnRemove  = AddButton("Remove",  () => RemoveRequested?.Invoke(this, EventArgs.Empty));
         }
+
+        // waitingFor: the run a queued one starts after.
+        public void Bind(JobRun run, string? waitingFor = null)
+        {
+            Run = run;
+            var name = string.IsNullOrWhiteSpace(run.DisplayName) ? "(unnamed run)" : run.DisplayName;
+            var when = run.FinishedUtc is { } done ? " " + Ago(done) : "";
+            lblName.Text = name + " · " + run.State switch
+            {
+                JobRunState.Queued => "waiting",
+                JobRunState.Running => (run.StartedUtc is { } started ? "started " + Ago(started) : "running")
+                    + (run.Scheduled ? " by its schedule" : ""),
+                JobRunState.Completed => "finished" + when,
+                JobRunState.Failed => "failed" + when,
+                _ => "cancelled" + when,
+            };
+            switch (run.State)
+            {
+                case JobRunState.Failed: SetTile(Glyphs.Failed, Theme.CriticalTint, Theme.Critical); break;
+                case JobRunState.Running: SetTile(Glyphs.Transfers, Theme.AccentTint, Theme.Accent); break;
+                case JobRunState.Queued: SetTile(Glyphs.Jobs, Theme.IdleTint, Theme.Idle); break;
+                default: SetTile(Glyphs.Transfers, Theme.IdleTint, Theme.Idle); break;
+            }
+
+            var s = run.Spec;
+            lblState.Text = s.Operation.ToString();
+            lblRoute.Text = $"{Place(s.SourceRemote, s.SourcePath)}  →  {Place(s.DestRemote, s.DestPath)}"
+                + (s.DryRun ? "  · dry-run" : "");
+
+            var p = run.State == JobRunState.Running ? run.Progress : null;
+            SetProgress(p?.BytesTransferred ?? 0, p?.TotalBytes);
+            lblStatus.Text = run.State switch
+            {
+                JobRunState.Queued => waitingFor is null ? "Waiting to start"
+                    : $"Starts when {waitingFor} finishes. One job runs at a time.",
+                JobRunState.Running when p is null => "Starting…",
+                JobRunState.Running => Moving(p!.BytesTransferred, p.TotalBytes, p.SpeedBytesPerSecond)
+                    + (p.TotalTransfers > 0 ? $"  ·  {p.TransfersDone:N0} of {p.TotalTransfers:N0} files" : "")
+                    + TimeLeft(p.EtaSeconds)
+                    + (p.Errors > 0 ? $"  ·  {p.Errors} errors" : ""),
+                _ => SafeError(string.Join(" — ", new[] { run.Outcome, run.LastError }.Where(t => !string.IsNullOrEmpty(t)))),
+            };
+            lblStatus.ForeColor = run.State == JobRunState.Failed ? Theme.Critical : Theme.TextSecondary;
+
+            btnCancel.Text = run.State == JobRunState.Running ? "Stop" : "Cancel";
+            btnCancel.Visible = run.State is JobRunState.Queued or JobRunState.Running;
+            btnRetry.Visible = run.State is JobRunState.Failed or JobRunState.Cancelled && !run.JobDeleted;
+            btnDetails.Visible = run.State == JobRunState.Failed;
+            btnRemove.Visible = run.IsTerminal;
+            foreach (var b in new[] { btnCancel, btnRetry, btnDetails, btnRemove })
+                b.AccessibleName = $"{b.Text} {name}";
+
+            LayoutCard();
+        }
+
+        // The whole error for the Details window, secrets removed.
+        internal static string FailureDetails(JobRun run) => string.Join(Environment.NewLine,
+            new[] { run.Outcome, run.LastError, run.ErrorDetail }
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .SelectMany(t => t!.Split('\n'))
+                .Select(l => DiagnosticBundle.RedactLogLine(l.TrimEnd('\r'))));
+
+        // Display only. An empty remote is a local path: show it alone, as typed.
+        private static string Place(string remote, string path) =>
+            string.IsNullOrEmpty(remote) ? path ?? "" : $"{remote} / {(path ?? "").TrimStart('/')}";
     }
 }
