@@ -680,15 +680,15 @@ namespace RcloneMount
                 var job = users[i];
                 if (!lines.Remove(job.Id, out var line))
                 {
-                    line = new AccountLine { Tag = job.Id, Margin = new Padding(0, 0, 0, 6), Width = settingsLine.Width };
-                    line.Click += (_, _) => ShowJobsPage();
+                    line = new AccountLine { Tag = job.Id, Margin = new Padding(0, 0, 0, 6), Width = settingsLine.Width, AccessibleDescription = "Opens the job to edit" };
+                    line.Click += (_, _) => EditJobOfLine(job.Id); // the job's own dialog, here: no trip to the Jobs page
                     jobLines.Controls.Add(line);
                 }
                 var active = runs?.Where(r => r.JobId == job.Id && r.IsActive)
                     .OrderByDescending(r => r.State == JobRunState.Running).FirstOrDefault()?.State;
                 var (state, failed) = AccountListModel.JobState(job, active);
                 line.Show(Glyphs.Calendar, string.IsNullOrWhiteSpace(job.Name) ? "(unnamed job)" : job.Name,
-                    AccountListModel.JobSummary(job, account), state, failed, chevron: true);
+                    AccountListModel.JobSummary(job, account), state, failed);
                 jobLines.Controls.SetChildIndex(line, i);
                 line.TabIndex = i;
             }
@@ -702,11 +702,9 @@ namespace RcloneMount
             jobsHeading.Visible = jobLines.Visible = users.Count > 0;
         }
 
-        private void ShowJobsPage()
+        private void EditJobOfLine(string jobId)
         {
-            if (pages is null) return; // the side bar was never built
-            ShowPage(AppPage.Jobs);
-            pages[AppPage.Jobs].Item.Focus(); // not left on the page that went away
+            if (jobs.FirstOrDefault(j => j.Id == jobId) is { } job) RunSavedJob(job);
         }
 
         // Never shown, even when the settings are opened.

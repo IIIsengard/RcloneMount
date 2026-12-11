@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Reflection;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
@@ -207,6 +208,29 @@ public class AccountsPageTests
 
         Assert.Same(line, Assert.Single(Lines(form)));
         Assert.True(line.Focused);
+    });
+
+    // The job line edits the job where the user is; it does not send them to the Jobs page.
+    [Fact]
+    public void ClickingAJobLine_OpensThatJobsDialog_AndStaysOnTheAccountsPage() => Sta(() =>
+    {
+        var form = Page(Drive(Letters[0], "work"));
+        Set(form, "jobService", new RcloneJobService("unused.exe"));
+        var job = new TransferJob { Name = "Photos", Operation = "Sync", SourceRemote = "work", DestRemote = "b2" };
+        ((List<TransferJob>)Get(form, "jobs")!).Add(job);
+        Call(form, "RefreshAccounts");
+        var before = Get(form, "currentPage");
+        var line = Assert.Single(Lines(form));
+        try
+        {
+            typeof(Control).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(line, new object[] { EventArgs.Empty });
+
+            var dialog = Assert.IsType<TransferDialog>(Assert.Single(form.OwnedForms));
+            Assert.Equal(job.Id, dialog.JobId);
+            Assert.Equal(before, Get(form, "currentPage"));
+            Assert.Equal("Opens the job to edit", line.AccessibleDescription);
+        }
+        finally { foreach (var d in form.OwnedForms) d.Dispose(); }
     });
 
     [Fact]

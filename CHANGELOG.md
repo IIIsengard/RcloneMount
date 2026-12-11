@@ -11,7 +11,8 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ### Changed
 - **Accounts page.** Each account says its state in words in the list. Its page shows its drives
-  as tiles, the jobs that use it, and its settings on request (passwords stay hidden).
+  as tiles, the jobs that use it (click one to edit it there), and its settings on request
+  (passwords stay hidden).
 - **Add a drive from a side panel.** Pick the folder with Browse, a free drive letter, what to keep
   on this PC (No, Only changes, Files you open) and whether it connects when Windows starts. The
   rclone cache settings are under Advanced.
