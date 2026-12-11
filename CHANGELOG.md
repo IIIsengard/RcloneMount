@@ -32,9 +32,7 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
-- The Transfers page no longer comes up empty when a transfer started while another page was open.
-- At large Windows text sizes, the app name, the Accounts list header, "Keep files on this PC" and the Jobs page
-  are no longer cut off. The Settings page still is.
+- At large Windows text sizes, rows and buttons on the Jobs page are no longer cut off.
 - With no services, the Mounts tab now says what to do, naming the + (Add service) button.
   The message was invisible and named a button that does not exist.
 - On a drive row, pending uploads and the transfer speed no longer draw over the free-space
