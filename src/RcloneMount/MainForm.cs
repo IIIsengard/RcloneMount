@@ -27,6 +27,7 @@ namespace RcloneMount
         private LatestRelease? latestRclone;
         private LatestRelease? latestWinFsp;
         private RcloneConfigService? configService;
+        internal RcloneConfigService? ConfigService => configService; // for the Add drive panel's folder list
         private RcloneMountService? mountService;
         private RcloneJobService? jobService;
         private JobQueueService? jobQueue;

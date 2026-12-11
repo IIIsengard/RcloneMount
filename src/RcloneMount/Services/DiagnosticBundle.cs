@@ -167,9 +167,17 @@ namespace RcloneMount.Services
             @"\b([A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*\s*=\s*)\S+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // The same secrets inside JSON ("access_token":"…") and a password inside a URL.
+        private static readonly Regex SecretJsonRegex = new(
+            @"(""[A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*""\s*:\s*"")[^""]*",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex UrlPasswordRegex = new(@"(://[^/\s:@]*:)[^/\s@]+(?=@)", RegexOptions.Compiled);
+
         // Logs written before v1.1 could hold failed-command args with secrets in them.
         internal static string RedactLogLine(string line) =>
-            SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]");
+            UrlPasswordRegex.Replace(SecretJsonRegex.Replace(
+                SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]"),
+                "$1[REDACTED]"), "$1[REDACTED]");
 
         private static async Task CopyRedactedLogIfExistsAsync(ZipArchive zip, string sourcePath, string entryName)
         {
