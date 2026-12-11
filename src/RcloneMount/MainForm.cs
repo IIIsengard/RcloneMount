@@ -42,7 +42,6 @@ namespace RcloneMount
         private DateTime lastTotalsSaveUtc;
         private static readonly TimeSpan TotalsSaveInterval = TimeSpan.FromSeconds(30);
         private string statusRightText = "";
-        private Panel? tabTransfers;
         private ListBox? historyList;
         private Label? historyEmpty;
         private Label? historyHeader;
@@ -205,7 +204,6 @@ namespace RcloneMount
             var contentHost = new Panel { Location = new Point(pageX, LayoutMetrics.TabPadding), Size = new Size(LayoutMetrics.TabHostWidth, 578), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, BackColor = Theme.SurfaceBase };
             BuildNavigation(nav, contentHost);
             Panel Page(AppPage page) => pages[page].Page;
-            tabTransfers = Page(AppPage.Transfers);
 
             BuildDrivesPage(Page(AppPage.Drives));
             BuildTransfersTab(Page(AppPage.Transfers));
@@ -359,7 +357,7 @@ namespace RcloneMount
                 MessageBox.Show(
                     $"Your settings file could not be read, so RcloneMount started with empty settings.\n\n" +
                     $"The unreadable file was kept as:\n{bad}\n\n" +
-                    "To get your mounts and jobs back, open the Settings tab and use \"Restore Selected\" to pick a backup.",
+                    "To get your drives and jobs back, open the Settings tab and use \"Restore Selected\" to pick a backup.",
                     "Settings could not be loaded", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else if (SettingsService.LoadReadError is { } err)
@@ -439,7 +437,7 @@ namespace RcloneMount
             winFspInfo = WinFspLocator.Locate();
             if (winFspInfo is null)
             {
-                lblWinFspInstalled.Text = "WinFsp NOT installed — mounts will fail.";
+                lblWinFspInstalled.Text = "WinFsp NOT installed — drives cannot connect.";
                 lblWinFspInstalled.ForeColor = Theme.Critical;
             }
             else
@@ -628,18 +626,18 @@ namespace RcloneMount
                 if (mount is null)
                 {
                     // A deleted remote's mounts leave the list before their rclone has exited: nothing to remount or report.
-                    if (e.WasIntentional) SetStatus("Unmounted a removed mount.");
+                    if (e.WasIntentional) SetStatus("Disconnected a removed drive.");
                     return;
                 }
                 var label = $"{mount.RemoteName}:{mount.RemotePath} at {mount.DriveLetter}";
                 if (e.WasIntentional)
                 {
-                    SetStatus($"Unmounted {label}.");
+                    SetStatus($"Disconnected {label}.");
                 }
                 else
                 {
-                    lblStatus.Text = $"Mount {label} exited unexpectedly (code {e.ExitCode}).";
-                    activityLog.Warn($"Mount {label} exited unexpectedly (code {e.ExitCode}).");
+                    lblStatus.Text = $"Drive {label} stopped unexpectedly (code {e.ExitCode}).";
+                    activityLog.Warn($"Drive {label} stopped unexpectedly (code {e.ExitCode}).");
                 }
 
                 // UnmountedByUser: a crash that arrives after the user's own unmount needs no remount or popup.
@@ -651,8 +649,8 @@ namespace RcloneMount
                 mount.RcloneOutput = e.RecentOutput;
                 if (mount.AutoMount)
                 {
-                    Notify("Mount dropped",
-                        $"{mount.RemoteName} → {mount.DriveLetter} exited. {MountStartError(mount) ?? "Attempting to remount..."}",
+                    Notify("Drive stopped",
+                        $"{mount.RemoteName} → {mount.DriveLetter} stopped. {MountStartError(mount) ?? "Reconnecting..."}",
                         ToolTipIcon.Warning);
                     ScheduleRetry(mount);
                     return;
@@ -663,13 +661,13 @@ namespace RcloneMount
                 // Always fire a tray balloon so the user knows even when the window is
                 // hidden. Only pop the modal log dialog when the window is actually
                 // visible — otherwise a modal on an invisible form is disorienting.
-                Notify("Mount failed",
+                Notify("Could not connect",
                     $"{label} exited unexpectedly (code {e.ExitCode}).",
                     ToolTipIcon.Error, 5000);
 
                 if (Visible && WindowState != FormWindowState.Minimized)
                 {
-                    using var box = new MountLogForm($"Mount failed (exit {e.ExitCode})", label, tail);
+                    using var box = new MountLogForm($"Drive stopped (exit {e.ExitCode})", label, tail);
                     box.ShowDialog(this);
                 }
             }));
@@ -781,7 +779,7 @@ namespace RcloneMount
         // Rebuilds the backup dropdown on the Settings tab. Called when the user opens
         // the tab; no need to keep it live-updated on every save.
         // Helpers used by the master-detail layout above.
-        private Button MakeToolbarButton(string text, bool primary)
+        private Button MakeToolbarButton(string text)
         {
             var b = new Button
             {
@@ -794,150 +792,12 @@ namespace RcloneMount
                 Cursor = Cursors.Hand
             };
             b.FlatAppearance.BorderSize = 1;
-            if (primary)
-            {
-                b.BackColor = Theme.Accent;
-                b.ForeColor = Theme.TextOnAccent;
-                b.FlatAppearance.BorderColor = Theme.Accent;
-                b.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-                b.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
-            }
-            else
-            {
-                b.BackColor = Theme.SurfaceRaised;
-                b.ForeColor = Theme.TextPrimary;
-                b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
-                b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
-                b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
-            }
+            b.BackColor = Theme.SurfaceRaised;
+            b.ForeColor = Theme.TextPrimary;
+            b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
+            b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
+            b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
             return b;
-        }
-
-        private Panel MakeCard(string title, string subtitle)
-        {
-            var card = new Panel
-            {
-                BackColor = Theme.SurfaceRaised,
-                Margin = new Padding(0, 12, 0, 0),
-                Width = 800,
-                Height = 100
-            };
-            // fake border via child border panels; keeps corners visible on all DPI
-            card.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-            };
-
-            var header = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Theme.SurfaceRaised };
-            var headerBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Theme.BorderSubtle };
-            var lblTitle = new Label
-            {
-                Text = title,
-                Location = new Point(14, 14),
-                AutoSize = true,
-                Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
-                ForeColor = Theme.TextPrimary
-            };
-            var lblSubtitle = new Label
-            {
-                Text = subtitle,
-                Location = new Point(14 + TextRenderer.MeasureText(title, new Font(Font.FontFamily, 9.5f, FontStyle.Bold)).Width + 10, 15),
-                AutoSize = true,
-                Font = new Font(Font.FontFamily, 8.25f),
-                ForeColor = Theme.TextTertiary
-            };
-            header.Controls.Add(lblTitle);
-            header.Controls.Add(lblSubtitle);
-            header.Controls.Add(headerBorder);
-
-            var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceRaised, Padding = new Padding(0, 4, 0, 4) };
-            card.Controls.Add(body);
-            card.Controls.Add(header);
-            card.Tag = body;
-            return card;
-        }
-
-        // Bolts a chevron + click-to-toggle behavior onto a card built by MakeCard. Returns a
-        // setter delegate: pass true to expand (show body), false to collapse (header only).
-        // Card starts collapsed. Rendered chevron is a small right-arrow when collapsed and
-        // down-arrow when expanded.
-        private Action<bool> MakeCollapsible(Panel card)
-        {
-            var body = (Panel)card.Tag!;
-            var header = card.Controls.OfType<Panel>().First(p => p.Dock == DockStyle.Top);
-
-            const int headerHeight = 42;
-            const int rightPadding = 14;
-            var chevron = new Label
-            {
-                Text = "▶", // ▶
-                AutoSize = false,
-                Size = new Size(20, headerHeight),
-                Font = new Font(Font.FontFamily, 8f),
-                ForeColor = Theme.TextSecondary,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand
-            };
-            void PositionChevron() =>
-                chevron.Location = new Point(header.Width - chevron.Width - rightPadding, 0);
-            header.Controls.Add(chevron);
-            PositionChevron();
-            header.Resize += (_, _) => PositionChevron();
-
-            var expanded = false;
-            var collapsedHeight = headerHeight + 2;
-            var expandedHeight  = card.Height;
-
-            int MeasureBodyContentHeight()
-            {
-                var maxBottom = 0;
-                foreach (Control c in body.Controls)
-                    if (c.Visible) maxBottom = Math.Max(maxBottom, c.Bottom);
-                return maxBottom;
-            }
-
-            void Apply(bool wantExpanded)
-            {
-                expanded = wantExpanded;
-                chevron.Text = expanded ? "▼" : "▶"; // ▼ / ▶
-                body.Visible = expanded;
-                if (expanded)
-                {
-                    // Measure the body's actual content on expand — the snapshot may be
-                    // stale if the card was rebuilt while collapsed (body is DockStyle.Fill,
-                    // so its own SizeChanged only tracks the card's height, not the content).
-                    var contentBottom = MeasureBodyContentHeight();
-                    if (contentBottom > 0)
-                        expandedHeight = headerHeight + contentBottom + body.Padding.Bottom + 4;
-                    card.Height = expandedHeight;
-                }
-                else
-                {
-                    if (body.Visible) expandedHeight = card.Height;
-                    card.Height = collapsedHeight;
-                }
-            }
-
-            // Snapshot the "natural" height whenever the body resizes while expanded — that
-            // way rebuilds with more/fewer rows still restore to the right size next expand.
-            body.SizeChanged += (_, _) =>
-            {
-                if (expanded) expandedHeight = card.Height;
-            };
-
-            void Toggle(object? _, EventArgs __) => Apply(!expanded);
-            header.Click += Toggle;
-            // Wire every header Label (title, subtitle, chevron) to toggle. The chevron is
-            // itself a Label, so we skip the explicit chevron.Click subscription to avoid
-            // firing Toggle twice per click — which caused an expand-then-collapse "flash".
-            foreach (Control c in header.Controls)
-                if (c is Label) c.Click += Toggle;
-
-            Apply(false);
-            return Apply;
         }
 
         private NavButton MakePillTab(string text, bool isActive)
@@ -1122,11 +982,15 @@ namespace RcloneMount
         {
             if (mounts.Count == 0 || mountService is null)
                 return (Theme.Idle, Theme.IdleTint);
-            var running = mounts.Count(m => mountService.IsMounted(m));
+            var running = ConnectedDrives();
             if (running == mounts.Count) return (Theme.Good, Theme.GoodTint);
             if (running == 0)          return (Theme.Idle, Theme.IdleTint);
             return (Theme.Warn, Theme.WarnTint);
         }
+
+        // A drive that stopped answering is not connected. No disk check here: the paint handler calls it.
+        private int ConnectedDrives() =>
+            mounts.Count(m => mountService!.IsMounted(m) && !detachedMountIds.Contains(m.Id));
 
         private void UpdateStatusBar()
         {
@@ -1134,11 +998,11 @@ namespace RcloneMount
 
             string leftText;
             if (mountService is null || mounts.Count == 0)
-                leftText = "No mounts configured";
+                leftText = "No drives yet";
             else
             {
-                var running = mounts.Count(m => mountService.IsMounted(m));
-                leftText = $"{running} of {mounts.Count} mount{(mounts.Count == 1 ? "" : "s")}";
+                var running = ConnectedDrives();
+                leftText = $"{running} of {mounts.Count} drive{(mounts.Count == 1 ? "" : "s")} connected";
             }
             lblStatus.Text = leftText;
             ShowSpeeds();

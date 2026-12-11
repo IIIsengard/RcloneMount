@@ -140,7 +140,7 @@ namespace RcloneMount
                     {
                         changed = true;
                         activityLog.Info($"Mount {m.RemoteName} → {m.DriveLetter} is responsive again.");
-                        Notify("Mount responsive",
+                        Notify("Drive responding again",
                             $"{m.RemoteName} → {m.DriveLetter} is back.",
                             ToolTipIcon.Info);
                     }
@@ -157,22 +157,22 @@ namespace RcloneMount
                     // useful.
                     if (MountStartError(m) is { } why)
                     {
-                        Notify("Mount detached", $"{m.RemoteName} → {m.DriveLetter} isn't responding. {why}",
+                        Notify("Drive not responding", $"{m.RemoteName} → {m.DriveLetter} isn't responding. {why}",
                             ToolTipIcon.Warning, 5000);
                     }
                     else if (m.AutoMount)
                     {
-                        Notify("Mount detached — auto-recovering",
+                        Notify("Drive not responding, reconnecting",
                             sample.UploadsPending > 0
-                                ? $"{m.RemoteName} → {m.DriveLetter} isn't responding. Remounting after its pending uploads finish…"
-                                : $"{m.RemoteName} → {m.DriveLetter} isn't responding. Killing and remounting…",
+                                ? $"{m.RemoteName} → {m.DriveLetter} isn't responding. Reconnecting after its pending uploads finish…"
+                                : $"{m.RemoteName} → {m.DriveLetter} isn't responding. Restarting it…",
                             ToolTipIcon.Warning, 5000);
                         OnMountDetached(m);
                     }
                     else
                     {
-                        Notify("Mount detached",
-                            $"{m.RemoteName} → {m.DriveLetter} isn't responding. Try Unmount + Mount to recover.",
+                        Notify("Drive not responding",
+                            $"{m.RemoteName} → {m.DriveLetter} isn't responding. Disconnect it and connect it again to recover.",
                             ToolTipIcon.Warning, 5000);
                     }
                 }
@@ -189,7 +189,7 @@ namespace RcloneMount
                     {
                         recoverDeferred[m.Id] = d with { Notified = true };
                         var n = sample.UploadsPending;
-                        Notify("Mount waiting for uploads",
+                        Notify("Drive waiting for uploads",
                             $"{m.DriveLetter} is waiting for {(n == 1 ? "1 upload" : $"{n} uploads")} to finish before it reconnects.",
                             ToolTipIcon.Warning, 5000);
                     }

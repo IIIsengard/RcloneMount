@@ -12,9 +12,9 @@ public class PowerGuardTests
     [InlineData(0, 0, null)]
     [InlineData(1, 0, "A transfer job is running.")]
     [InlineData(2, 0, "2 transfer jobs are running.")]
-    [InlineData(0, 1, "1 mount upload has not finished.")]
-    [InlineData(0, 3, "3 mount uploads have not finished.")]
-    [InlineData(1, 3, "A transfer job is running. 3 mount uploads have not finished.")]
+    [InlineData(0, 1, "1 drive upload has not finished.")]
+    [InlineData(0, 3, "3 drive uploads have not finished.")]
+    [InlineData(1, 3, "A transfer job is running. 3 drive uploads have not finished.")]
     public void BusyReason_NamesTheWork(int jobsRunning, int uploadsPending, string? expected) =>
         Assert.Equal(expected, PowerGuard.BusyReason(jobsRunning, uploadsPending));
 

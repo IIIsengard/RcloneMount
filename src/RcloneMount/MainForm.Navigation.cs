@@ -73,6 +73,12 @@ namespace RcloneMount
             };
             var brandName = new Label { Text = "RcloneMount", Location = new Point(48, 17), AutoSize = true, Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), ForeColor = Theme.TextPrimary, BackColor = Color.Transparent };
             brand.Height = Math.Max(24, 3 + brandName.PreferredHeight) + 28;
+            // At large text sizes the name needs the icon's room.
+            if (brandName.Left + brandName.PreferredWidth > LayoutMetrics.NavWidth - 2)
+            {
+                brandIcon.Visible = false;
+                brandName.Left = brandIcon.Left;
+            }
             brand.Controls.Add(brandIcon);
             brand.Controls.Add(brandName);
 

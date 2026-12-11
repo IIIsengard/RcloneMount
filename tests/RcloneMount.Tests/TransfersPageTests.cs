@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
 using RcloneMount.Models;
@@ -161,7 +162,7 @@ public class TransfersPageTests
 
         Call(form, "RefreshActiveList");
 
-        Assert.False(All<Button>(tab).Single(b => b.Text == "+ New transfer").Enabled);
+        Assert.False(All<Button>(tab).Single(b => b.Text == "New transfer").Enabled);
         Assert.Contains(word, ((Label)Get(form, "queueEmpty")!).Text);
     });
 
@@ -284,6 +285,34 @@ public class TransfersPageTests
         row.Bind(new TransferJob { LastRunUtc = DateTime.UtcNow, LastResultKind = "Success" });
         Assert.False(Mark().Visible);
         Assert.Equal(Theme.TextTertiary, Last().ForeColor);
+    });
+
+    // Cards that arrive while another page is open, as they do in the app: the list must fill its host,
+    // not keep the sliver it had when it was empty.
+    [Fact]
+    public void CardsThatArriveWhileThePageIsHidden_FillTheirHost() => Sta(() =>
+    {
+        var (form, tab, queue) = Page();
+        tab.Dock = DockStyle.Fill;
+        tab.Size = new Size(200, 100); // a page never shown has the default size: docking skips hidden ones
+        tab.Visible = false;
+        using var window = new Form
+        {
+            StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000), ShowInTaskbar = false,
+            ClientSize = new Size(1096, 580),
+        };
+        window.Controls.Add(tab);
+        window.Show();
+
+        Add(queue, "broken", JobRunState.Failed);
+        Add(queue, "running", JobRunState.Running);
+        Call(form, "RefreshActiveList");
+        tab.Visible = true;
+        Application.DoEvents();
+
+        var flow = (Control)Get(form, "queueFlow")!;
+        Assert.Equal(((Control)Get(form, "queueHost")!).Height, flow.Height);
+        Assert.True(flow.Height > 100, $"the card list is {flow.Height} px tall");
     });
 
     [Theory]

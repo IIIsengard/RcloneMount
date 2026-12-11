@@ -25,8 +25,8 @@ namespace RcloneMount.Services
             var uploads = uploadsPending switch
             {
                 0 => null,
-                1 => "1 mount upload has not finished.",
-                _ => $"{uploadsPending} mount uploads have not finished.",
+                1 => "1 drive upload has not finished.",
+                _ => $"{uploadsPending} drive uploads have not finished.",
             };
             return jobs is null ? uploads : uploads is null ? jobs : $"{jobs} {uploads}";
         }

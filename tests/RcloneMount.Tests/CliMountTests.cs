@@ -141,7 +141,7 @@ public class CliMountTests
         await Invoke<Task>(rig.Form, "AutoMountOnStartupAsync"); // runs again after an rclone update
 
         Assert.Empty(retries);
-        Assert.DoesNotContain(rig.Logged, e => e.Message.StartsWith("Auto-mounting"));
+        Assert.DoesNotContain(rig.Logged, e => e.Message.StartsWith("Connecting"));
 
         await Invoke<Task>(rig.Form, "MountFromTrayAsync", rig.Mount!); // fails: no rclone.exe
         await rig.Form.KickAutoRemountsAsync("network up");
@@ -198,7 +198,7 @@ public class CliMountTests
     // A deleted remote's mounts leave the list first: one whose rclone dies while it waits has nothing to report.
     [Theory]
     [InlineData(false, "")]
-    [InlineData(true, "Unmounted a removed mount.")]
+    [InlineData(true, "Disconnected a removed drive.")]
     public void Exit_OfARemovedMount_NamesNoMountId(bool intentional, string status) => WithUiThread(
         new Mount { RemoteName = "r", DriveLetter = "C:" },
         (form, rig, pump) =>
@@ -257,7 +257,7 @@ public class CliMountTests
     }
 
     private static string NotInConfig(string name) =>
-        $"Remote \"{name}\" is not in rclone's configuration. Edit this mount and pick a remote.";
+        $"Account \"{name}\" is not in rclone's configuration. Edit this drive and pick an account.";
 
     // A mount whose remote the list lacks is started by nothing, and keeps its name: a similar name does
     // not count. StartMountAsync is what the remount after a rename calls.

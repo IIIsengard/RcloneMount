@@ -35,14 +35,12 @@ namespace RcloneMount.UI
             FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
         }
 
+        // What the icon, the text and the room around them need.
+        public int FitWidth => (glyph.Length == 0 ? 0 : IconSize().Width + IconGap)
+            + TextRenderer.MeasureText(Text, Font, Size.Empty, Measured).Width + 2 * Edge;
+
         // Sizes the button to its icon and text.
-        public void Fit()
-        {
-            var icon = glyph.Length == 0 ? 0 : IconSize().Width + IconGap;
-            var line = TextRenderer.MeasureText("Ag", Font).Height;
-            Size = new Size(icon + TextRenderer.MeasureText(Text, Font, Size.Empty, Measured).Width + 2 * Edge,
-                Math.Max(28, line + 12));
-        }
+        public void Fit() => Size = new Size(FitWidth, Math.Max(28, TextRenderer.MeasureText("Ag", Font).Height + 12));
 
         private Size IconSize()
         {

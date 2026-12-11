@@ -58,6 +58,9 @@ namespace RcloneMount
             };
             btnAddJob.FlatAppearance.BorderColor = Theme.BorderEmphasis;
             btnAddJob.FlatAppearance.BorderSize = 1;
+            btnAddJob.Size = new Size(Math.Max(90, TextRenderer.MeasureText(btnAddJob.Text, btnAddJob.Font).Width + 20),
+                Math.Max(26, btnAddJob.Font.Height + 10));
+            grid.RowStyles[0].Height = Math.Max(32, btnAddJob.Height + 6);
             btnAddJob.Click += (_, _) => OpenNewJobDialog();
             jobsHeaderPanel.Controls.Add(jobsHeaderLabel);
             jobsHeaderPanel.Controls.Add(btnAddJob);
@@ -69,7 +72,7 @@ namespace RcloneMount
             var jobsHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, BorderStyle = BorderStyle.FixedSingle };
             jobsEmpty = new Label
             {
-                Text = "No saved jobs yet. Right-click a mount to build one and hit Save, or use \"+ New job\" above.",
+                Text = "No saved jobs yet. Choose Copy from here… in a drive's ⋯ menu and Save, or use \"+ New job\" above.",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
                 ForeColor = Theme.TextTertiary,
@@ -115,15 +118,11 @@ namespace RcloneMount
             transferSummary = new Label { AutoSize = true, Font = new Font(Font.FontFamily, 8.75f), ForeColor = Theme.TextSecondary };
             transferSummary.Top = Line(title.Font) + 2;
 
-            btnNewTransfer = MakeToolbarButton("+ New transfer", primary: false);
-            var buttonHeight = Line(btnNewTransfer.Font) + 14;
-            btnNewTransfer.Size = new Size(TextRenderer.MeasureText(btnNewTransfer.Text, btnNewTransfer.Font).Width + 24, buttonHeight);
-            btnNewTransfer.Click += (_, _) => OpenNewTransfer();
-            ApplyEnabledStyling(btnNewTransfer);
-            btnNewTransfer.EnabledChanged += (_, _) => // runs after the styling above
-            {
-                if (btnNewTransfer.Enabled) btnNewTransfer.ForeColor = btnNewTransfer.FlatAppearance.BorderColor = Theme.Accent;
-            };
+            var newTransfer = new GlyphButton { Text = "New transfer", Glyph = Glyphs.Add, Primary = true };
+            var buttonHeight = Line(newTransfer.Font) + 14;
+            newTransfer.Size = new Size(newTransfer.FitWidth, buttonHeight);
+            newTransfer.Click += (_, _) => OpenNewTransfer();
+            btnNewTransfer = newTransfer;
             btnNewTransfer.Enabled = false; // until RefreshActiveList knows there is an account
 
             var segments = new FlowLayoutPanel
@@ -336,6 +335,7 @@ namespace RcloneMount
             // The two headings and two to five rows.
             var table = 2 * (historyHeader?.Height ?? 0) + Math.Clamp(historyList.Items.Count, 2, 5) * historyList.ItemHeight;
             queueHost.Height = Math.Min(cards, Math.Max(transferBody.Height / 3, transferBody.Height - table));
+            queueHost.PerformLayout(); // set while the page is first laid out, the height does not reach the list
         }
 
         private void OnHistoryEntriesAppended(IReadOnlyList<TransferHistoryEntry> entries)
@@ -391,7 +391,7 @@ namespace RcloneMount
         {
             if (jobService is null || remotes.Count == 0)
             {
-                MessageBox.Show(this, "You need at least one remote before you can create a job.", "New job", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "You need at least one account before you can create a job.", "New job", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             // Default source = first remote's root. User can pick another dest and
@@ -631,23 +631,23 @@ namespace RcloneMount
             if (mount is null) return;
 
             var res = MessageBox.Show(this,
-                $"Unmount {driveLetter}?\n\n"
+                $"Disconnect {driveLetter}?\n\n"
                 + $"This stops EVERY file read/write currently flowing through {driveLetter}, "
                 + $"not just this one row. Apps with files open on {driveLetter} will see I/O errors.",
-                "Unmount drive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                "Disconnect drive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (res != DialogResult.Yes) return;
-            if (!await UploadsGuardAsync(new[] { mount }, "Unmount", interactive: true)) return;
+            if (!await UploadsGuardAsync(new[] { mount }, "Disconnect", interactive: true)) return;
             KeepUnmounted(mount);
 
             try
             {
                 await mountService.UnmountAsync(mount);
-                activityLog.Info($"Drive {driveLetter} unmounted (from ACTIVE row).");
+                activityLog.Info($"Drive {driveLetter} disconnected (from Transfers).");
             }
             catch (Exception ex)
             {
-                activityLog.Error($"Unmount {driveLetter} failed: {ex.Message}");
-                MessageBox.Show(this, "Unmount failed: " + ex.Message, "Unmount drive", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                activityLog.Error($"Disconnect {driveLetter} failed: {ex.Message}");
+                MessageBox.Show(this, "Could not disconnect: " + ex.Message, "Disconnect drive", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 

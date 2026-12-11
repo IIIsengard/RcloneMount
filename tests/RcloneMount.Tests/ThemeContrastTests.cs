@@ -38,7 +38,7 @@ public class ThemeContrastTests
         Assert.Empty(low.ToArray());
     });
 
-    // The real buttons, in each state: "Unmount anyway" and Remove (warn), OK and Resume (accent).
+    // The real buttons, in each state: "Disconnect anyway" and Remove (warn), OK and Resume (accent).
     [Theory]
     [InlineData(ThemeMode.Light)]
     [InlineData(ThemeMode.Dark)]
@@ -47,12 +47,12 @@ public class ThemeContrastTests
         using var remove = Confirm(destructive: true);
         using var resume = Confirm(destructive: false);
         using var password = new ConfigPasswordDialog();
-        using var uploads = new PendingUploadsDialog("Unmount", 2, true, () => Task.FromResult<int?>(2));
+        using var uploads = new PendingUploadsDialog("Disconnect", 2, true, () => Task.FromResult<int?>(2));
         var buttons = new[]
         {
             Button(remove, "Go"), Button(resume, "Go"),
             password.Controls.OfType<Button>().Single(b => b.DialogResult != DialogResult.Cancel),
-            Button(uploads, "Unmount anyway"),
+            Button(uploads, "Disconnect anyway"),
         };
 
         Assert.All(buttons, b => Assert.All(

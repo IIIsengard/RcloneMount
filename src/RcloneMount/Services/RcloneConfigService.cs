@@ -91,7 +91,7 @@ namespace RcloneMount.Services
         public Task DeleteRemoteAsync(string name) => RunExpectSuccessAsync("config", "delete", name);
 
         internal const string EncryptedRenameMessage =
-            "rclone.conf is encrypted, so RcloneMount can't rename remotes. Nothing was changed. " +
+            "rclone.conf is encrypted, so RcloneMount can't rename accounts. Nothing was changed. " +
             "To rename, open the rclone terminal, run 'rclone config' and choose 'r) Rename remote'.";
 
         // rclone has no `config rename` subcommand — rename by editing the section header
@@ -205,7 +205,7 @@ namespace RcloneMount.Services
             var replaced = false;
             // Anywhere in the file: rclone would be left with two sections of one name.
             if (lines.Any(l => string.Equals(l.TrimEnd(), newHeader, StringComparison.Ordinal)))
-                throw new InvalidOperationException($"A remote named '{newName}' already exists in rclone.conf.");
+                throw new InvalidOperationException($"An account named '{newName}' already exists in rclone.conf.");
             for (var i = 0; i < lines.Length; i++)
             {
                 if (string.Equals(lines[i].TrimEnd(), oldHeader, StringComparison.Ordinal))

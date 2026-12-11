@@ -55,11 +55,11 @@ namespace RcloneMount.Services
                 return Task.CompletedTask;
 
             if (string.IsNullOrWhiteSpace(mount.RemoteName))
-                throw new InvalidOperationException("Mount has no remote configured.");
+                throw new InvalidOperationException("This drive has no account.");
             if (RcloneRemote.DriveLetterError(mount.RemoteName) is { } nameError)
                 throw new InvalidOperationException(nameError);
             if (string.IsNullOrWhiteSpace(mount.DriveLetter))
-                throw new InvalidOperationException("Mount has no drive letter configured.");
+                throw new InvalidOperationException("This drive has no drive letter.");
 
             var rcPort = ReserveFreeLoopbackPort();
 
@@ -261,7 +261,7 @@ namespace RcloneMount.Services
                 ("--vfs-cache-min-free-space", mount.VfsCacheMinFreeSpace, VfsCacheLimits.ValidateSize(mount.VfsCacheMinFreeSpace)),
             })
             {
-                if (error is not null) throw new InvalidOperationException($"Mount cache setting {flag}: {error}");
+                if (error is not null) throw new InvalidOperationException($"Drive cache setting {flag}: {error}");
                 if (!string.IsNullOrWhiteSpace(value)) { args.Add(flag); args.Add(value.Trim()); }
             }
             args.Add("--rc");

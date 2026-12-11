@@ -143,6 +143,22 @@ namespace RcloneMount
             (rail.TabIndex, detailScroll.TabIndex) = (0, 1);
         }
 
+        // A filter box with its magnifier and border.
+        private static Panel SearchHost(TextBox box)
+        {
+            var host = new Panel { BackColor = Theme.SurfaceRaised, Padding = new Padding(28, 5, 8, 5) };
+            host.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.BorderEmphasis);
+                e.Graphics.DrawRectangle(pen, 0, 0, host.Width - 1, host.Height - 1);
+                using var icons = Glyphs.Font(9f);
+                TextRenderer.DrawText(e.Graphics, Glyphs.Search, icons, new Rectangle(8, 0, 20, host.Height),
+                    Theme.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            };
+            host.Controls.Add(box);
+            return host;
+        }
+
         // "Accounts" and Add account · filter · the accounts · Refresh, rclone config and terminal.
         private Panel BuildAccountList()
         {
@@ -163,13 +179,15 @@ namespace RcloneMount
             add.Fit();
             add.Click += BtnAddRemote_Click;
             railAddBtn = add;
-            var railHeader = new Panel { Dock = DockStyle.Top, Height = add.Height + 8, BackColor = Theme.SurfaceBase };
+            // At large text sizes both do not fit on one line: the button goes under the title.
+            var wraps = 14 + railTitle.PreferredWidth > RailWidth - add.Width - 9;
+            var railHeader = new Panel { Dock = DockStyle.Top, Height = add.Height * (wraps ? 2 : 1) + 8, BackColor = Theme.SurfaceBase };
             railHeader.Controls.Add(railTitle);
             railHeader.Controls.Add(add);
             void PlaceHeader()
             {
                 railTitle.Location = new Point(14, (add.Height - railTitle.PreferredHeight) / 2);
-                add.Location = new Point(railHeader.Width - add.Width - 8, 0);
+                add.Location = wraps ? new Point(6, add.Height) : new Point(railHeader.Width - add.Width - 8, 0);
             }
             railHeader.Resize += (_, _) => PlaceHeader();
             PlaceHeader();
@@ -184,16 +202,8 @@ namespace RcloneMount
                 PlaceholderText = "Filter accounts",
                 AccessibleName = "Filter accounts"
             };
-            var searchHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceRaised, Padding = new Padding(28, 5, 8, 5) };
-            searchHost.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderEmphasis);
-                e.Graphics.DrawRectangle(pen, 0, 0, searchHost.Width - 1, searchHost.Height - 1);
-                using var icons = Glyphs.Font(9f);
-                TextRenderer.DrawText(e.Graphics, Glyphs.Search, icons, new Rectangle(8, 0, 20, searchHost.Height),
-                    Theme.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            };
-            searchHost.Controls.Add(search);
+            var searchHost = SearchHost(search);
+            searchHost.Dock = DockStyle.Fill;
             search.TextChanged += (_, _) => FilterRail(search.Text);
             var searchPanel = new Panel { Dock = DockStyle.Top, Height = search.PreferredHeight + 18, BackColor = Theme.SurfaceBase, Padding = new Padding(12, 0, 12, 8) };
             searchPanel.Controls.Add(searchHost);

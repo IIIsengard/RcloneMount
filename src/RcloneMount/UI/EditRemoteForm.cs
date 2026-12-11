@@ -77,11 +77,11 @@ namespace RcloneMount.UI
             takenNames = takenRemoteNames.ToHashSet(StringComparer.Ordinal);
             // rclone's own rename leaves wrapping remotes on the old name, and this app cannot rewrite them here.
             nameLockedReason = dependents is { Count: > 0 }
-                ? $"{LockedNameReason} Then change these remotes, which point at it: {string.Join(", ", dependents)}."
+                ? $"{LockedNameReason} Then change these accounts, which point at it: {string.Join(", ", dependents)}."
                 : LockedNameReason;
 
             Icon = AppIcon.Get();
-            Text = isEdit ? $"Edit remote — {existingName}" : $"New remote — {ProviderVisuals.FriendlyType(provider)}";
+            Text = isEdit ? $"Edit account — {existingName}" : $"New account — {ProviderVisuals.FriendlyType(provider)}";
             ClientSize = new Size(720, 620);
             StartPosition = FormStartPosition.CenterParent;
             MinimumSize = new Size(600, 480);
@@ -416,9 +416,9 @@ namespace RcloneMount.UI
         internal string? NameError()
         {
             var name = RemoteName;
-            if (name.Length == 0) return "Remote name is required.";
-            if (!ValidNameRegex.IsMatch(name)) return @"Remote name cannot contain : \ / ? * "" < > |";
-            if (takenNames.Contains(name)) return $"A remote named '{name}' already exists.";
+            if (name.Length == 0) return "Account name is required.";
+            if (!ValidNameRegex.IsMatch(name)) return @"Account name cannot contain : \ / ? * "" < > |";
+            if (takenNames.Contains(name)) return $"An account named '{name}' already exists.";
             // A locked name cannot be changed here, so it must not block saving the other options.
             return txtName.ReadOnly ? null : RcloneRemote.DriveLetterError(name);
         }

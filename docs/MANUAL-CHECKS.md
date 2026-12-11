@@ -219,6 +219,7 @@ Result: ____
 
 ---
 ## 8. UI fixes: keyboard, Narrator, scaling, themes
+Old layout: U1 to U3 and U7 describe the top tabs and the services list. Sections 9 to 13 replace them. In older sections read "mount" as "drive", Mount / Unmount as Connect / Disconnect, and "remote" or "service" as "account".
 **U1. Keyboard only.** Steps: start the app, do not touch the mouse. Press Tab repeatedly, then Shift+Tab. On a top tab press Space, then Enter. In the services list press Down, Up, Home, End, Enter. Type in "Search services" so the selected service is hidden, then Tab.
 Expected: order is top tabs, search box, services list (one stop), the five buttons under it, then the right pane. A visible blue ring marks the focused tab, list button or service. Space and Enter open the tab and focus stays on it. Arrows change the selected service and the right pane. After the search, Tab lands on the first service shown. A mouse click on a tab leaves no ring.
 Result: ____
@@ -260,7 +261,7 @@ Expected: arrows, Home and End move between rows and skip the group headings; fo
 Result: ____
 
 **V3. The ⋯ menu.** Steps: open it from the button, by right-click on a row and by the Menu key, on a connected drive, an off drive and a drive whose account is missing.
-Expected: Disconnect or Connect (with "Space"), Edit drive…, the copy/sync/move/check/bisync items, Show account, Show log, Remove drive… (with "Del"). The transfer items are left out for a missing account. Each item does what it says; the menu closes on Esc and focus returns to the row. KNOWN: the menu is not themed in dark mode (deferred).
+Expected: Disconnect or Connect (with "Space"), Edit drive…, the copy/sync/move/check/bisync items, Show account, Show log, Remove drive… (with "Del"). The transfer items are left out for a missing account. Each item does what it says; the menu closes on Esc and focus returns to the row. The menu is dark in dark mode.
 Result: ____
 
 **V4. Narrator on one row.** Steps: Narrator on (Ctrl+Win+Enter). Move onto one row with the arrow keys. The row's two buttons are not Tab stops (the row's keys cover them), so use Enter and the Menu key.
@@ -281,4 +282,47 @@ Result: ____
 
 **V8. First start and empty states.** Steps: use an empty rclone config; then a config with accounts but no drives; then temporarily rename rclone.exe's location in Settings so it is not found; then lock the config with a password and cancel the prompt.
 Expected: the list says what to do next with one button: "Add your first account", "Add drive", "Open Settings", "Try again" for an unreadable account list. Nothing is shown while the first read is still running. Add drive is greyed until an account exists.
+Result: ____
+
+---
+## 10. Transfers page
+WARNING: jobs really run. Copy a large local folder to a temp folder.
+
+**T1. Order and filters.** Steps: queue two jobs, make a third fail (copy from a folder that does not exist), read a large file from a connected drive. Open Transfers. Click All, Running, Failed, Finished.
+Expected: "Needs attention" (failed) first, then "Now" (running, drive reads, waiting), then the finished files table. Running shows no table. Cards appear even if the page was closed when the jobs started. The counts under "Transfers" and on the side-bar item match.
+Result: ____
+
+**T2. Actions.** Steps: Retry, Details and Remove on the failed card; Stop on a running one; Cancel on a waiting one; Keep a copy on this PC and Disconnect on a drive card (Cancel the confirmation).
+Expected: each does what it says. Details has no password or token. Disconnect shows the pending-uploads prompt when uploads wait.
+Result: ____
+
+## 11. Accounts page
+**A1. List and tiles.** Steps: open Accounts with accounts that have no drive, one drive, several drives, a failed drive, and a very long name. Filter, then use only the keyboard.
+Expected: each row says its state in words; long names end in "..."; the empty filter box shows "Filter accounts"; arrows move between rows and between tiles; Enter does the tile's button; the menu button works.
+Result: ____
+
+**A2. Header and settings.** Steps: Add drive, Test connection, Edit, the "..." menu (Reconnect only for sign-in accounts, Duplicate, Remove account: choose Cancel). Click "Show" on Account settings.
+Expected: each works; passwords and tokens show as hidden; a job line opens the Jobs page.
+Result: ____
+
+## 12. Add drive panel
+**P1. Open and close.** Steps: Add drive from Drives, from an account and with Ctrl+N. Close with Esc, X and Cancel. Move and resize the main window first.
+Expected: the panel covers the right edge of the window; focus starts in Folder; the line under it says what an empty folder means; Esc closes it even from a drop-down.
+Result: ____
+
+**P2. Fields.** Steps: Browse a folder; pick each "Keep files on this PC" choice; open Advanced, type a bad size ("10GB") and press Add drive. Edit an existing drive that has cache mode "minimal" or custom values and press Save without changes.
+Expected: the folder is filled in; only free letters are listed; the bad box gets focus with a message; the unchanged drive keeps every value.
+Result: ____
+
+**P3. Theme.** Steps: with the panel open, change the Windows theme.
+Expected: the whole panel and the window follow; all text stays readable.
+Result: ____
+
+## 13. Words and tray
+**W1.** Steps: read every page, dialog, tray menu and balloon during a normal day.
+Expected: "account" and "drive" everywhere; no "mount", "remote" or "service" outside the rclone terminal, rclone.conf, rclone's own error text, the Log page and the command line.
+Result: ____
+
+**W2. Status line.** Steps: make one connected drive stop answering.
+Expected: the bottom line counts it as not connected, the same as the Drives page.
 Result: ____

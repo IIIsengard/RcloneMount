@@ -113,9 +113,9 @@ namespace RcloneMount
             chkAutoCheck.SetCheckedSilent(true);
             chkNotifications.SetCheckedSilent(true);
             iconToolTip.SetToolTip(chkAutoCheck,        "Check GitHub for rclone and WinFsp updates on each startup.");
-            iconToolTip.SetToolTip(chkAutoInstall,      "When on, RcloneMount unmounts, installs updates, and remounts on next startup.");
+            iconToolTip.SetToolTip(chkAutoInstall,      "When on, RcloneMount disconnects drives, installs updates, and reconnects on next startup.");
             iconToolTip.SetToolTip(chkStartWithWindows, "Launch RcloneMount hidden to the tray when Windows signs in.");
-            iconToolTip.SetToolTip(chkNotifications,    "Show tray balloons for auto-mount, unexpected exits, and detach recovery. Serious app errors always surface.");
+            iconToolTip.SetToolTip(chkNotifications,    "Show tray balloons when drives connect at startup, stop unexpectedly or recover. Serious app errors always surface.");
             chkAutoCheck.CheckedChanged += async (_, _) =>
             {
                 if (suppressChangeEvents) return;

@@ -44,7 +44,7 @@ namespace RcloneMount.UI
                 MountRowStatus.Mounted => new(DriveGroup.Connected, "Connected",
                     Join(m.AutoMount ? StartsWithWindows : "", uploads),
                     DriveTone.Good, DriveAction.Open, DriveAction.Disconnect),
-                _ when remoteLost => new(DriveGroup.NeedsAttention, "Remote missing", "not in rclone configuration",
+                _ when remoteLost => new(DriveGroup.NeedsAttention, "Account missing", "not in rclone configuration",
                     DriveTone.Warn, DriveAction.Edit, null),
                 _ when m.MountFailed => new(DriveGroup.NeedsAttention, "Couldn't connect", FailureLine(m.FailureReason),
                     DriveTone.Critical, DriveAction.TryAgain, DriveAction.Connect),
@@ -84,7 +84,7 @@ namespace RcloneMount.UI
                 + (uploadsPending == 0 ? ""
                     : uploadsPending == 1 ? " 1 upload is safe on this PC and will finish when it is back."
                     : $" {uploadsPending} uploads are safe on this PC and will finish when it is back."),
-            "Remote missing" => "Edit the drive and pick another account.",
+            "Account missing" => "Edit the drive and pick another account.",
             "Couldn't connect" => state.Detail == "see Log" ? "The Log page says why." : state.Detail,
             _ => m.AutoMount ? "It connects when Windows starts." : "Connect it when you need it."
         };

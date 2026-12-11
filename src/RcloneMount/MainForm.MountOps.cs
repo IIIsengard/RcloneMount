@@ -20,7 +20,7 @@ namespace RcloneMount
         {
             if (remotes.Count == 0)
             {
-                MessageBox.Show("Configure at least one remote first.", "No remotes", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Add an account first.", "No accounts", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             using var dlg = new AddMountForm(remotes, existing: null, allMounts: mounts);
@@ -29,7 +29,7 @@ namespace RcloneMount
                 mounts.Add(dlg.Result);
                 RefreshMountList();
                 await SaveSettingsAsync();
-                SetStatus($"Added mount {dlg.Result.RemoteName} → {dlg.Result.DriveLetter}.");
+                SetStatus($"Added drive {dlg.Result.RemoteName} → {dlg.Result.DriveLetter}.");
             }
         }
 
@@ -54,7 +54,7 @@ namespace RcloneMount
 
                 RefreshMountList();
                 await SaveSettingsAsync();
-                SetStatus("Mount updated.");
+                SetStatus("Drive updated.");
             }
         }
 
@@ -66,8 +66,8 @@ namespace RcloneMount
 
         private async Task RemoveMountAsync(Mount selected)
         {
-            if (ConfirmDialog.Show(this, "Remove mount",
-                    $"Remove mount for {selected.RemoteName} at {selected.DriveLetter}?") != DialogResult.Yes)
+            if (ConfirmDialog.Show(this, "Remove drive",
+                    $"Remove drive {selected.DriveLetter} ({selected.RemoteName})?\n\nYour files stay in the account.") != DialogResult.Yes)
                 return;
             if (!await UploadsGuardAsync(new[] { selected }, "Remove", interactive: true, resumes: false)) return;
 
@@ -79,7 +79,7 @@ namespace RcloneMount
             mounts.Remove(selected);
             RefreshMountList();
             await SaveSettingsAsync();
-            SetStatus("Mount removed.");
+            SetStatus("Drive removed.");
         }
 
         private async Task MountAsync(Mount selected)
@@ -88,7 +88,7 @@ namespace RcloneMount
 
             if (MountStartError(selected) is { } why)
             {
-                MessageBox.Show(why, "Cannot mount", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(why, "Cannot connect", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
@@ -97,7 +97,7 @@ namespace RcloneMount
             if (winFspInfo is null)
             {
                 var choice = MessageBox.Show(
-                    "WinFsp is not installed. rclone mount cannot work without it.\n\nOpen the WinFsp download page now?",
+                    "WinFsp is not installed. Drives cannot connect without it.\n\nOpen the WinFsp download page now?",
                     "WinFsp required", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (choice == DialogResult.Yes)
                     OpenUrl("https://winfsp.dev/rel/");
@@ -112,7 +112,7 @@ namespace RcloneMount
                     MessageBox.Show(
                         $"No free drive letters are available for {selected.RemoteName}. Free up a letter and try again.",
                         "No drive letter available", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    SetStatus("Mount aborted — no free drive letter.");
+                    SetStatus("Not connected: no drive letter is free.");
                     return;
                 }
                 // Kept: if rclone exits while we wait, the mount goes back to its configured letter.
@@ -120,7 +120,7 @@ namespace RcloneMount
                 var wasFallback = !string.Equals(live, requested, StringComparison.OrdinalIgnoreCase);
                 if (wasFallback) SetStatus($"{requested} taken; using {live} for {selected.RemoteName}.");
 
-                SetStatus($"Mounting {live}...");
+                SetStatus($"Connecting {live}...");
                 RefreshMountList();
 
                 var ready = await WaitForDriveReadyAsync(live, TimeSpan.FromSeconds(15), () => mountService?.IsMounted(selected) != true);
@@ -130,14 +130,14 @@ namespace RcloneMount
                     ShellNotifier.DriveAdded(live);
                     if (wasFallback)
                     {
-                        SetStatus($"Mounted {selected.RemoteName} at {live} (fallback from {requested}).");
+                        SetStatus($"Connected {selected.RemoteName} at {live} (fallback from {requested}).");
                         Notify("Drive letter changed",
                             $"{requested} was in use — {selected.RemoteName} is now on {live}.",
                             ToolTipIcon.Warning, 4000);
                     }
                     else
                     {
-                        SetStatus($"Mounted {selected.RemoteName} at {live}.");
+                        SetStatus($"Connected {selected.RemoteName} at {live}.");
                     }
                     NotifyMountUp(selected);
                 }
@@ -149,8 +149,8 @@ namespace RcloneMount
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Mount failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                SetStatusError("Mount failed.", ex);
+                MessageBox.Show($"Could not connect: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                SetStatusError("Could not connect.", ex);
             }
         }
 
@@ -227,8 +227,8 @@ namespace RcloneMount
             try { result = dlg.ShowDialog(owner); }
             finally { uploadsDialog = null; }
             if (result == DialogResult.Yes)
-                activityLog.Warn($"{action} went ahead with {pending?.ToString() ?? "an unknown number of"} mount upload(s) pending; " +
-                    (resumes ? "rclone resumes them on the next mount." : "they stay only in rclone's local cache and will not be uploaded."));
+                activityLog.Warn($"{action} went ahead with {pending?.ToString() ?? "an unknown number of"} drive upload(s) pending; " +
+                    (resumes ? "rclone resumes them on the next connect." : "they stay only in rclone's local cache and will not be uploaded."));
             return result is DialogResult.OK or DialogResult.Yes;
         }
 
@@ -257,7 +257,7 @@ namespace RcloneMount
 
         // True when the drive is still mounted afterwards (the user kept it, declined the kill, or the
         // unmount failed): a caller that wants a fresh mount must not start one.
-        private async Task<bool> UnmountAsync(Mount selected, string action = "Unmount")
+        private async Task<bool> UnmountAsync(Mount selected, string action = "Disconnect")
         {
             if (mountService is null) return true;
             if (!await UploadsGuardAsync(new[] { selected }, action, interactive: true)) return true;
@@ -266,14 +266,14 @@ namespace RcloneMount
 
             try
             {
-                SetStatus($"Unmounting {selected.DriveLetter}...");
+                SetStatus($"Disconnecting {selected.DriveLetter}...");
                 var (live, stillMounted) = await StopMountAsync(selected);
 
                 if (stillMounted)
                 {
                     var choice = MessageBox.Show(
-                        $"{live} is still mounted by another rclone process (not started by this app).\n\nKill it now?",
-                        "External mount", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        $"{live} is still connected by another rclone process (not started by this app).\n\nKill it now?",
+                        "Connected elsewhere", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                     if (choice == DialogResult.Yes)
                     {
                         var killed = await RcloneMountService.KillExternalRcloneMountAsync(live);
@@ -285,7 +285,7 @@ namespace RcloneMount
                 }
                 else
                 {
-                    SetStatus($"Unmounted {live}.");
+                    SetStatus($"Disconnected {live}.");
                     NotifyMountDown(selected, live);
                 }
                 RefreshMountList();
@@ -293,7 +293,7 @@ namespace RcloneMount
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Unmount failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show($"Could not disconnect: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return true;
             }
         }
@@ -490,7 +490,7 @@ namespace RcloneMount
                     }
 
                     if (IsHandleCreated) BeginInvoke(new Action(() =>
-                        SetStatus($"Auto-remount {mount.RemoteName} → {mount.DriveLetter} (attempt {attempt})...")));
+                        SetStatus($"Reconnecting {mount.RemoteName} → {mount.DriveLetter} (attempt {attempt})...")));
 
                     await StartRcloneAsync(mount);
                     if (await WaitForDriveReadyAsync(mount.DriveLetter, TimeSpan.FromSeconds(15)))
@@ -500,7 +500,7 @@ namespace RcloneMount
                         if (IsHandleCreated) BeginInvoke(new Action(() =>
                         {
                             RefreshMountList();
-                            Notify("Mount recovered",
+                            Notify("Drive reconnected",
                                 $"{mount.RemoteName} → {mount.DriveLetter} is back online.",
                                 ToolTipIcon.Info);
                         }));
@@ -519,10 +519,10 @@ namespace RcloneMount
         // buttons and the tray menu so tray-triggered operations get the same feedback
         // as clicks in the app. Muted by chkNotifications (via Notify).
         private void NotifyMountUp(Mount m) =>
-            Notify("Drive mounted", $"{m.RemoteName} is available at {m.DriveLetter}.", ToolTipIcon.Info);
+            Notify("Drive connected", $"{m.RemoteName} is available at {m.DriveLetter}.", ToolTipIcon.Info);
 
         private void NotifyMountDown(Mount m, string letter) =>
-            Notify("Drive unmounted", $"{letter} ({m.RemoteName}) is no longer mounted.", ToolTipIcon.Info);
+            Notify("Drive disconnected", $"{letter} ({m.RemoteName}) is no longer connected.", ToolTipIcon.Info);
 
         // Slice 1 of the transfer engine — opens a modeless dialog with source
         // pre-filled from the mount. No persistence, no scheduling; the user picks
@@ -536,7 +536,7 @@ namespace RcloneMount
             }
             if (remotes.Count == 0)
             {
-                MessageBox.Show(this, "Configure at least one remote first.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Add an account first.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             NewTransferDialog(source.RemoteName, source.RemotePath ?? "", preselectedOp).Show(this);
@@ -553,7 +553,7 @@ namespace RcloneMount
                 mounts.Add(dlg.Result);
                 _ = SaveSettingsAsync();
                 RefreshMountList();
-                SetStatus($"Added mount {dlg.Result.RemoteName} → {dlg.Result.DriveLetter}.");
+                SetStatus($"Added drive {dlg.Result.RemoteName} → {dlg.Result.DriveLetter}.");
             }
         }
     }

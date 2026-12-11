@@ -23,8 +23,8 @@ public class ResultMessageTests
 
     [Theory]
     [InlineData(0, 0, "Renamed to new and updated.")]
-    [InlineData(2, 2, "Renamed to new, 2 mount(s) remounted.")]
-    [InlineData(2, 1, "Renamed to new, 1 of 2 mount(s) remounted. See the activity log.")]
+    [InlineData(2, 2, "Renamed to new, 2 drive(s) reconnected.")]
+    [InlineData(2, 1, "Renamed to new, 1 of 2 drive(s) reconnected. See the activity log.")]
     public void Rename_CountsOnlyTheDrivesThatCameBack(int unmounted, int back, string expected) =>
         Assert.Equal(expected, MainForm.RenameStatus("new", unmounted, back));
 }

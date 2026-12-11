@@ -22,7 +22,7 @@ namespace RcloneMount.UI
         public MountActivityRow()
         {
             btnCopyLocal = AddButton("Keep a copy on this PC…", () => CopyLocallyRequested?.Invoke(this, EventArgs.Empty));
-            btnUnmount = AddButton("Unmount", () => UnmountRequested?.Invoke(this, EventArgs.Empty));
+            btnUnmount = AddButton("Disconnect", () => UnmountRequested?.Invoke(this, EventArgs.Empty));
         }
 
         public void Bind(TransferInfo t)
@@ -39,7 +39,7 @@ namespace RcloneMount.UI
 
             btnCopyLocal.Visible = !t.IsUpload;
             btnCopyLocal.AccessibleName = $"Keep a copy of {name} on this PC";
-            btnUnmount.AccessibleName = $"Unmount {t.DriveLetter}";
+            btnUnmount.AccessibleName = $"Disconnect {t.DriveLetter}";
             LayoutCard();
         }
     }

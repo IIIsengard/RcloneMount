@@ -62,7 +62,7 @@ namespace RcloneMount
 
             if (mounts.Count == 0)
             {
-                var noMounts = new ToolStripMenuItem("(no mounts configured)") { Enabled = false };
+                var noMounts = new ToolStripMenuItem("(no drives yet)") { Enabled = false };
                 trayMenu.Items.Add(noMounts);
             }
             else
@@ -72,23 +72,23 @@ namespace RcloneMount
                     var mounted = mountService is not null && mountService.IsMounted(m);
                     var external = !mounted && RcloneMountService.IsDriveMountedExternally(m.DriveLetter);
                     var lost = MountRemoteLost(m);
-                    var state = mounted ? "Mounted" : external ? "External" : "Idle";
-                    if (lost) state = (mounted || external ? state + ", " : "") + "remote not in rclone configuration";
+                    var state = mounted ? "Connected" : external ? "Connected elsewhere" : "Off";
+                    if (lost) state = (mounted || external ? state + ", " : "") + "account not in rclone configuration";
                     var label = $"{m.RemoteName} → {m.DriveLetter}  ({state})";
                     var sub = new ToolStripMenuItem(label.Replace("&", "&&")); // a lone & is a mnemonic
                     if (lost)
-                        sub.DropDownItems.Add(new ToolStripMenuItem("Edit this mount and pick a remote") { Enabled = false });
+                        sub.DropDownItems.Add(new ToolStripMenuItem("Edit this drive and pick an account") { Enabled = false });
 
                     if (mounted || external)
                     {
                         var mount = m;
                         sub.DropDownItems.Add("Open in Explorer", null, (_, _) => OpenDriveExternally(mount));
-                        sub.DropDownItems.Add("Unmount", null, async (_, _) => await UnmountFromTrayAsync(mount));
+                        sub.DropDownItems.Add("Disconnect", null, async (_, _) => await UnmountFromTrayAsync(mount));
                     }
                     else
                     {
                         var mount = m;
-                        sub.DropDownItems.Add("Mount", null, async (_, _) => await MountFromTrayAsync(mount));
+                        sub.DropDownItems.Add("Connect", null, async (_, _) => await MountFromTrayAsync(mount));
                     }
                     sub.DropDown.Renderer = trayMenu.Renderer; // a submenu does not take its parent's
                     trayMenu.Items.Add(sub);
@@ -130,7 +130,7 @@ namespace RcloneMount
             if (MountStartError(m) is { } why)
             {
                 activityLog.Warn(why);
-                Notify("Mount failed", why, ToolTipIcon.Error);
+                Notify("Could not connect", why, ToolTipIcon.Error);
                 return;
             }
             if (winFspInfo is null) return;
@@ -139,7 +139,7 @@ namespace RcloneMount
             {
                 if (!await StartMountAsync(m))
                 {
-                    Notify("Mount failed", $"No free drive letters are available for {m.RemoteName}.", ToolTipIcon.Error);
+                    Notify("Could not connect", $"No free drive letters are available for {m.RemoteName}.", ToolTipIcon.Error);
                     return;
                 }
                 var live = m.DriveLetter;
@@ -152,14 +152,14 @@ namespace RcloneMount
             }
             catch (Exception ex)
             {
-                Notify("Mount failed", ex.Message, ToolTipIcon.Error);
+                Notify("Could not connect", ex.Message, ToolTipIcon.Error);
             }
         }
 
         private async Task UnmountFromTrayAsync(Mount m)
         {
             if (mountService is null) return;
-            if (!await UploadsGuardAsync(new[] { m }, "Unmount", interactive: true)) return;
+            if (!await UploadsGuardAsync(new[] { m }, "Disconnect", interactive: true)) return;
             KeepUnmounted(m);
             try
             {
@@ -169,7 +169,7 @@ namespace RcloneMount
             }
             catch (Exception ex)
             {
-                Notify("Unmount failed", ex.Message, ToolTipIcon.Error);
+                Notify("Could not disconnect", ex.Message, ToolTipIcon.Error);
             }
         }
 

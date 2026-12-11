@@ -9,7 +9,7 @@ namespace RcloneMount.UI
     // fixed height does not need pixel-perfect layout, so regular Labels + Buttons keep this small.
     public sealed class JobRow : UserControl
     {
-        private const int RowHeight = 44;
+        private const int RowHeight = 44; // at least: large text makes the row taller
 
         public TransferJob Job { get; private set; } = new();
 
@@ -96,6 +96,8 @@ namespace RcloneMount.UI
             Controls.Add(lblFailed);
             Controls.Add(lblLast);
             Controls.Add(actions);
+            lblRoute.Top = Math.Max(lblRoute.Top, lblName.Top + lblName.PreferredHeight);
+            Height = Math.Max(RowHeight, lblRoute.Top + lblRoute.PreferredHeight + 4);
             RoundedButtons.Apply(this);
             Resize += (_, _) => RepositionActions();
             RepositionActions();
@@ -126,7 +128,7 @@ namespace RcloneMount.UI
             lblRoute.ForeColor = Theme.TextSecondary;
             if (job.DeletedRemote() is { } deleted)
             {
-                lblRoute.Text = $"Not running: remote \"{deleted}\" is no longer in the rclone configuration. Edit to pick one.";
+                lblRoute.Text = $"Not running: account \"{deleted}\" is no longer in the rclone configuration. Edit to pick one.";
                 lblRoute.ForeColor = Theme.Critical;
                 lblLast.Text = "";
             }
@@ -163,7 +165,6 @@ namespace RcloneMount.UI
             {
                 Text = text,
                 AutoSize = false,
-                Size = new Size(60, 26),
                 Margin = new Padding(0, 0, 6, 0),
                 FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false,
@@ -172,6 +173,7 @@ namespace RcloneMount.UI
                 BackColor = Theme.SurfaceRaised,
                 ForeColor = Theme.TextPrimary,
             };
+            b.Size = new Size(Math.Max(60, TextRenderer.MeasureText(text, b.Font).Width + 16), Math.Max(26, b.Font.Height + 10));
             b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
             b.FlatAppearance.BorderSize = 1;
             b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;

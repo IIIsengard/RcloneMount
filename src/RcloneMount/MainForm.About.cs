@@ -89,7 +89,7 @@ namespace RcloneMount
             };
             var brandTagline = new Label
             {
-                Text = "A Windows tray manager for rclone mounts.",
+                Text = "Cloud accounts as Windows drive letters, with rclone.",
                 Location = new Point(100, 74),
                 AutoSize = true,
                 Font = new Font(Font.FontFamily, 9f),
@@ -184,11 +184,11 @@ namespace RcloneMount
                 "settings, and version info. Excludes rclone.conf; ExtraFlags values that look like " +
                 "credentials (--*password/token/secret/key/auth/bearer) are replaced with [REDACTED].",
                 new Point(15, 14), new Size(1040, 42), secondary: true);
-            var btnExportDiag = MakeToolbarButton("Export diagnostic bundle…", primary: false);
+            var btnExportDiag = MakeToolbarButton("Export diagnostic bundle…");
             btnExportDiag.Size = new Size(210, 30);
             btnExportDiag.Location = new Point(15, 66);
             btnExportDiag.Click += BtnExportDiagnostic_Click;
-            var btnOpenLogsFolder = MakeToolbarButton("Open data folder", primary: false);
+            var btnOpenLogsFolder = MakeToolbarButton("Open data folder");
             btnOpenLogsFolder.Size = new Size(150, 30);
             btnOpenLogsFolder.Location = new Point(235, 66);
             btnOpenLogsFolder.Click += (_, _) =>

@@ -186,7 +186,7 @@ namespace RcloneMount.UI
             btnDestBrowse.Click += (_, _) => PickLocalFolder(txtDestPath);
 
             chkDryRun = new CheckBox { Text = "Dry-run (log what would happen, don't touch files)", Location = new Point(140, 234), AutoSize = true, Checked = existingJob?.DryRun ?? true };
-            chkServerSide = new CheckBox { Text = "Try server-side transfer across remotes (--server-side-across-configs)", Location = new Point(140, 259), AutoSize = true, Checked = existingJob?.ServerSideAcrossConfigs ?? false };
+            chkServerSide = new CheckBox { Text = "Try server-side transfer across accounts (--server-side-across-configs)", Location = new Point(140, 259), AutoSize = true, Checked = existingJob?.ServerSideAcrossConfigs ?? false };
             chkOneWay   = new CheckBox { Text = "One-way (ignore files present only on destination)", Location = new Point(140, 234), AutoSize = true, Checked = existingJob?.OneWay ?? false, Visible = false };
             chkSizeOnly = new CheckBox { Text = "Size only (skip hashing — faster, less strict)", Location = new Point(140, 259), AutoSize = true, Checked = existingJob?.SizeOnly ?? false, Visible = false };
 
@@ -382,9 +382,9 @@ namespace RcloneMount.UI
         private string MissingRemoteNote(ThemedDropDown cb, string side, string name)
         {
             var note = cb.SelectedIndex >= 0 ? ""
-                : RcloneRemote.DeletedName(name) is { } deleted ? $"{side} remote \"{deleted}\" is no longer in the rclone configuration. Pick another one."
-                : remoteListRead ? $"{side} remote \"{name}\" is not in your rclone config. Pick another one."
-                : $"{side} remote \"{name}\": the remote list could not be read. Click Refresh in the main window, then close and reopen this window.";
+                : RcloneRemote.DeletedName(name) is { } deleted ? $"{side} account \"{deleted}\" is no longer in the rclone configuration. Pick another one."
+                : remoteListRead ? $"{side} account \"{name}\" is not in your rclone config. Pick another one."
+                : $"{side} account \"{name}\": the account list could not be read. Click Refresh in the main window, then close and reopen this window.";
             cb.AccessibleDescription = note;
             return note;
         }
@@ -445,12 +445,12 @@ namespace RcloneMount.UI
             var sourcePath = txtSourcePath.Text ?? "";
             if (sourceRemote is null)
             {
-                MessageBox.Show(this, "Pick a source remote first.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Pick a source account first.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (destRemote is null)
             {
-                MessageBox.Show(this, "Pick a destination remote first.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Pick a destination account first.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (sourceRemote.Length == 0 && string.IsNullOrWhiteSpace(sourcePath))
@@ -558,12 +558,12 @@ namespace RcloneMount.UI
             var saveDestRemote = ResolveRemoteName(cbDestRemote);
             if (saveSourceRemote is null)
             {
-                MessageBox.Show(this, "Pick a source remote first.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Pick a source account first.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             if (saveDestRemote is null)
             {
-                MessageBox.Show(this, "Pick a destination remote first.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Pick a destination account first.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             var op = cbOp.SelectedIndex switch

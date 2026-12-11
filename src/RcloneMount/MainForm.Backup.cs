@@ -91,7 +91,7 @@ namespace RcloneMount
 
         internal static string RestoreWarning(string question, int activeTransfers) =>
             $"{question}\n\n" +
-            "All mounts will be unmounted and RcloneMount will restart to apply the restored settings. " +
+            "All drives will be disconnected and RcloneMount will restart to apply the restored settings. " +
             (activeTransfers > 0
                 ? $"{activeTransfers} running or queued transfer(s) will be cancelled. "
                 : "Any transfer running by then will be cancelled. ") +
@@ -113,7 +113,7 @@ namespace RcloneMount
             try
             {
                 if (!await UploadsGuardAsync(mounts, "Restore", interactive: true)) return;
-                SetStatus("Stopping mounts and transfers before restore...");
+                SetStatus("Stopping drives and transfers before restore...");
                 await RestoreWithWritersStoppedAsync(
                     () => SettingsService.RestoreFromBackup(backupPath), TimeSpan.FromSeconds(30));
             }
@@ -162,7 +162,7 @@ namespace RcloneMount
                     var mounted = mountService is not null && mounts.Any(mountService.IsMounted);
                     if (active.Count == 0 && !mounted) break;
                     if (DateTime.UtcNow > deadline)
-                        throw new InvalidOperationException("Transfers or mounts are still running, so nothing was restored.");
+                        throw new InvalidOperationException("Transfers or drives are still running, so nothing was restored.");
                     // Queued first, so cancelling a running one cannot start the next.
                     foreach (var run in active.OrderBy(r => r.State == JobRunState.Running))
                         jobQueue!.Cancel(run.Id);

@@ -46,23 +46,13 @@ namespace RcloneMount
                 AccessibleName = "Filter drives",
             };
             driveFilter.TextChanged += (_, _) => ArrangeDrives();
-            var filterHost = new Panel { Size = new Size(220, driveFilter.PreferredHeight + 10), BackColor = Theme.SurfaceRaised, Padding = new Padding(8, 5, 8, 5) };
-            filterHost.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawRectangle(pen, 0, 0, filterHost.Width - 1, filterHost.Height - 1);
-            };
-            filterHost.Controls.Add(driveFilter);
+            var filterHost = SearchHost(driveFilter);
+            filterHost.Size = new Size(220, driveFilter.PreferredHeight + 10);
 
-            addDriveBtn = MakeToolbarButton("+ Add drive", primary: false);
-            addDriveBtn.Size = new Size(Math.Max(100, TextRenderer.MeasureText(addDriveBtn.Text, addDriveBtn.Font).Width + 24), filterHost.Height);
-            addDriveBtn.Click += BtnAddMount_Click;
-            ApplyEnabledStyling(addDriveBtn); // the stock disabled paint is unreadable in dark mode
-            void KeepAccent()
-            {
-                if (addDriveBtn.Enabled) addDriveBtn.ForeColor = addDriveBtn.FlatAppearance.BorderColor = Theme.Accent;
-            }
-            addDriveBtn.EnabledChanged += (_, _) => KeepAccent(); // runs after the styling above
+            var add = new GlyphButton { Text = "Add drive", Glyph = Glyphs.Add, Primary = true, AccessibleName = "Add drive" };
+            add.Size = new Size(Math.Max(100, add.FitWidth), filterHost.Height);
+            add.Click += BtnAddMount_Click;
+            addDriveBtn = add;
             addDriveBtn.Enabled = false; // until RefreshDrives knows there is an account
 
             var header = new Panel { Dock = DockStyle.Top, Height = driveSummary.Top + Line(driveSummary.Font) + 12, BackColor = Theme.SurfaceBase };
@@ -113,7 +103,7 @@ namespace RcloneMount
                 ForeColor = Theme.TextSecondary,
                 Margin = new Padding(0, 24, 0, 10),
             };
-            driveEmptyBtn = MakeToolbarButton("", primary: false);
+            driveEmptyBtn = MakeToolbarButton("");
             driveEmptyBtn.Visible = false;
             driveEmptyBtn.AutoSize = true;
             driveEmptyBtn.AutoSizeMode = AutoSizeMode.GrowAndShrink;

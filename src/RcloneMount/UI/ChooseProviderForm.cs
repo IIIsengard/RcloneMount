@@ -49,7 +49,7 @@ namespace RcloneMount.UI
                 .Where(p => !HiddenLegacyProviders.Contains(p.Name))
                 .ToList();
             Icon = AppIcon.Get();
-            Text = "Choose service";
+            Text = "Choose account type";
             ClientSize = new Size(560, 480);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -117,7 +117,7 @@ namespace RcloneMount.UI
         private static readonly string[] Popular = { "drive", "onedrive", "dropbox" };
 
         private const string GroupCloud     = "Cloud storage";
-        private const string GroupS3        = "S3-compatible services";
+        private const string GroupS3        = "S3-compatible providers";
         private const string GroupWebdav    = "WebDAV vendors";
         private const string GroupProtocols = "Protocols & local";
         private const string GroupVirtual   = "Virtual (wrappers)";

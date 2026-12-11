@@ -174,7 +174,7 @@ namespace RcloneMount
             if (scheduled > 0)
             {
                 RefreshMountList();
-                SetStatus($"Auto-recover ({reason}): scheduling remount for {scheduled} mount(s)...");
+                SetStatus($"Auto-recover ({reason}): reconnecting {scheduled} drive(s)...");
                 activityLog.Info($"Auto-recover ({reason}): scheduled {scheduled} mount(s) for retry.");
             }
         }

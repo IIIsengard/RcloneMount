@@ -57,8 +57,8 @@ namespace RcloneMount.UI
         public DriveRow(bool tile)
         {
             Tile = tile;
-            primaryButton = MakeButton(tile);
-            moreButton = MakeButton(tile);
+            primaryButton = MakeButton();
+            moreButton = MakeButton();
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             AccessibleRole = AccessibleRole.ListItem;
             BackColor = Theme.SurfaceRaised;
@@ -77,18 +77,9 @@ namespace RcloneMount.UI
             Bind(Mount, status, remoteLost: false, remote: null);
         }
 
-        private static Button MakeButton(bool tile)
+        private static Button MakeButton()
         {
-            var b = tile ? new GlyphButton() : (Button)new NavButton();
-            b.TabStop = false; // the row's keys cover both buttons
-            b.FlatStyle = FlatStyle.Flat;
-            b.UseVisualStyleBackColor = false;
-            b.BackColor = Theme.SurfaceRaised;
-            b.ForeColor = Theme.TextPrimary;
-            b.Cursor = Cursors.Hand;
-            b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
-            b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
-            b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
+            var b = new GlyphButton { TabStop = false }; // the row's keys cover both buttons
             // A right press, or one dragged off the button, is no click but leaves the focus on it.
             b.MouseUp += (_, e) =>
             {
@@ -142,8 +133,7 @@ namespace RcloneMount.UI
 
             State = DriveListModel.Describe(Mount, status, remoteLost, uploads, rate);
             primaryButton.Text = DriveListModel.ActionText(State.Primary);
-            if (primaryButton is GlyphButton glyphed)
-                glyphed.Glyph = State.Primary switch
+            ((GlyphButton)primaryButton).Glyph = State.Primary switch
                 {
                     DriveAction.Open => Glyphs.Folder,
                     DriveAction.Connect => Glyphs.Power,
@@ -228,7 +218,7 @@ namespace RcloneMount.UI
                 primaryButton.SetBounds(Edge, y, Math.Max(0, moreButton.Left - 6 - Edge), h);
                 return;
             }
-            var w = Math.Max(104, TextRenderer.MeasureText(primaryButton.Text, primaryButton.Font).Width + 2 * Edge);
+            var w = Math.Max(104, ((GlyphButton)primaryButton).FitWidth);
             var top = (Height - h) / 2;
             moreButton.SetBounds(Width - Edge - h, top, h, h);
             primaryButton.SetBounds(moreButton.Left - 6 - w, top, w, h);
@@ -293,35 +283,25 @@ namespace RcloneMount.UI
             using (var line = new Pen(Theme.BorderSubtle))
                 g.DrawLine(line, Edge, Height - 1, Width - Edge, Height - 1);
 
-            var (tone, tint) = State.Tone switch
-            {
-                DriveTone.Good => (Theme.Good, Theme.AccentTint),
-                DriveTone.Warn => (Theme.Warn, Theme.WarnTint),
-                DriveTone.Critical => (Theme.Critical, Theme.CriticalTint),
-                _ => (Theme.Idle, Theme.IdleTint),
-            };
-            // The mockup's connected tile is blue; green is kept for the status word.
-            var tileText = State.Tone == DriveTone.Good ? Theme.Accent : tone;
+            var (tone, tint, letter, glyph) = Look();
 
             using var titleFont = TitleFont();
             using var statusFont = StatusFont();
+            using var wordFont = WordFont(statusFont);
+            var statusLine = LineHeight(statusFont);
+            var wordSize = TextRenderer.MeasureText(g, State.Word, wordFont, Size.Empty, TextFormatFlags.NoPadding).Width;
             var spaceLabel = SpaceText;
-            var layout = LayoutText(primaryButton.Left - Edge, Height, LineHeight(titleFont), LineHeight(statusFont),
-                TextRenderer.MeasureText(State.Word, statusFont).Width,
+            var layout = LayoutText(primaryButton.Left - Edge, Height, LineHeight(titleFont), statusLine,
+                statusLine + 4 + wordSize + 4, // the state's icon, the word, room before the detail
                 spaceLabel.Length == 0 ? 0 : TextRenderer.MeasureText(spaceLabel, statusFont).Width);
 
-            using (var brush = new SolidBrush(tint))
-            using (var path = Drawing.RoundedRect(layout.Tile, 8))
-                g.FillPath(brush, path);
-            using (var letterFont = new Font("Segoe UI Semibold", 13f))
-                TextRenderer.DrawText(g, Mount.DriveLetter?.TrimEnd(':'), letterFont, layout.Tile, tileText,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            DrawLetter(g, layout.Tile, tint, letter);
             if (remote is not null)
                 ProviderVisuals.DrawBadge(g, new Rectangle(layout.Tile.Right - 12, layout.Tile.Bottom - 12, 16, 16), remote);
 
             const TextFormatFlags oneLine = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
             TextRenderer.DrawText(g, DriveListModel.Title(Mount), titleFont, layout.Title, Theme.TextPrimary, oneLine);
-            TextRenderer.DrawText(g, State.Word, statusFont, layout.Word, tone, oneLine);
+            DrawState(g, layout.Word, statusLine, glyph, tone, wordFont);
             if (!layout.Detail.IsEmpty && State.Detail.Length > 0)
                 TextRenderer.DrawText(g, "· " + State.Detail, statusFont, layout.Detail, Theme.TextSecondary, oneLine);
 
@@ -345,35 +325,17 @@ namespace RcloneMount.UI
                 g.DrawPath(edge, card);
             }
 
-            var (tone, tint, letter, glyph) = State.Tone switch
-            {
-                DriveTone.Good => (Theme.Good, Theme.AccentTint, Theme.Accent, Glyphs.Connected),
-                DriveTone.Warn => (Theme.Warn, Theme.WarnTint, Theme.Warn, Glyphs.Warning),
-                DriveTone.Critical => (Theme.Critical, Theme.CriticalTint, Theme.Critical, Glyphs.Failed),
-                _ => (Theme.TextSecondary, Theme.SurfaceSunken, Theme.TextSecondary, Glyphs.Power),
-            };
+            var (tone, tint, letter, glyph) = Look();
             using var titleFont = TitleFont();
             using var statusFont = StatusFont();
-            using var wordFont = new Font(statusFont, State.Tone == DriveTone.Idle ? FontStyle.Regular : FontStyle.Bold);
+            using var wordFont = WordFont(statusFont);
             int titleLine = LineHeight(titleFont), statusLine = LineHeight(statusFont);
             var head = HeadHeight(titleLine, statusLine);
 
             const TextFormatFlags oneLine = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
-            const TextFormatFlags centred = TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter;
 
             var square = new Rectangle(Edge, Edge + (head - TileSize) / 2, TileSize, TileSize);
-            using (var brush = new SolidBrush(tint))
-            using (var path = Drawing.RoundedRect(square, 7))
-            {
-                g.FillPath(brush, path);
-                if (State.Tone == DriveTone.Idle)
-                {
-                    using var edge = new Pen(Theme.BorderSubtle);
-                    g.DrawPath(edge, path);
-                }
-            }
-            using (var letterFont = new Font("Segoe UI Semibold", 14f))
-                TextRenderer.DrawText(g, Mount.DriveLetter?.TrimEnd(':'), letterFont, square, letter, centred);
+            DrawLetter(g, square, tint, letter);
 
             var x = square.Right + Gap;
             var top = Edge + (head - titleLine - 2 - statusLine) / 2;
@@ -381,15 +343,12 @@ namespace RcloneMount.UI
                 new Rectangle(x, top, Width - x - Edge, titleLine), Theme.TextPrimary, oneLine);
 
             var statusTop = top + titleLine + 2;
-            var mark = new Rectangle(x, statusTop, statusLine, statusLine);
-            using (var glyphFont = Glyphs.Font(8.25f))
-                TextRenderer.DrawText(g, glyph, glyphFont, mark, tone, centred | TextFormatFlags.NoPadding);
             // No padding: a tile is narrow, and "2 uploads waiting" has to fit beside the word.
             const TextFormatFlags tight = oneLine | TextFormatFlags.NoPadding;
-            var wordX = mark.Right + 4;
+            var wordX = x + statusLine + 4;
             var wordWidth = Math.Min(Width - wordX - Edge,
                 TextRenderer.MeasureText(g, State.Word, wordFont, Size.Empty, TextFormatFlags.NoPadding).Width);
-            TextRenderer.DrawText(g, State.Word, wordFont, new Rectangle(wordX, statusTop, wordWidth, statusLine), tone, tight);
+            DrawState(g, new Rectangle(x, statusTop, wordX + wordWidth - x, statusLine), statusLine, glyph, tone, wordFont);
             var detail = DriveListModel.TileDetail(State, Mount, uploads);
             var detailX = wordX + wordWidth + 4;
             var rest = Width - Edge / 2 - detailX;
@@ -414,6 +373,49 @@ namespace RcloneMount.UI
                 using var path = Drawing.RoundedRect(new RectangleF(1, 1, Width - 3, Height - 3), 8);
                 g.DrawPath(ring, path);
             }
+        }
+
+        // The colours and the icon that say a state; the word beside the icon says it too.
+        private (Color Tone, Color Tint, Color Letter, string Glyph) Look() => State.Tone switch
+        {
+            // The mockup's connected tile is blue; green is kept for the status word.
+            DriveTone.Good => (Theme.Good, Theme.AccentTint, Theme.Accent, Glyphs.Connected),
+            DriveTone.Warn => (Theme.Warn, Theme.WarnTint, Theme.Warn, Glyphs.Warning),
+            DriveTone.Critical => (Theme.Critical, Theme.CriticalTint, Theme.Critical, Glyphs.Failed),
+            _ => (Theme.TextSecondary, Theme.SurfaceSunken, Theme.TextSecondary, Glyphs.Power),
+        };
+
+        private Font WordFont(Font status) => new(status, State.Tone == DriveTone.Idle ? FontStyle.Regular : FontStyle.Bold);
+
+        // The tile with the drive letter.
+        private void DrawLetter(Graphics g, Rectangle square, Color tint, Color letter)
+        {
+            using (var brush = new SolidBrush(tint))
+            using (var path = Drawing.RoundedRect(square, 7))
+            {
+                g.FillPath(brush, path);
+                if (State.Tone == DriveTone.Idle)
+                {
+                    using var edge = new Pen(Theme.BorderSubtle);
+                    g.DrawPath(edge, path);
+                }
+            }
+            using var font = new Font("Segoe UI Semibold", 14f);
+            TextRenderer.DrawText(g, Mount.DriveLetter?.TrimEnd(':'), font, square, letter,
+                TextFormatFlags.NoPrefix | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+
+        // The state's icon and its word, in `area`.
+        private void DrawState(Graphics g, Rectangle area, int line, string glyph, Color tone, Font wordFont)
+        {
+            const TextFormatFlags tight = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine
+                | TextFormatFlags.EndEllipsis;
+            using (var icons = Glyphs.Font(8.25f))
+                TextRenderer.DrawText(g, glyph, icons, new Rectangle(area.X, area.Y, line, line), tone,
+                    TextFormatFlags.NoPadding | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            var width = area.Width - line - 4;
+            if (width > 0)
+                TextRenderer.DrawText(g, State.Word, wordFont, new Rectangle(area.X + line + 4, area.Y, width, line), tone, tight);
         }
 
         private void DrawBar(Graphics g, Rectangle bar)

@@ -1177,7 +1177,7 @@ public class UiTextTests
 
     // The check just before rclone starts.
     [Theory]
-    [InlineData("{}", "", "has no remotes")]
+    [InlineData("{}", "", "has no accounts")]
     [InlineData("", "boom", "boom")]
     [InlineData("", "unable to decrypt configuration", "click Refresh")]
     [InlineData(null, "", "rclone.exe was not found")]
@@ -1315,7 +1315,7 @@ public class UiTextTests
         var error = Assert.Throws<InvalidOperationException>(() => RunCheck(form, new JobSpec { SourceRemote = "r", DestRemote = "wrap" }));
         Call(form, "RefreshRemotesAsync");
 
-        Assert.Equal("Not run: remote \"wrap\" uses \"gone\", which is not in rclone's configuration.", error.Message);
+        Assert.Equal("Not run: account \"wrap\" uses \"gone\", which is not in rclone's configuration.", error.Message);
         Assert.Equal("wrap", job.SourceRemote); // the job is kept: its own remote is still there
         Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
     });
@@ -1499,7 +1499,7 @@ public class UiTextTests
         Call(form, "RefreshRemotesAsync");
 
         Assert.Equal(new[] { "r", "gone" }, Rail());
-        Assert.Equal("0 of 2 mounts", status.Text);
+        Assert.Equal("0 of 2 drives connected", status.Text);
         Assert.Equal("Off", Assert.Single(Rows()).State.Word);
 
         Set(form, "selectedRemoteName", "gone");
@@ -1507,7 +1507,7 @@ public class UiTextTests
 
         var row = Assert.Single(Rows());
         Assert.Same(lost, row.Mount);
-        Assert.Equal("Remote missing", row.State.Word);
+        Assert.Equal("Account missing", row.State.Word);
         Assert.Contains("not in rclone configuration", row.AccessibleName);
         Assert.False(((Button)Get(form, "addMountBtn")!).Enabled);
 
@@ -1542,7 +1542,7 @@ public class UiTextTests
 
         Call(form, "AutoMountOnStartupAsync");
 
-        Assert.Contains(log, e => e.Level == ActivityLevel.Error && e.Message.StartsWith("Auto-mount of work"));
+        Assert.Contains(log, e => e.Level == ActivityLevel.Error && e.Message.StartsWith("Could not connect work"));
         Assert.Equal(("Couldn't connect", DriveTone.Critical), (Row().State.Word, Row().State.Tone));
 
         Call(form, "KeepUnmounted", mount);
@@ -1584,9 +1584,9 @@ public class UiTextTests
         Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
 
         var entries = menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Text!.StartsWith("r ") || i.Text.StartsWith("gone ")).ToArray();
-        Assert.EndsWith("(Idle)", entries[0].Text);
-        Assert.EndsWith("(remote not in rclone configuration)", entries[1].Text);
-        Assert.Equal(new[] { "Edit this mount and pick a remote", "Mount" },
+        Assert.EndsWith("(Off)", entries[0].Text);
+        Assert.EndsWith("(account not in rclone configuration)", entries[1].Text);
+        Assert.Equal(new[] { "Edit this drive and pick an account", "Connect" },
             entries[1].DropDownItems.Cast<ToolStripItem>().Select(i => i.Text));
         Assert.False(entries[1].DropDownItems[0].Enabled);
     });
@@ -1635,8 +1635,8 @@ public class UiTextTests
             Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
             var entries = menu.Items.OfType<ToolStripMenuItem>()
                 .Where(i => i.Text!.StartsWith("Shown-Env ") || i.Text.StartsWith("elsewhere ")).ToArray();
-            Assert.Equal(new[] { "Shown-Env →   (Idle)", "elsewhere →   (Idle)" }, entries.Select(i => i.Text));
-            Assert.All(entries, i => Assert.Equal("Mount", Assert.Single(i.DropDownItems.Cast<ToolStripItem>()).Text));
+            Assert.Equal(new[] { "Shown-Env →   (Off)", "elsewhere →   (Off)" }, entries.Select(i => i.Text));
+            Assert.All(entries, i => Assert.Equal("Connect", Assert.Single(i.DropDownItems.Cast<ToolStripItem>()).Text));
         }));
 
     // An unmount can hang for seconds: list reads, which job checks need, must not wait for it.
@@ -1721,8 +1721,8 @@ public class UiTextTests
     {
         var own = new Mount { RemoteName = "r", ExtraFlags = "--config other.conf" };
 
-        Assert.DoesNotContain("mounts reference", MainForm.DeleteRemoteMessage("r", new[] { own }, Array.Empty<TransferJob>()));
-        Assert.Contains("mounts reference", MainForm.DeleteRemoteMessage("r",
+        Assert.DoesNotContain("drives use", MainForm.DeleteRemoteMessage("r", new[] { own }, Array.Empty<TransferJob>()));
+        Assert.Contains("drives use", MainForm.DeleteRemoteMessage("r",
             new[] { own, new Mount { RemoteName = "r" } }, Array.Empty<TransferJob>()));
     }
 

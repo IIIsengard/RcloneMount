@@ -44,6 +44,7 @@ namespace RcloneMount.UI
         private readonly Control advanced;
         private readonly Label lblTitle;
         private readonly Label lblKeep;
+        private readonly Label lblFolder;
         private readonly Segment[] segments;
         private readonly int panelWidth;
         private readonly int contentWidth;
@@ -99,7 +100,9 @@ namespace RcloneMount.UI
             foreach (var r in remotes)
                 cbRemote.AddItem(r.Type.Length == 0 ? r.Name : $"{r.Name} ({ProviderVisuals.FriendlyType(r.Type)})");
 
-            // Folder
+            // Folder. The box has focus when the panel opens, where its placeholder does not draw,
+            // so the line under it says what empty means.
+            lblFolder = Help("");
             txtRemotePath = new TextBox { Text = existing?.RemotePath ?? "", AccessibleName = "Folder" };
             btnBrowseFolder = Flat("Browse…");
             btnBrowseFolder.AccessibleName = "Browse for a folder";
@@ -116,10 +119,14 @@ namespace RcloneMount.UI
                 ColumnCount = segments.Length, AutoSize = true, Margin = Padding.Empty,
                 MinimumSize = new Size(contentWidth, 0), MaximumSize = new Size(contentWidth, 0),
             };
+            // Equal widths, unless a label would wrap at this text size: then each takes what it needs.
+            var needed = segments.Select(s => TextRenderer.MeasureText(s.Text, bold).Width + 12).ToArray();
+            var equal = needed.Max() <= contentWidth / segments.Length;
             for (var i = 0; i < segments.Length; i++)
             {
                 var mode = Keeps[i].Mode;
-                segmentRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / segments.Length));
+                segmentRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,
+                    equal ? 100f / segments.Length : 100f * needed[i] / needed.Sum()));
                 segments[i].Click += (_, _) => { cacheMode = mode; ShowCacheMode(); };
                 segmentRow.Controls.Add(segments[i], i, 0);
             }
@@ -172,7 +179,7 @@ namespace RcloneMount.UI
                 Row(lblTitle, btnClose), lead,
                 Caption("Account", bold), cbRemote,
                 Caption("Folder", bold), Row(txtRemotePath, btnBrowseFolder),
-                Help("Pick a folder to show only that part as its own drive."),
+                lblFolder,
                 Caption("Drive letter", bold), cbDriveLetter,
                 Help(cbDriveLetter.Items.Count > 0 || existing is not null
                     ? "Only free letters are listed."
@@ -314,6 +321,7 @@ namespace RcloneMount.UI
                 : remote is null ? "Add a drive" : "Add a drive from " + remote.Name;
             var type = ProviderVisuals.FriendlyType(remote?.Type);
             txtRemotePath.PlaceholderText = "Whole " + (type.Length > 0 ? type : "account");
+            lblFolder.Text = $"Leave empty for the whole {(type.Length > 0 ? type : "account")}, or pick a folder to show only that part.";
         }
 
         private void ShowCacheMode()

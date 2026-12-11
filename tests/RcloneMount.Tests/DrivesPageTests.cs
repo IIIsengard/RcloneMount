@@ -109,10 +109,10 @@ public class DrivesPageTests
                 .OfType<Button>().Select(b => b.Text)));
 
         Assert.Equal(1, prompts);
-        Assert.Contains("Reconnect anyway", promptButtons); // not "Unmount anyway"
+        Assert.Contains("Reconnect anyway", promptButtons); // not "Disconnect anyway"
         Assert.True(service.IsMounted(mount));
         Assert.Same(process, Processes(service)[mount.Id]);
-        Assert.DoesNotContain(logged, m => m.StartsWith("Mounting"));
+        Assert.DoesNotContain(logged, m => m.StartsWith("Connecting"));
     });
 
     // A double-click or a held Enter: a second Reconnect while the first waits at the prompt would ask
@@ -134,7 +134,7 @@ public class DrivesPageTests
         Assert.NotNull(second);
         Assert.Equal(1, prompts);
         Assert.Same(process, Processes(service)[mount.Id]);
-        Assert.DoesNotContain(logged, m => m.StartsWith("Mounting"));
+        Assert.DoesNotContain(logged, m => m.StartsWith("Connecting"));
         Assert.Single(logged, m => m.Contains("busy")); // the dropped click says why
 
         // Free again once it has finished.

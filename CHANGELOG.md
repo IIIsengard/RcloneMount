@@ -32,6 +32,9 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
+- The Transfers page no longer comes up empty when a transfer started while another page was open.
+- At large Windows text sizes, the app name, the Accounts list header, "Keep files on this PC" and the Jobs page
+  are no longer cut off. The Settings page still is.
 - With no services, the Mounts tab now says what to do, naming the + (Add service) button.
   The message was invisible and named a button that does not exist.
 - On a drive row, pending uploads and the transfer speed no longer draw over the free-space
@@ -330,6 +333,18 @@ changes (e.g. `settings.json` shape changes that need a migration).
   per drive, so a double-click cannot ask twice. The Google key notice is one line.
   A click on a busy drive says so in the log. Connecting stops waiting as soon as rclone exits, and
   Reconnect does not start a second rclone when the first could not be stopped.
+- **Accounts page.** Each account says its state in words in the list. Its page shows its drives
+  as tiles, the jobs that use it, and its settings on request (passwords stay hidden).
+- **Add a drive from a side panel.** Pick the folder with Browse, a free drive letter, what to keep
+  on this PC (No, Only changes, Files you open) and whether it connects when Windows starts. The
+  rclone cache settings are under Advanced.
+- **Transfers page.** Failed jobs come first with Retry and Details, then what is moving now, then
+  finished files as a table. All, Running, Failed and Finished filter it.
+- **One word for each thing.** The saved cloud login is an "account" and the drive letter is a
+  "drive", on screen and in notifications. Mount and Unmount are now Connect and Disconnect, also
+  in the tray menu. The command-line options (`--mount`, `--unmount`) are unchanged.
+- The side bar shows counts and the download and upload speed. Switches in Settings say On or Off.
+  The tray menu follows dark mode, and the tray icon gets a dot while a drive needs attention.
 - **A new violet transfer-cloud app icon**, drawn in its own small frame at 16 to 24 px.
 - Trial renders of the new window from made-up data (light and dark) are in
   `docs/design/redesign/trial/`.

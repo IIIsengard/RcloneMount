@@ -22,7 +22,7 @@ public class DriveListModelTests
         DriveTone.Warn, DriveAction.Open, DriveAction.Disconnect)]
     [InlineData(MountRowStatus.Mounted, false, false, DriveGroup.Connected, "Connected", "",
         DriveTone.Good, DriveAction.Open, DriveAction.Disconnect)]
-    [InlineData(MountRowStatus.Stopped, true, true, DriveGroup.NeedsAttention, "Remote missing", "not in rclone configuration",
+    [InlineData(MountRowStatus.Stopped, true, true, DriveGroup.NeedsAttention, "Account missing", "not in rclone configuration",
         DriveTone.Warn, DriveAction.Edit, null)]
     [InlineData(MountRowStatus.Stopped, false, true, DriveGroup.NeedsAttention, "Couldn't connect", "see Log",
         DriveTone.Critical, DriveAction.TryAgain, DriveAction.Connect)]
@@ -124,7 +124,7 @@ public class DriveListModelTests
         Assert.Equal((DriveAction.TryAgain, (DriveAction?)DriveAction.Connect), (waiting.Primary, waiting.Toggle));
 
         Assert.Equal("Connected", DriveListModel.Describe(drive, MountRowStatus.Mounted, false, 0, 0).Word);
-        Assert.Equal("Remote missing", DriveListModel.Describe(drive, MountRowStatus.Stopped, true, 0, 0).Word);
+        Assert.Equal("Account missing", DriveListModel.Describe(drive, MountRowStatus.Stopped, true, 0, 0).Word);
         drive.MountFailed = true;
         Assert.Equal("Couldn't connect", DriveListModel.Describe(drive, MountRowStatus.Stopped, false, 0, 0).Word);
     }
