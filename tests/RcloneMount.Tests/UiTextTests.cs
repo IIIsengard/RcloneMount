@@ -261,7 +261,7 @@ public class UiTextTests
 
         Assert.NotEmpty(boxes);
         // 16 px is the dialog's own side margin.
-        Assert.All(boxes, b => Assert.True(b.Left + b.PreferredSize.Width <= dialog.ClientSize.Width - 16, b.Text));
+        Assert.All(boxes, b => Assert.True(DialogGeometry.Abs(b, dialog).Left + b.PreferredSize.Width <= dialog.ClientSize.Width - 16, b.Text));
     });
 
     // A new job saved from the dialog must stay one job, and Start must report back to it.

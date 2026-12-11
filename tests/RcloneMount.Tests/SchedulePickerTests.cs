@@ -187,14 +187,15 @@ public class SchedulePickerTests
                 Application.DoEvents();
                 var kids = new Control[] { Runs(d), Of<NumericUpDown>(d, "nudHours"), Of<ThemedDropDown>(d, "cbHour"), Of<ThemedDropDown>(d, "cbMinute") }
                     .Where(c => c.Visible).ToList();
-                Assert.All(kids, c => Assert.True(c.Right <= box.Width && c.Bottom <= box.Height, c.AccessibleName));
-                Assert.True(box.Right <= d.ClientSize.Width && box.Bottom <= Save(d).Top, $"{index} at {scale}");
+                var buttons = DialogGeometry.Abs(Save(d), d).Top;
+                Assert.All(kids, c => Assert.True(DialogGeometry.Abs(c, d) is var r && r.Right <= d.ClientSize.Width && r.Bottom <= buttons, c.AccessibleName));
+                Assert.True(DialogGeometry.Abs(box, d) is var b && b.Right <= d.ClientSize.Width && b.Bottom <= buttons, $"{index} at {scale}");
                 var note = Of<Label>(d, "lblScheduleNote");
                 var summary = Of<Label>(d, "lblScheduleSummary");
                 Assert.True(summary.Bottom <= (note.Visible ? note.Top : box.Height) + 1 && summary.Right <= box.Width);
-                Assert.True(Save(d).Bottom <= d.ClientSize.Height && Of<Button>(d, "btnCancel").Right <= d.ClientSize.Width);
+                Assert.True(DialogGeometry.Abs(Save(d), d).Bottom <= d.ClientSize.Height && DialogGeometry.Abs(Of<Button>(d, "btnCancel"), d).Right <= d.ClientSize.Width);
                 if (index == 4)
-                    Assert.True(Of<FlowLayoutPanel>(d, "flowDays").Bottom <= summary.Top);
+                    Assert.True(DialogGeometry.Abs(Of<FlowLayoutPanel>(d, "flowDays"), d).Bottom <= DialogGeometry.Abs(summary, d).Top);
                 if (index == 4 && scale == 1f) // the state with no day ticked: a grey hint, Save off
                 {
                     foreach (var day in Days(d)) day.Checked = false;

@@ -43,6 +43,7 @@ changes (e.g. `settings.json` shape changes that need a migration).
   staying on the hidden Cancel, and the Jobs list no longer loses the focused row.
 - Rebuilding the account and job lists no longer leaks the old rows.
 - At large Windows text sizes, rows and buttons on the Jobs page are no longer cut off.
+- **Job window layout.** Every field starts in one column, the Bandwidth limit box lines up with a hint beside it, Filters sits under the paths it applies to, and nothing is cut off at large text sizes.
 
 ## [1.1.0] - 2026-12-11
 
