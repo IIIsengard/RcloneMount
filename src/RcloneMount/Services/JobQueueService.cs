@@ -56,13 +56,14 @@ namespace RcloneMount.Services
         // Enqueue a spec. Returns the created JobRun so callers can hold on to
         // its Id (e.g. tray balloon "Cancel <this run>"). jobId is optional —
         // pass the saved TransferJob.Id if this run came from one.
-        public JobRun Enqueue(JobSpec spec, string displayName, string jobId = "")
+        public JobRun Enqueue(JobSpec spec, string displayName, string jobId = "", bool scheduled = false)
         {
             var run = new JobRun
             {
                 Spec = spec,
                 DisplayName = displayName,
                 JobId = jobId,
+                Scheduled = scheduled,
                 State = JobRunState.Queued,
             };
             lock (gate)
@@ -237,6 +238,7 @@ namespace RcloneMount.Services
                     run.State = JobRunState.Failed;
                     run.Outcome = $"Failed (exit {result.ExitCode})";
                     run.LastError = LastNonBlankLine(result.StderrTail);
+                    run.ErrorDetail = result.StderrTail;
                 }
                 TrimTerminal_NoLock();
             }

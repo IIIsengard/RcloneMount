@@ -74,6 +74,7 @@ namespace RcloneMount.Services
         public long TransferredBytes { get; init; }
         public double BytesPerSecond { get; init; }
         public double? EtaSeconds { get; init; }
+        public bool IsUpload { get; init; }
     }
 
     public sealed class RcloneStatsPoller : IDisposable
@@ -321,6 +322,7 @@ namespace RcloneMount.Services
                         transfers.Add(new TransferInfo
                         {
                             DriveLetter = mount.DriveLetter,
+                            IsUpload = isUp,
                             RemoteName = mount.RemoteName,
                             FileName = it.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
                             TotalBytes = it.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number ? sz.GetInt64() : 0,

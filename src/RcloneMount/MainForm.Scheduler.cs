@@ -92,7 +92,7 @@ namespace RcloneMount
             // the run finishes. The queue's own MaxConcurrent (default 1) enforces
             // sequencing across all sources — scheduled, dialog, ad-hoc alike.
             var displayName = string.IsNullOrWhiteSpace(job.Name) ? "(scheduled)" : job.Name;
-            var run = jobQueue.Enqueue(spec, displayName, job.Id);
+            var run = jobQueue.Enqueue(spec, displayName, job.Id, scheduled: true);
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
                 // Wait for terminal state via polling — the queue doesn't expose a

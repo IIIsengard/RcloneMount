@@ -167,9 +167,21 @@ namespace RcloneMount.Services
             @"\b([A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*\s*=\s*)\S+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // "access_token":"..." as error bodies spell it, and the password in https://user:pass@host.
+        private static readonly Regex SecretJsonRegex = new(
+            @"(""[A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*""\s*:\s*"")(?:[^""\\]|\\.)+",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex UrlPasswordRegex = new(
+            @"(\b[a-z][a-z0-9+.-]*://[^/\s:@""]+:)[^/\s""]+(?=@)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         // Logs written before v1.1 could hold failed-command args with secrets in them.
-        internal static string RedactLogLine(string line) =>
-            SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]");
+        internal static string RedactLogLine(string line)
+        {
+            line = SecretJsonRegex.Replace(line, m => $"{m.Groups[1].Value}[REDACTED]");
+            line = UrlPasswordRegex.Replace(line, m => $"{m.Groups[1].Value}[REDACTED]");
+            return SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]");
+        }
 
         private static async Task CopyRedactedLogIfExistsAsync(ZipArchive zip, string sourcePath, string entryName)
         {
