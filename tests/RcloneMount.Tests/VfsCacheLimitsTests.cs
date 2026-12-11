@@ -150,18 +150,6 @@ public class VfsCacheLimitsTests
         return char.ToUpperInvariant((char)('A' + Enumerable.Range(0, 26).First(i => !used.Contains((char)('A' + i))))) + @":\";
     }
 
-    [Fact]
-    public void Hints_FitTheirBox_AtLargeText()
-    {
-        // The editor's hint boxes are 308 px wide and two lines tall; check at 150% text size.
-        foreach (var hint in new[] { RcloneMount.UI.AddMountForm.MaxSizeHint, RcloneMount.UI.AddMountForm.MinFreeHint })
-        {
-            using var f = new System.Drawing.Font(System.Drawing.SystemFonts.MessageBoxFont!.FontFamily, 9f * 1.5f);
-            var h = System.Windows.Forms.TextRenderer.MeasureText(hint, f, new System.Drawing.Size(308, 0), System.Windows.Forms.TextFormatFlags.WordBreak).Height;
-            Assert.True(h <= RcloneMount.UI.AddMountForm.HintBoxHeight, $"{hint} needs {h}px");
-        }
-    }
-
     // ---- settings.json compatibility ----
 
     [Fact]

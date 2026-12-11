@@ -3,24 +3,33 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
 
 namespace RcloneMount.UI
 {
+    // Add or edit a drive: a borderless panel down the right edge of the owner window.
     public class AddMountForm : Form
     {
         internal const string MaxSizeHint = "e.g. 10G, 500M, off. A bare number is KiB.";
         internal const string MinFreeHint = "e.g. 20G. A bare number is KiB.";
-        internal const int HintBoxHeight = 52;
+
+        // "Keep files on this PC": the label, the rclone cache mode behind it, and what it means.
+        private static readonly (string Label, string Mode, string Help)[] Keeps =
+        {
+            ("No", "off", "Nothing is kept on this PC. Some apps cannot save files on such a drive."),
+            ("Only changes", "writes", "Files you change stay on this PC until they are uploaded. Other files are read from the cloud each time."),
+            ("Files you open", "full", "Files you open stay on this PC for a while, so apps work as they do on a local disk and uploads survive a dropped connection. Recommended."),
+        };
 
         private readonly IReadOnlyList<RcloneRemote> remotes;
         private readonly IReadOnlyList<Mount> otherMounts;
         private readonly ThemedDropDown cbRemote;
         private readonly TextBox txtRemotePath;
         private readonly ThemedDropDown cbDriveLetter;
-        private readonly ThemedDropDown cbVfsMode;
         private readonly TextBox txtExtraFlags;
         private readonly TextBox txtCacheDir;
         private readonly TextBox txtCacheMax;
@@ -29,8 +38,23 @@ namespace RcloneMount.UI
         private readonly CheckBox chkAutoMount;
         private readonly Button btnOk;
         private readonly Button btnCancel;
+        private readonly Button btnBrowseFolder;
+        private readonly Button btnAdvanced;
+        private readonly Label lblAdvanced;
+        private readonly Control advanced;
+        private readonly Label lblTitle;
+        private readonly Label lblKeep;
+        private readonly Segment[] segments;
+        private readonly int panelWidth;
+        private readonly int contentWidth;
+        private readonly bool editing;
+        // Kept as stored until a segment is picked: rclone has a "minimal" mode no segment stands for.
+        private string cacheMode;
 
         public Mount? Result { get; private set; }
+
+        // Lists the folders under account:path. Set from the owner's rclone when the panel opens.
+        internal Func<string, string, string?, CancellationToken, Task<IReadOnlyList<string>>>? ListFolders { get; set; }
 
         public AddMountForm(IReadOnlyList<RcloneRemote> remotes, Mount? existing = null, IEnumerable<Mount>? allMounts = null)
         {
@@ -41,84 +65,174 @@ namespace RcloneMount.UI
             this.otherMounts = (allMounts ?? Array.Empty<Mount>())
                 .Where(m => existing is null || !ReferenceEquals(m, existing))
                 .ToList();
+            editing = existing is not null;
+            cacheMode = existing?.VfsCacheMode ?? "full";
             Icon = AppIcon.Get();
-            Text = existing is null ? "Add Mount" : "Edit Mount";
-            ClientSize = new Size(460, 540);
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.Manual;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
             MaximizeBox = false;
             MinimizeBox = false;
 
-            var lblRemote = new Label { Text = "Remote:", Location = new Point(12, 18), AutoSize = true };
-            cbRemote = new ThemedDropDown { Location = new Point(140, 15), Width = 300 };
+            panelWidth = LogicalToDeviceUnits(440);
+            var pad = LogicalToDeviceUnits(24);
+            contentWidth = panelWidth - pad * 2 - SystemInformation.VerticalScrollBarWidth;
+            ClientSize = new Size(panelWidth, LogicalToDeviceUnits(640));
+            var bold = new Font(Font, FontStyle.Bold);
+            var heading = new Font(Font.FontFamily, Font.Size * 1.4f, FontStyle.Bold);
+            Disposed += (_, _) => { bold.Dispose(); heading.Dispose(); };
+
+            // Header
+            lblTitle = new Label
+            {
+                UseMnemonic = false, AutoEllipsis = true, AutoSize = false, Font = heading,
+                Height = heading.Height + 4, TextAlign = ContentAlignment.MiddleLeft,
+            };
+            var btnClose = new Button
+            {
+                Text = Glyphs.Close, Font = Glyphs.Font(9f), AccessibleName = "Close",
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, DialogResult = DialogResult.Cancel,
+            };
+            var lead = Help("It appears in File Explorer as a drive letter. Nothing is copied ahead of time.");
+
+            cbRemote = DropDown("Account", contentWidth);
             foreach (var r in remotes)
                 cbRemote.AddItem(r.Type.Length == 0 ? r.Name : $"{r.Name} ({ProviderVisuals.FriendlyType(r.Type)})");
 
-            var lblRemotePath = new Label { Text = "Remote sub-path:", Location = new Point(12, 55), AutoSize = true };
-            txtRemotePath = new TextBox { Location = new Point(140, 52), Width = 300, Text = existing?.RemotePath ?? "" };
+            // Folder
+            txtRemotePath = new TextBox { Text = existing?.RemotePath ?? "", AccessibleName = "Folder" };
+            btnBrowseFolder = Flat("Browse…");
+            btnBrowseFolder.AccessibleName = "Browse for a folder";
+            btnBrowseFolder.Click += (_, _) => BrowseFolder();
 
-            var lblDrive = new Label { Text = "Drive letter:", Location = new Point(12, 92), AutoSize = true };
-            cbDriveLetter = new ThemedDropDown { Location = new Point(140, 89), Width = 80 };
+            cbDriveLetter = DropDown("Drive letter", LogicalToDeviceUnits(120));
             foreach (var letter in AvailableDriveLetters())
                 cbDriveLetter.AddItem(letter + ":");
 
-            var lblVfs = new Label { Text = "VFS cache mode:", Location = new Point(12, 129), AutoSize = true };
-            cbVfsMode = new ThemedDropDown { Location = new Point(140, 126), Width = 150 };
-            cbVfsMode.AddItems(new object[] { "off", "minimal", "writes", "full" });
-            cbVfsMode.SelectedItem = existing?.VfsCacheMode ?? "full";
+            // Keep files on this PC
+            segments = Keeps.Select(k => new Segment { Text = k.Label, AccessibleName = "Keep files on this PC: " + k.Label }).ToArray();
+            var segmentRow = new TableLayoutPanel
+            {
+                ColumnCount = segments.Length, AutoSize = true, Margin = Padding.Empty,
+                MinimumSize = new Size(contentWidth, 0), MaximumSize = new Size(contentWidth, 0),
+            };
+            for (var i = 0; i < segments.Length; i++)
+            {
+                var mode = Keeps[i].Mode;
+                segmentRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / segments.Length));
+                segments[i].Click += (_, _) => { cacheMode = mode; ShowCacheMode(); };
+                segmentRow.Controls.Add(segments[i], i, 0);
+            }
+            lblKeep = Help("");
 
-            var lblExtra = new Label { Text = "Extra flags:", Location = new Point(12, 166), AutoSize = true };
-            txtExtraFlags = new TextBox { Location = new Point(140, 163), Width = 300, Text = existing?.ExtraFlags ?? "" };
+            chkAutoMount = new CheckBox
+            {
+                Text = "Connect when Windows starts", AutoSize = true, Font = bold,
+                MaximumSize = new Size(contentWidth, 0), Margin = new Padding(0, 10, 0, 0),
+                Checked = existing?.AutoMount ?? true,
+            };
+
+            // Advanced: everything else rclone needs to be told.
+            btnAdvanced = Flat("");
+            btnAdvanced.Font = bold;
+            btnAdvanced.Margin = new Padding(0, 6, 0, 0);
+            btnAdvanced.Click += (_, _) => ShowAdvanced(!btnAdvanced.Text.StartsWith('▾'));
+            lblAdvanced = Help("");
 
             // Empty = no flag, so rclone's own default applies (uncapped cache in its default folder).
-            var lblCacheDir = new Label { Text = "Cache folder:", Location = new Point(12, 203), AutoSize = true };
-            txtCacheDir = new TextBox { Location = new Point(140, 200), Width = 215, Text = existing?.CacheDir ?? "" };
-            var btnBrowse = new Button { Text = "Browse...", Location = new Point(362, 198), Size = new Size(78, 27) };
+            txtCacheDir = new TextBox { Text = existing?.CacheDir ?? "", AccessibleName = "Cache folder" };
+            var btnBrowse = Flat("Browse…");
+            btnBrowse.AccessibleName = "Browse for cache folder";
             btnBrowse.Click += (_, _) =>
             {
-                using var dlg = new FolderBrowserDialog { Description = "Choose a folder for this mount's cache.", UseDescriptionForTitle = true };
+                using var dlg = new FolderBrowserDialog { Description = "Choose a folder for this drive's cache.", UseDescriptionForTitle = true };
                 if (dlg.ShowDialog(this) == DialogResult.OK) txtCacheDir.Text = dlg.SelectedPath;
             };
-            var lblCacheMax = new Label { Text = "Max cache size:", Location = new Point(12, 240), AutoSize = true };
-            txtCacheMax = new TextBox { Location = new Point(140, 237), Width = 90, Text = existing?.VfsCacheMaxSize ?? "" };
-            // Hints get their own wrapping box under the field so large text or DPI scaling cannot push them off the form.
-            var lblCacheMaxHint = new Label { Text = MaxSizeHint, Location = new Point(140, 262), Size = new Size(308, HintBoxHeight), AutoSize = false };
-            var lblCacheFree = new Label { Text = "Keep disk free:", Location = new Point(12, 325), AutoSize = true };
-            txtCacheMinFree = new TextBox { Location = new Point(140, 322), Width = 90, Text = existing?.VfsCacheMinFreeSpace ?? "" };
-            var lblCacheFreeHint = new Label { Text = MinFreeHint, Location = new Point(140, 347), Size = new Size(308, HintBoxHeight), AutoSize = false };
-            lblError = new Label { UseMnemonic = false, Location = new Point(12, 436), Size = new Size(436, 50), Visible = false, AutoSize = false };
-            btnBrowse.AccessibleName = "Browse for cache folder";
+            txtCacheMax = new TextBox { Text = existing?.VfsCacheMaxSize ?? "", Width = LogicalToDeviceUnits(100), Margin = Padding.Empty, AccessibleName = "Max cache size" };
+            txtCacheMinFree = new TextBox { Text = existing?.VfsCacheMinFreeSpace ?? "", Width = LogicalToDeviceUnits(100), Margin = Padding.Empty, AccessibleName = "Keep disk free" };
+            txtExtraFlags = new TextBox { Text = existing?.ExtraFlags ?? "", Width = contentWidth, Margin = Padding.Empty, AccessibleName = "Extra rclone flags" };
+            advanced = Stack();
+            advanced.AutoSize = true;
+            advanced.Margin = Padding.Empty;
+            advanced.Visible = false;
+            advanced.Controls.AddRange(new Control[]
+            {
+                Caption("Cache folder", bold), Row(txtCacheDir, btnBrowse),
+                Caption("Max cache size", bold), txtCacheMax, Help(MaxSizeHint),
+                Caption("Keep disk free", bold), txtCacheMinFree, Help(MinFreeHint),
+                Caption("Extra rclone flags", bold), txtExtraFlags,
+            });
 
-            chkAutoMount = new CheckBox { Text = "Auto-mount at startup", Location = new Point(140, 410), AutoSize = true, Checked = existing?.AutoMount ?? false };
+            var body = Stack();
+            body.Dock = DockStyle.Fill;
+            body.AutoScroll = true;
+            body.Padding = new Padding(pad, pad * 2 / 3, 0, pad / 2);
+            body.Controls.AddRange(new Control[]
+            {
+                Row(lblTitle, btnClose), lead,
+                Caption("Account", bold), cbRemote,
+                Caption("Folder", bold), Row(txtRemotePath, btnBrowseFolder),
+                Help("Pick a folder to show only that part as its own drive."),
+                Caption("Drive letter", bold), cbDriveLetter,
+                Help(cbDriveLetter.Items.Count > 0 || existing is not null
+                    ? "Only free letters are listed."
+                    : "No drive letter is free. Disconnect a drive first."),
+                Caption("Keep files on this PC", bold), segmentRow, lblKeep,
+                chkAutoMount, Help("You can still disconnect it any time."),
+                btnAdvanced, lblAdvanced, advanced,
+            });
 
-            btnOk = new Button { Text = "OK", Location = new Point(250, 496), Size = new Size(90, 30), DialogResult = DialogResult.None };
+            // Footer: stays in view while the fields scroll.
+            lblError = new Label { UseMnemonic = false, AutoSize = true, MaximumSize = new Size(contentWidth, 0), Visible = false };
+            var note = new Label { Text = "You can change all of this later.", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            btnOk = Flat(existing is null ? "Add drive" : "Save");
             btnOk.Click += BtnOk_Click;
-            btnCancel = new Button { Text = "Cancel", Location = new Point(350, 496), Size = new Size(90, 30), DialogResult = DialogResult.Cancel };
+            btnCancel = Flat("Cancel");
+            btnCancel.DialogResult = DialogResult.Cancel;
+            var footer = new TableLayoutPanel
+            {
+                Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 3,
+                Padding = new Padding(pad, pad / 2, pad, pad / 2),
+            };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            footer.Controls.Add(lblError, 0, 0);
+            footer.SetColumnSpan(lblError, 3);
+            footer.Controls.Add(note, 0, 1);
+            footer.Controls.Add(btnOk, 1, 1);
+            footer.Controls.Add(btnCancel, 2, 1);
+
+            // Parts the footer from the fields that scroll behind it.
+            footer.Paint += (_, e) =>
+            {
+                using var line = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(line, 0, 0, footer.Width, 0);
+            };
 
             AcceptButton = btnOk;
             CancelButton = btnCancel;
+            Padding = new Padding(1, 0, 0, 0); // the line that parts the panel from the window
 
-            Controls.AddRange(new Control[]
-            {
-                lblRemote, cbRemote,
-                lblRemotePath, txtRemotePath,
-                lblDrive, cbDriveLetter,
-                lblVfs, cbVfsMode,
-                lblExtra, txtExtraFlags,
-                lblCacheDir, txtCacheDir, btnBrowse,
-                lblCacheMax, txtCacheMax, lblCacheMaxHint,
-                lblCacheFree, txtCacheMinFree, lblCacheFreeHint,
-                lblError,
-                chkAutoMount,
-                btnOk, btnCancel
-            });
+            Controls.Add(body);
+            Controls.Add(footer);
 
             DialogTheme.Apply(this);
-            RoundedButtons.Apply(this);
             // DialogTheme paints every label in the primary colour; recolour these after it ran.
-            lblCacheMaxHint.ForeColor = lblCacheFreeHint.ForeColor = Theme.TextSecondary;
+            BackColor = Theme.SurfaceRaised;
+            foreach (var secondary in Descendants(this).OfType<Label>().Where(l => l.Tag == SecondaryText).Append(note))
+                secondary.ForeColor = Theme.TextSecondary;
             lblError.ForeColor = Theme.Critical;
+            btnOk.BackColor = Theme.AccentFill;
+            btnOk.ForeColor = Theme.TextOnAccent;
+            btnOk.FlatAppearance.BorderColor = Theme.AccentFill;
+            btnOk.FlatAppearance.MouseOverBackColor = btnOk.FlatAppearance.MouseDownBackColor = Theme.AccentFillHover;
+            btnAdvanced.FlatAppearance.BorderSize = 0;
+            foreach (var button in Descendants(this).OfType<Button>())
+                MarkFocus(button);
+            NativeTheme.ApplyDarkChromeIfDark(body);
 
+            cbRemote.SelectedIndexChanged += (_, _) => ShowAccount();
             if (existing is not null)
             {
                 var idx = -1;
@@ -140,6 +254,9 @@ namespace RcloneMount.UI
                 if (cbDriveLetter.Items.Count > 0) cbDriveLetter.SelectedIndex = 0;
             }
 
+            ShowAccount();
+            ShowCacheMode();
+            ShowAdvanced(false);
             ActiveControl = txtRemotePath;
         }
 
@@ -155,18 +272,110 @@ namespace RcloneMount.UI
             }
         }
 
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (ListFolders is null && (Owner as MainForm)?.ConfigService is { } service)
+                ListFolders = service.ListFoldersAsync;
+            btnBrowseFolder.Enabled = ListFolders is not null;
+
+            if (Owner is { Visible: true, WindowState: not FormWindowState.Minimized } owner)
+            {
+                var inside = owner.RectangleToScreen(owner.ClientRectangle);
+                var width = Math.Min(panelWidth, inside.Width);
+                Bounds = new Rectangle(inside.Right - width, inside.Top, width, inside.Height);
+            }
+            else CenterToScreen();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(Theme.BorderEmphasis);
+            e.Graphics.DrawLine(pen, 0, 0, 0, Height);
+        }
+
+        // The drop-downs take Esc as their own key, so the form catches it before they do.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData != Keys.Escape) return base.ProcessCmdKey(ref msg, keyData);
+            DialogResult = DialogResult.Cancel;
+            Close();
+            return true;
+        }
+
+        private RcloneRemote? SelectedRemote =>
+            cbRemote.SelectedIndex >= 0 && cbRemote.SelectedIndex < remotes.Count ? remotes[cbRemote.SelectedIndex] : null;
+
+        private void ShowAccount()
+        {
+            var remote = SelectedRemote;
+            Text = lblTitle.Text = editing ? "Edit drive"
+                : remote is null ? "Add a drive" : "Add a drive from " + remote.Name;
+            var type = ProviderVisuals.FriendlyType(remote?.Type);
+            txtRemotePath.PlaceholderText = "Whole " + (type.Length > 0 ? type : "account");
+        }
+
+        private void ShowCacheMode()
+        {
+            var picked = Array.FindIndex(Keeps, k => k.Mode == cacheMode);
+            for (var i = 0; i < segments.Length; i++)
+            {
+                segments[i].Checked = i == picked;
+                segments[i].TabStop = picked < 0 || i == picked;
+                segments[i].Invalidate();
+            }
+            lblKeep.Text = picked >= 0 ? Keeps[picked].Help
+                : $"This drive uses the cache mode \"{cacheMode}\". It stays unless you pick one of these.";
+        }
+
+        private void ShowAdvanced(bool open)
+        {
+            advanced.Visible = open;
+            lblAdvanced.Visible = !open;
+            btnAdvanced.Text = (open ? "▾" : "▸") + " Advanced";
+            btnAdvanced.AccessibleName = open ? "Advanced, shown" : "Advanced, hidden";
+            string Set(TextBox box) => box.Text.Trim();
+            // The flags themselves are not repeated here: they can hold a password.
+            lblAdvanced.Text = string.Join(" · ", new[]
+            {
+                Set(txtCacheDir).Length == 0 ? "Default cache folder" : "Own cache folder",
+                Set(txtCacheMax).Length == 0 ? "no size limit" : "size limit " + Set(txtCacheMax),
+                Set(txtCacheMinFree).Length == 0 ? null : "keeps " + Set(txtCacheMinFree) + " free",
+                Set(txtExtraFlags).Length == 0 ? "no extra rclone flags" : "extra rclone flags",
+            }.Where(part => part is not null));
+            btnAdvanced.AccessibleDescription = lblAdvanced.Text;
+        }
+
+        private void BrowseFolder()
+        {
+            if (SelectedRemote is not { } remote) { Fail(cbRemote, "Select an account."); return; }
+            var list = ListFolders!;
+            var config = RcloneRemote.ConfigFlag(RcloneMountService.SplitFlags(txtExtraFlags.Text));
+            using var dlg = new RemoteFolderDialog(remote.Name, txtRemotePath.Text.Trim(),
+                (path, ct) => list(remote.Name, path, config, ct));
+            if (dlg.ShowDialog(this) == DialogResult.OK) txtRemotePath.Text = dlg.SelectedPath;
+            txtRemotePath.Focus();
+        }
+
+        // Says what is wrong and moves focus there; the screen-reader description goes with it.
+        private void Fail(Control field, string error)
+        {
+            if (advanced.Contains(field)) ShowAdvanced(true);
+            field.AccessibleDescription = error;
+            lblError.Text = error;
+            lblError.Visible = true;
+            field.Focus();
+        }
+
         private void BtnOk_Click(object? sender, EventArgs e)
         {
-            if (cbRemote.SelectedIndex < 0 || cbRemote.SelectedIndex >= remotes.Count)
-            {
-                MessageBox.Show("Select a remote.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-            if (cbDriveLetter.SelectedItem is null)
-            {
-                MessageBox.Show("Select a drive letter.", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
+            foreach (var field in new Control[] { cbRemote, cbDriveLetter, txtCacheDir, txtCacheMax, txtCacheMinFree })
+                field.AccessibleDescription = "";
+            lblError.Visible = false;
+
+            if (SelectedRemote is not { } remote) { Fail(cbRemote, "Select an account."); return; }
+            if (cbDriveLetter.SelectedItem is null) { Fail(cbDriveLetter, "Select a drive letter."); return; }
 
             var chosenLetter = cbDriveLetter.SelectedItem!.ToString()!;
             var chosenChar = char.ToUpperInvariant(chosenLetter[0]);
@@ -175,39 +384,28 @@ namespace RcloneMount.UI
                 && char.ToUpperInvariant(m.DriveLetter[0]) == chosenChar);
             if (clash is not null)
             {
-                MessageBox.Show(
-                    $"Drive letter {chosenLetter} is already assigned to mount " +
+                Fail(cbDriveLetter,
+                    $"Drive letter {chosenLetter} is already used by the drive " +
                     $"'{clash.RemoteName}{(string.IsNullOrEmpty(clash.RemotePath) ? "" : ":" + clash.RemotePath)}'. " +
-                    "Pick a different letter.",
-                    "Drive letter in use", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    "Pick a different letter.");
                 return;
             }
 
-            // Check each field so focus and the screen-reader description go to the one that is wrong.
             var checks = new (TextBox box, string? error)[]
             {
                 (txtCacheDir, VfsCacheLimits.ValidateDir(txtCacheDir.Text)),
                 (txtCacheMax, VfsCacheLimits.ValidateSize(txtCacheMax.Text)),
                 (txtCacheMinFree, VfsCacheLimits.ValidateSize(txtCacheMinFree.Text)),
             };
-            foreach (var (box, error) in checks) box.AccessibleDescription = error ?? "";
             var bad = checks.FirstOrDefault(c => c.error is not null);
-            lblError.Visible = bad.error is not null;
-            if (bad.error is not null)
-            {
-                lblError.Text = bad.error;
-                bad.box.Focus();
-                return;
-            }
-
-            var remoteName = remotes[cbRemote.SelectedIndex].Name;
+            if (bad.error is not null) { Fail(bad.box, bad.error); return; }
 
             Result = new Mount
             {
-                RemoteName = remoteName,
+                RemoteName = remote.Name,
                 RemotePath = txtRemotePath.Text.Trim(),
-                DriveLetter = cbDriveLetter.SelectedItem!.ToString()!,
-                VfsCacheMode = cbVfsMode.SelectedItem?.ToString() ?? "full",
+                DriveLetter = chosenLetter,
+                VfsCacheMode = cacheMode,
                 ExtraFlags = txtExtraFlags.Text.Trim(),
                 CacheDir = txtCacheDir.Text.Trim(),
                 VfsCacheMaxSize = txtCacheMax.Text.Trim(),
@@ -232,6 +430,100 @@ namespace RcloneMount.UI
             }
             for (var c = 'D'; c <= 'Z'; c++)
                 if (!used.Contains(c)) yield return c;
+        }
+
+        // ---- layout ----
+
+        private static readonly object SecondaryText = new();
+
+        private static IEnumerable<Control> Descendants(Control root) =>
+            root.Controls.Cast<Control>().SelectMany(c => Descendants(c).Prepend(c));
+
+        private static FlowLayoutPanel Stack() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false };
+
+        private Label Caption(string text, Font font) => new()
+        {
+            Text = text, Font = font, AutoSize = true, UseMnemonic = false,
+            MaximumSize = new Size(contentWidth, 0), Margin = new Padding(0, 9, 0, 3),
+        };
+
+        private Label Help(string text) => new()
+        {
+            Text = text, AutoSize = true, UseMnemonic = false, Tag = SecondaryText,
+            MaximumSize = new Size(contentWidth, 0), Margin = new Padding(0, 3, 0, 0),
+        };
+
+        private ThemedDropDown DropDown(string name, int width)
+        {
+            var box = new ThemedDropDown { Width = width, AccessibleName = name, Margin = Padding.Empty };
+            box.Height = box.Font.Height + 10;
+            return box;
+        }
+
+        private static Button Flat(string text) => new()
+        {
+            Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, UseMnemonic = false,
+            Padding = new Padding(6, 2, 6, 2), Margin = new Padding(6, 0, 0, 0),
+        };
+
+        // A field that takes the width left over, with its button beside it.
+        private TableLayoutPanel Row(Control main, Control side)
+        {
+            var row = new TableLayoutPanel
+            {
+                ColumnCount = 2, AutoSize = true, Margin = Padding.Empty,
+                MinimumSize = new Size(contentWidth, 0), MaximumSize = new Size(contentWidth, 0),
+            };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            main.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            main.Margin = Padding.Empty;
+            row.Controls.Add(main, 0, 0);
+            row.Controls.Add(side, 1, 0);
+            return row;
+        }
+
+        private static void MarkFocus(Button button) => button.Paint += (_, e) =>
+        {
+            if (!button.Focused) return;
+            using var pen = new Pen(button.BackColor == Theme.AccentFill ? Theme.TextOnAccent : Theme.Accent, 2);
+            e.Graphics.DrawRectangle(pen, 2, 2, button.Width - 5, button.Height - 5);
+        };
+
+        // One choice of "Keep files on this PC": a radio button drawn as a segment. Painted from Theme,
+        // so a live theme switch reaches it. AutoCheck is off: the form decides what is checked, and a
+        // stored mode with no segment leaves all three unchecked.
+        private sealed class Segment : RadioButton
+        {
+            public Segment()
+            {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                AutoCheck = false;
+                AutoSize = true;
+                Appearance = Appearance.Button;
+                Dock = DockStyle.Fill;
+                Margin = Padding.Empty;
+            }
+
+            public override Size GetPreferredSize(Size proposedSize) =>
+                new(TextRenderer.MeasureText(Text, Font).Width + 12, Font.Height + 14);
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.Clear(Checked ? Theme.AccentTint : Theme.SurfaceRaised);
+                using (var pen = new Pen(Checked ? Theme.Accent : Theme.BorderEmphasis))
+                    g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+                using var font = new Font(Font, Checked ? FontStyle.Bold : FontStyle.Regular);
+                TextRenderer.DrawText(g, Text, font, ClientRectangle, Checked ? Theme.Accent : Theme.TextPrimary,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                if (!Focused) return;
+                using var focus = new Pen(Theme.Accent, 2);
+                g.DrawRectangle(focus, 3, 3, Width - 7, Height - 7);
+            }
+
+            protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+            protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         }
     }
 }

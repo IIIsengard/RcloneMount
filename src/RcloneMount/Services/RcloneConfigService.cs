@@ -60,6 +60,33 @@ namespace RcloneMount.Services
             return remotes;
         }
 
+        // The folders directly under remote:path, for the folder picker. configFile is the drive's own
+        // --config, when its extra flags name one.
+        public async Task<IReadOnlyList<string>> ListFoldersAsync(string remoteName, string path, string? configFile, CancellationToken ct)
+        {
+            if (RcloneRemote.DriveLetterError(remoteName) is { } nameError)
+                throw new InvalidOperationException(nameError);
+
+            var args = new List<string> { "lsjson", $"{remoteName}:{path}", "--dirs-only", "--no-modtime", "--no-mimetype" };
+            if (!string.IsNullOrEmpty(configFile)) args.AddRange(new[] { "--config", configFile });
+
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(ListTimeout);
+            var (stdout, stderr, exit) = await RunCancellableAsync(cts.Token, args.ToArray()).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (cts.IsCancellationRequested)
+                throw new TimeoutException("The folder list did not arrive within " + FormatTimeout(ListTimeout) + ".");
+            if (exit != 0)
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(stderr) ? $"rclone exited {exit}" : stderr);
+
+            using var doc = JsonDocument.Parse(stdout);
+            return doc.RootElement.EnumerateArray()
+                .Where(item => item.GetProperty("IsDir").GetBoolean())
+                .Select(item => item.GetProperty("Name").GetString() ?? "")
+                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList();
+        }
+
         public Task DeleteRemoteAsync(string name) => RunExpectSuccessAsync("config", "delete", name);
 
         internal const string EncryptedRenameMessage =
@@ -530,6 +557,8 @@ namespace RcloneMount.Services
         private async Task<(string Stdout, string Stderr, int ExitCode)> RunCancellableAsync(CancellationToken ct, params string[] args)
         {
             var psi = RcloneConfigPassword.StartInfo(exePath);
+            // rclone writes UTF-8; the Windows code page would garble non-ASCII names.
+            psi.StandardOutputEncoding = psi.StandardErrorEncoding = System.Text.Encoding.UTF8;
             foreach (var a in args) psi.ArgumentList.Add(a);
 
             using var proc = Process.Start(psi) ?? throw new IOException("Failed to start rclone.");

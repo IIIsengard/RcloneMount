@@ -64,9 +64,20 @@ namespace RcloneMount
 
             SuspendLayout();
             RemapColorsRecursive(this, map);
+            RemapOwnedForms(this, map); // an open dialog switches too
             NativeTheme.ApplyTitleBarTheme(this);
             ResumeLayout(true);
             Invalidate(true);
+        }
+
+        private static void RemapOwnedForms(Form owner, Dictionary<Color, Color> map)
+        {
+            foreach (var dialog in owner.OwnedForms)
+            {
+                RemapColorsRecursive(dialog, map);
+                NativeTheme.ApplyTitleBarTheme(dialog);
+                RemapOwnedForms(dialog, map);
+            }
         }
 
         private static void RemapColorsRecursive(Control c, Dictionary<Color, Color> map)
