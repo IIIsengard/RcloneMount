@@ -9,7 +9,7 @@
     <RootNamespace>RcloneMount</RootNamespace>
     <Product>RcloneMount</Product>
     <AssemblyTitle>RcloneMount</AssemblyTitle>
-    <Version>1.0.22</Version>
+    <Version>1.1.0</Version>
     <Company>RcloneMount</Company>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- UI is built in code, never in the WinForms designer, so designer-serialization hints add nothing. -->

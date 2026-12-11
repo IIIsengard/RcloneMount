@@ -9,6 +9,8 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
 ### Security
 - **rclone's remote-control port now requires a password.** Every mount and
   transfer job started rclone with `--rc-no-auth`, so any program on the PC,
