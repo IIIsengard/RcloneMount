@@ -9,6 +9,31 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ## [Unreleased]
 
+### Changed
+- **Accounts page.** Each account says its state in words in the list. Its page shows its drives
+  as tiles, the jobs that use it, and its settings on request (passwords stay hidden).
+- **Add a drive from a side panel.** Pick the folder with Browse, a free drive letter, what to keep
+  on this PC (No, Only changes, Files you open) and whether it connects when Windows starts. The
+  rclone cache settings are under Advanced.
+- **Transfers page.** Failed jobs come first with Retry and Details, then what is moving now, then
+  finished files as a table. All, Running, Failed and Finished filter it.
+- **One word for each thing.** The saved cloud login is an "account" and the drive letter is a
+  "drive", on screen and in notifications. Mount and Unmount are now Connect and Disconnect, also
+  in the tray menu. The command-line options (`--mount`, `--unmount`) are unchanged.
+- The side bar shows counts and the download and upload speed. Switches in Settings say On or Off.
+  The tray menu follows dark mode, and the tray icon gets a dot while a drive needs attention.
+
+### Fixed
+- **Add drive** on an account's page no longer offers a drive letter that another, disconnected drive uses.
+- A file a drive is uploading is no longer shown as being read, with an offer to copy it to this PC.
+- Account settings no longer show cookies, passphrases, access grants, connection strings or
+  headers, and signed-URL signatures are redacted from logs and the bug-report bundle.
+- The Settings page is no longer cut off at 150 % display scaling.
+- When a transfer finishes, keyboard focus moves to that transfer's next button instead of
+  staying on the hidden Cancel, and the Jobs list no longer loses the focused row.
+- Rebuilding the account and job lists no longer leaks the old rows.
+- At large Windows text sizes, rows and buttons on the Jobs page are no longer cut off.
+
 ## [1.1.0] - 2026-12-11
 
 ### Security
@@ -34,15 +59,6 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
-- **Add drive** on an account's page no longer offers a drive letter that another, disconnected drive uses.
-- A file a drive is uploading is no longer shown as being read, with an offer to copy it to this PC.
-- Account settings no longer show cookies, passphrases, access grants, connection strings or
-  headers, and signed-URL signatures are redacted from logs and the bug-report bundle.
-- The Settings page is no longer cut off at 150 % display scaling.
-- When a transfer finishes, keyboard focus moves to that transfer's next button instead of
-  staying on the hidden Cancel, and the Jobs list no longer loses the focused row.
-- Rebuilding the account and job lists no longer leaks the old rows.
-- At large Windows text sizes, rows and buttons on the Jobs page are no longer cut off.
 - With no services, the Mounts tab now says what to do, naming the + (Add service) button.
   The message was invisible and named a button that does not exist.
 - On a drive row, pending uploads and the transfer speed no longer draw over the free-space
@@ -341,18 +357,6 @@ changes (e.g. `settings.json` shape changes that need a migration).
   per drive, so a double-click cannot ask twice. The Google key notice is one line.
   A click on a busy drive says so in the log. Connecting stops waiting as soon as rclone exits, and
   Reconnect does not start a second rclone when the first could not be stopped.
-- **Accounts page.** Each account says its state in words in the list. Its page shows its drives
-  as tiles, the jobs that use it, and its settings on request (passwords stay hidden).
-- **Add a drive from a side panel.** Pick the folder with Browse, a free drive letter, what to keep
-  on this PC (No, Only changes, Files you open) and whether it connects when Windows starts. The
-  rclone cache settings are under Advanced.
-- **Transfers page.** Failed jobs come first with Retry and Details, then what is moving now, then
-  finished files as a table. All, Running, Failed and Finished filter it.
-- **One word for each thing.** The saved cloud login is an "account" and the drive letter is a
-  "drive", on screen and in notifications. Mount and Unmount are now Connect and Disconnect, also
-  in the tray menu. The command-line options (`--mount`, `--unmount`) are unchanged.
-- The side bar shows counts and the download and upload speed. Switches in Settings say On or Off.
-  The tray menu follows dark mode, and the tray icon gets a dot while a drive needs attention.
 - **A new violet transfer-cloud app icon**, drawn in its own small frame at 16 to 24 px.
 - Trial renders of the new window from made-up data (light and dark) are in
   `docs/design/redesign/trial/`.

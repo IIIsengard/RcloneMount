@@ -244,7 +244,7 @@ namespace RcloneMount
             }
             else
             {
-                lblAppLatest.Text = $"Latest: v{AppVersion} — up to date";
+                lblAppLatest.Text = $"Latest: v{AppVersion.Split(' ')[0]} — up to date";
                 lblAppLatest.ForeColor = Theme.TextPrimary;
                 if (btnInstallAppUpdate is not null) btnInstallAppUpdate.Enabled = false;
             }

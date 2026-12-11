@@ -1,3 +1,4 @@
+using System.Reflection;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1010,13 +1011,18 @@ namespace RcloneMount
             lblStatus.Invalidate();
         }
 
-        private static string AppVersion
+        // The version with its build stamp and short commit, e.g. "1.1.0-local.202612111530 (07f8f4c)":
+        // the bare assembly number is the same for every build of a version.
+        private static string AppVersion => FormatVersion(typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+        internal static string FormatVersion(string? informational)
         {
-            get
-            {
-                var v = typeof(Program).Assembly.GetName().Version;
-                return v is null ? "?" : $"{v.Major}.{v.Minor}.{v.Build}";
-            }
+            if (string.IsNullOrWhiteSpace(informational)) return "?";
+            var plus = informational.IndexOf('+');
+            if (plus < 0) return informational;
+            var commit = informational[(plus + 1)..];
+            return $"{informational[..plus]} ({commit[..Math.Min(7, commit.Length)]})";
         }
 
         // Named so we can unsubscribe cleanly on close; anonymous lambdas can't be
