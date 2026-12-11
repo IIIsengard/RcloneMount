@@ -11,102 +11,9 @@ using RcloneMount.UI;
 
 namespace RcloneMount
 {
-    // The Transfers page (cards over a table of finished files) and the Jobs page.
+    // The Transfers page (cards over a table of finished files), and what a saved job does (the page is in MainForm.JobsPage.cs).
     public partial class MainForm
     {
-        // Saved-templates tab. Standalone since 2026-08-28 (v1.0.20) — used to
-        // sit at the top of the Transfers tab but got cramped once QUEUE was added.
-        // Templates change rarely, live transfers change constantly, so they earn
-        // separate real estate.
-        private void BuildJobsTab(Panel tabJobs)
-        {
-            tabJobs.Padding = new Padding(0);
-            tabJobs.BackColor = Theme.SurfaceBase;
-
-            var grid = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 2,
-                BackColor = Theme.SurfaceBase,
-                Padding = new Padding(12),
-            };
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));   // JOBS header + '+ New job'
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));  // jobs list (fills)
-
-            // JOBS header + Add button.
-            var jobsHeaderPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
-            jobsHeaderLabel = new Label
-            {
-                Text = "JOBS",
-                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold),
-                ForeColor = Theme.TextTertiary,
-                Dock = DockStyle.Left,
-                Width = 60,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(2, 4, 0, 4),
-            };
-            btnAddJob = new Button
-            {
-                Text = "+ New job",
-                Size = new Size(90, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.SurfaceRaised,
-                ForeColor = Theme.TextPrimary,
-                Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.5f),
-            };
-            btnAddJob.FlatAppearance.BorderColor = Theme.BorderEmphasis;
-            btnAddJob.FlatAppearance.BorderSize = 1;
-            btnAddJob.Size = new Size(Math.Max(90, TextRenderer.MeasureText(btnAddJob.Text, btnAddJob.Font).Width + 20),
-                Math.Max(26, btnAddJob.Font.Height + 10));
-            grid.RowStyles[0].Height = Math.Max(32, btnAddJob.Height + 6);
-            btnAddJob.Click += (_, _) => OpenNewJobDialog();
-            jobsHeaderPanel.Controls.Add(jobsHeaderLabel);
-            jobsHeaderPanel.Controls.Add(btnAddJob);
-            jobsHeaderPanel.Resize += (_, _) =>
-            {
-                btnAddJob.Location = new Point(jobsHeaderPanel.Width - btnAddJob.Width - 2, 2);
-            };
-
-            var jobsHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, BorderStyle = BorderStyle.FixedSingle };
-            jobsEmpty = new Label
-            {
-                Text = "No saved jobs yet. Choose Copy from here… in a drive's ⋯ menu and Save, or use \"+ New job\" above.",
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.TextTertiary,
-                Font = new Font(Font.FontFamily, 9.5f),
-            };
-            jobsFlow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = Theme.SurfaceRaised,
-                Padding = new Padding(0),
-                Visible = false,
-            };
-            jobsFlow.Resize += (_, _) =>
-            {
-                var w = jobsFlow.ClientSize.Width;
-                if (w <= 0) return;
-                foreach (Control c in jobsFlow.Controls)
-                    if (c is JobRow r) r.Width = w;
-            };
-            jobsHost.Controls.Add(jobsFlow);
-            jobsHost.Controls.Add(jobsEmpty);
-
-            grid.Controls.Add(jobsHeaderPanel, 0, 0);
-            grid.Controls.Add(jobsHost,        0, 1);
-            tabJobs.Controls.Add(grid);
-
-            RefreshJobsList();
-            // "last run 5m ago" is computed when a row is bound, so rebind each time the tab opens.
-            tabJobs.VisibleChanged += (_, _) => { if (tabJobs.Visible) RefreshJobsList(); };
-        }
-
         // The Transfers page: what failed first, then what is moving, then what finished as a table.
         private void BuildTransfersTab(Panel tabTransfers)
         {
@@ -354,42 +261,6 @@ namespace RcloneMount
             }));
         }
 
-        // Brings the JOBS list in line with `jobs`. Rows are kept by job, so a finished run's refresh
-        // never takes the focus away from one.
-        private void RefreshJobsList()
-        {
-            UpdateNavBadges();
-            if (jobsFlow is null || jobsEmpty is null) return;
-            jobsFlow.SuspendLayout();
-            var spare = jobsFlow.Controls.OfType<JobRow>().ToList();
-
-            var any = jobs.Count > 0;
-            jobsEmpty.Visible = !any;
-            jobsFlow.Visible = any;
-
-            var w = jobsFlow.ClientSize.Width;
-            for (var i = 0; i < jobs.Count; i++)
-            {
-                var row = spare.Find(r => r.Job.Id == jobs[i].Id);
-                if (row is null)
-                {
-                    var added = row = new JobRow { Margin = new Padding(0, 0, 0, 2) };
-                    added.RunRequested    += (_, _) => RunSavedJob(added.Job);
-                    added.EditRequested   += (_, _) => EditSavedJob(added.Job);
-                    added.DeleteRequested += async (_, _) => await DeleteSavedJobAsync(added.Job);
-                    jobsFlow.Controls.Add(added);
-                }
-                else spare.Remove(row);
-                row.Width = w > 0 ? w : 400;
-                row.Bind(jobs[i]);
-                jobsFlow.Controls.SetChildIndex(row, i);
-                row.TabIndex = i;
-            }
-            foreach (var gone in spare) gone.Dispose();
-            jobsFlow.ResumeLayout();
-            RefreshAccounts(); // "used by N jobs" and the account's job lines
-        }
-
         private void OpenNewJobDialog()
         {
             if (jobService is null || remotes.Count == 0)
@@ -444,6 +315,7 @@ namespace RcloneMount
                 BeginInvoke(new Action(() =>
                 {
                     RefreshActiveList();
+                    ArrangeJobs(); // Running now, Waiting, Stop
                     RefreshJobLines(); // "Running now" or "Waiting"
                     UpdatePowerGuard();
                 }));
@@ -664,8 +536,6 @@ namespace RcloneMount
             dialog.CopyToThisPc(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
             return dialog;
         }
-
-        private void EditSavedJob(TransferJob job) => RunSavedJob(job);
 
         // Set by tests: the real confirmation box is modal.
         private Func<string, DialogResult>? confirmJobDelete = null;

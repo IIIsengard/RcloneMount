@@ -13,18 +13,16 @@ namespace RcloneMount.Tests;
 public class UiTextTests
 {
     [Fact]
-    public void JobRow_LocalPathHasNoColon_AndAmpersandsShow() => Sta(() =>
+    public void JobRoute_LocalPathHasNoRemote_AndAmpersandsStay()
     {
-        using var row = new JobRow();
-        row.Bind(new TransferJob
+        var job = new TransferJob
         {
             Name = "US & Canada", Operation = "Sync",
             SourcePath = @"D:\US & Canada 1", DestRemote = "US 1", DestPath = "/US & Canada 1",
-        });
+        };
 
-        Assert.Contains(All<Label>(row), l => l.Text == @"sync  D:\US & Canada 1  →  US 1:US & Canada 1");
-        AssertAmpersandsShow(row, 2);
-    });
+        Assert.Equal(@"D:\US & Canada 1  →  US 1 / US & Canada 1", JobRow.Route(job));
+    }
 
     [Fact]
     public void ActiveRows_ShowAmpersands() => Sta(() =>
@@ -727,10 +725,9 @@ public class UiTextTests
             .RunAsync(MainForm.BuildSpecFromSaved(job), new Progress<JobProgress>(), CancellationToken.None).GetAwaiter().GetResult());
         Assert.Contains("is no longer in the rclone configuration", error.Message);
 
-        using var row = new JobRow();
-        row.Bind(job);
-        Assert.Contains(All<Label>(row), l => l.Text.Contains("\"gone\" is no longer in the rclone configuration"));
-        Assert.DoesNotContain(All<Label>(row), l => l.Text.Contains("next run"));
+        var state = JobListModel.Describe(job, null, null, DateTimeOffset.Now);
+        Assert.Contains("\"gone\" is no longer in the rclone configuration", state.Result);
+        Assert.DoesNotContain("next", state.Schedule);
 
         // Picking a remote and saving brings it back.
         ((ThemedDropDown)Of(reopened, "cbSourceRemote")).SelectedIndex = 1;

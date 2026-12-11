@@ -32,7 +32,11 @@ namespace RcloneMount
         {
             if (schedulerTimer is not null) return;
             schedulerTimer = new System.Windows.Forms.Timer { Interval = 30_000 };
-            schedulerTimer.Tick += (_, _) => SchedulerTick();
+            schedulerTimer.Tick += (_, _) =>
+            {
+                SchedulerTick();
+                if (currentPage == AppPage.Jobs) ArrangeJobs(); // "next in 3 h" moves on
+            };
             schedulerTimer.Start();
             // Fire once immediately so a scheduled time that already passed
             // (app started after 03:00) can catch up on today's run without

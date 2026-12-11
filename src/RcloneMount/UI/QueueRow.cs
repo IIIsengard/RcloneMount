@@ -141,9 +141,9 @@ namespace RcloneMount.UI
             return line.Length <= max ? line : line[..max] + "…";
         }
 
-        internal static string Ago(DateTime utc)
+        internal static string Ago(DateTime utc, DateTime? nowUtc = null)
         {
-            var ts = DateTime.UtcNow - utc;
+            var ts = (nowUtc ?? DateTime.UtcNow) - utc;
             if (ts.TotalSeconds < 60) return "just now";
             if (ts.TotalMinutes < 60) return $"{(int)ts.TotalMinutes} min ago";
             return ts.TotalHours < 24 ? $"{(int)ts.TotalHours} h ago" : $"{(int)ts.TotalDays} d ago";
@@ -261,7 +261,7 @@ namespace RcloneMount.UI
                 .Select(l => DiagnosticBundle.RedactLogLine(l.TrimEnd('\r'))));
 
         // Display only. An empty remote is a local path: show it alone, as typed.
-        private static string Place(string remote, string path) =>
+        internal static string Place(string remote, string path) =>
             string.IsNullOrEmpty(remote) ? path ?? "" : $"{remote} / {(path ?? "").TrimStart('/')}";
     }
 }
