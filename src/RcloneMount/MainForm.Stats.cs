@@ -154,6 +154,7 @@ namespace RcloneMount
                 {
                     unhealthyPollHits.Remove(m.Id);
                     recoverDeferred.Remove(m.Id);
+                    m.RetryAttempt = 0;
                     if (detachedMountIds.Remove(m.Id))
                     {
                         changed = true;

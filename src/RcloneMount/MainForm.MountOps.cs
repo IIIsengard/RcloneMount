@@ -48,6 +48,7 @@ namespace RcloneMount
                 selected.VfsCacheMinFreeSpace = dlg.Result.VfsCacheMinFreeSpace;
                 selected.AutoMount = dlg.Result.AutoMount;
                 selected.MountFailed = false; // that was the old settings
+                selected.FailureReason = null;
 
                 if (!selected.AutoMount) CancelRetry(selected.Id);
 
@@ -176,10 +177,12 @@ namespace RcloneMount
                 if (MountStartError(m) is { } why) throw new InvalidOperationException(why);
                 await mountService!.MountAsync(m);
                 m.MountFailed = false;
+                m.FailureReason = null;
             }
-            catch
+            catch (Exception ex)
             {
                 m.MountFailed = true;
+                m.FailureReason = ex.Message;
                 RestoreConfiguredDriveLetter(m);
                 throw;
             }
@@ -412,15 +415,18 @@ namespace RcloneMount
 
         private void ScheduleRetry(Mount mount)
         {
+            var tries = mount.RetryAttempt;
             CancelRetry(mount.Id);
             if (MountRemoteLost(mount)) return; // its row says why; the user mounts it once the remote is right
             var cts = new CancellationTokenSource();
             retryCts[mount.Id] = cts;
+            mount.RetryAttempt = tries + 1; // goes on counting: rclone that starts and exits again restarts the loop
             _ = RetryLoopAsync(mount, cts.Token);
         }
 
         private void CancelRetry(string mountId)
         {
+            if (mounts.FirstOrDefault(m => m.Id == mountId) is { } mount) mount.RetryAttempt = 0;
             if (retryCts.Remove(mountId, out var cts))
             {
                 try { cts.Cancel(); } catch { }
@@ -433,6 +439,7 @@ namespace RcloneMount
         {
             m.UnmountedByUser = true;
             m.MountFailed = false;
+            m.FailureReason = null;
             CancelRetry(m.Id);
         }
 
@@ -465,10 +472,11 @@ namespace RcloneMount
                 if (!MountRemoteExists(mount, askAgain: false)) continue; // no list to judge by: keeps waiting
                 if (mountService.IsMounted(mount) || RcloneMountService.IsDriveMountedExternally(mount.DriveLetter))
                 {
+                    CancelRetry(mount.Id); // up: nothing left to count
                     return;
                 }
 
-                attempt++;
+                if (++attempt > 1) mount.RetryAttempt++; // ScheduleRetry counted the first
                 try
                 {
                     // Resolve on every attempt: what was taken last try may be free now,
@@ -476,6 +484,7 @@ namespace RcloneMount
                     if (!ResolveDriveLetterForMount(mount, out _, out _))
                     {
                         mount.MountFailed = true;
+                        mount.FailureReason = "no free drive letter";
                         if (IsHandleCreated) BeginInvoke(new Action(RefreshMountList));
                         continue;
                     }
@@ -487,6 +496,7 @@ namespace RcloneMount
                     if (await WaitForDriveReadyAsync(mount.DriveLetter, TimeSpan.FromSeconds(15)))
                     {
                         ShellNotifier.DriveAdded(mount.DriveLetter);
+                        CancelRetry(mount.Id);
                         if (IsHandleCreated) BeginInvoke(new Action(() =>
                         {
                             RefreshMountList();
@@ -494,7 +504,6 @@ namespace RcloneMount
                                 $"{mount.RemoteName} → {mount.DriveLetter} is back online.",
                                 ToolTipIcon.Info);
                         }));
-                        retryCts.Remove(mount.Id);
                         return;
                     }
                 }

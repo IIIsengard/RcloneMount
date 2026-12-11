@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
@@ -31,9 +32,11 @@ namespace RcloneMount.UI
                     uploads += ", " + RcloneStatsPoller.FormatRate(bytesPerSecond);
             }
 
+            var retrying = m.RetryAttempt > 0 ? $"reconnecting, try {m.RetryAttempt}" : "";
+
             return status switch
             {
-                MountRowStatus.Detached => new(DriveGroup.NeedsAttention, "Not responding", uploads,
+                MountRowStatus.Detached => new(DriveGroup.NeedsAttention, "Not responding", Join(retrying, uploads),
                     DriveTone.Warn, DriveAction.Reconnect, DriveAction.Disconnect),
                 MountRowStatus.External => new(DriveGroup.Connected, "Connected elsewhere", "by another rclone program",
                     DriveTone.Warn, DriveAction.Open, DriveAction.Disconnect),
@@ -42,13 +45,43 @@ namespace RcloneMount.UI
                     DriveTone.Good, DriveAction.Open, DriveAction.Disconnect),
                 _ when remoteLost => new(DriveGroup.NeedsAttention, "Remote missing", "not in rclone configuration",
                     DriveTone.Warn, DriveAction.Edit, null),
-                _ when m.MountFailed => new(DriveGroup.NeedsAttention, "Couldn't connect", "see Log",
+                _ when m.MountFailed => new(DriveGroup.NeedsAttention, "Couldn't connect", FailureLine(m.FailureReason),
                     DriveTone.Critical, DriveAction.TryAgain, DriveAction.Connect),
+                // Between two automatic tries rclone is not running, but the drive is not "Off".
+                _ when retrying.Length > 0 => new(DriveGroup.NeedsAttention, "Not responding", retrying,
+                    DriveTone.Warn, DriveAction.TryAgain, DriveAction.Connect),
                 _ => new(DriveGroup.NotConnected, "Off",
                     m.AutoMount ? StartsWithWindows : "you connect it when you need it",
                     DriveTone.Idle, DriveAction.Connect, DriveAction.Connect)
             };
         }
+
+        // One redacted line for the row. Redacted before it is cut, so a cut never leaves half a secret.
+        private static string FailureLine(string? reason)
+        {
+            var line = DiagnosticBundle.RedactLogLine(
+                string.Join(' ', (reason ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+            if (line.Length == 0) return "see Log";
+            if (line.Length <= 90) return line;
+            return line[..(char.IsHighSurrogate(line[88]) ? 88 : 89)] + "…";
+        }
+
+        private static readonly Regex LogPrefix = new(
+            @"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(\.\d+)?\s+((DEBUG|INFO|NOTICE|ERROR|CRITICAL)\s*:\s*)?");
+        private static readonly Regex Problem = new(@"CRITICAL|ERROR|Fatal error|Error:|Failed to");
+
+        // The line of rclone's output that says why it stopped; null when it said nothing.
+        internal static string? OutputReason(IReadOnlyList<string> lines)
+        {
+            var line = lines.LastOrDefault(l => l == RcloneConfigPassword.RefreshHint)
+                ?? lines.LastOrDefault(l => Problem.IsMatch(l))
+                ?? lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
+            return line is null ? null : LogPrefix.Replace(line, "");
+        }
+
+        // Output for a window: whole, but with secrets taken out.
+        internal static string OutputText(IReadOnlyList<string> lines) =>
+            string.Join(Environment.NewLine, lines.Select(DiagnosticBundle.RedactLogLine));
 
         public static string Title(Mount m)
         {

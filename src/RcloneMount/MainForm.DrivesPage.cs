@@ -24,6 +24,7 @@ namespace RcloneMount
         private Button driveEmptyBtn = null!;
         private LinkLabel driveKeyNotice = null!;
         private ContextMenuStrip? driveMenu;
+        private DateTime? googleKeyNoticeLaterUtc;
 
         private void BuildDrivesPage(Panel page)
         {
@@ -147,7 +148,13 @@ namespace RcloneMount
                 VisitedLinkColor = Theme.AccentHover,
                 Font = new Font(Font.FontFamily, 8.75f),
             };
-            driveKeyNotice.LinkClicked += (_, _) => OpenUrl((string)driveKeyNotice.Tag!);
+            driveKeyNotice.LinkClicked += async (_, e) =>
+            {
+                if (e.Link?.LinkData is not "later") { OpenUrl((string)driveKeyNotice.Tag!); return; }
+                googleKeyNoticeLaterUtc = DateTime.UtcNow;
+                ShowDriveKeyNotice();
+                await SaveSettingsAsync();
+            };
             // Height follows the wrapped text, so a long name or a narrow window clips nothing.
             void FitNotice() => driveKeyNotice.Height = driveKeyNotice.GetPreferredSize(new Size(driveKeyNotice.Width, 0)).Height;
             driveKeyNotice.Resize += (_, _) => FitNotice();
@@ -183,7 +190,9 @@ namespace RcloneMount
             ArrangeDrives();
             ShowDriveFirstStep();
             driveList.ResumeLayout();
-            ShowDriveAttention(states.Count(s => s.Group == DriveGroup.NeedsAttention));
+            var attention = states.Count(s => s.Group == DriveGroup.NeedsAttention);
+            ShowDriveAttention(attention);
+            ShowTrayAttention(attention);
             ShowDriveKeyNotice();
         }
 
@@ -214,16 +223,21 @@ namespace RcloneMount
             var remote = mounts.OrderBy(m => m.DriveLetter, StringComparer.OrdinalIgnoreCase)
                 .Select(m => remotes.FirstOrDefault(r => r.Name == m.RemoteName))
                 .FirstOrDefault(r => r?.UsesSharedGoogleClientId == true);
+            if (DateTime.UtcNow - googleKeyNoticeLaterUtc < TimeSpan.FromDays(7)) remote = null;
             if (remote is not null)
             {
-                const string link = "Show me how";
+                const string how = "Show me how", between = " · ", later = "Later";
                 var before = $"{remote.Name} uses rclone's shared Google key, which stops working in 2026. ";
+                var text = before + how + between + later;
                 driveKeyNotice.Tag = ClientIdGuideUrl(remote.Type);
-                if (driveKeyNotice.Text != before + link)
+                if (driveKeyNotice.Text != text)
                 {
-                    driveKeyNotice.Text = before + link;
-                    // LinkArea counts text elements, not chars: an emoji in the name is one.
-                    driveKeyNotice.LinkArea = new LinkArea(new StringInfo(before).LengthInTextElements, link.Length);
+                    driveKeyNotice.Text = text;
+                    // Links count text elements, not chars: an emoji in the name is one.
+                    var at = new StringInfo(before).LengthInTextElements;
+                    driveKeyNotice.Links.Clear();
+                    driveKeyNotice.Links.Add(at, how.Length);
+                    driveKeyNotice.Links.Add(at + how.Length + between.Length, later.Length, "later");
                 }
             }
             driveKeyNotice.Visible = remote is not null;
@@ -345,17 +359,19 @@ namespace RcloneMount
         private ContextMenuStrip BuildDriveMenu(DriveRow row)
         {
             var m = row.Mount;
-            var menu = new ContextMenuStrip();
-            void Add(string text, Action click, string? keys = null)
+            var menu = new ContextMenuStrip { Renderer = new ThemedMenuRenderer() };
+            void Add(string text, string glyph, Action click, string? keys = null, bool critical = false)
             {
-                var item = new ToolStripMenuItem(text) { ShortcutKeyDisplayString = keys };
+                var item = ThemedMenuRenderer.Item(text, glyph, critical);
+                item.ShortcutKeyDisplayString = keys;
                 item.Click += (_, _) => click();
                 menu.Items.Add(item);
             }
             async void Run(DriveAction action) => await RunDriveActionAsync(m, action);
 
-            if (row.State.Toggle is { } toggle) Add(DriveListModel.ActionText(toggle), () => Run(toggle), "Space");
-            Add(DriveListModel.ActionText(DriveAction.Edit), () => Run(DriveAction.Edit));
+            if (row.State.Toggle is { } toggle)
+                Add(DriveListModel.ActionText(toggle), Glyphs.Power, () => Run(toggle), "Space");
+            Add(DriveListModel.ActionText(DriveAction.Edit), Glyphs.Edit, () => Run(DriveAction.Edit));
             menu.Items.Add(new ToolStripSeparator());
             // As OpenTransferDialog needs, from a remote rclone can find.
             if (jobService is not null && configService is not null && remotes.Count > 0 && !MountRemoteLost(m))
@@ -368,19 +384,28 @@ namespace RcloneMount
                     ("Check against… (read-only)", TransferOperation.Check),
                     ("Bisync with… (two-way)", TransferOperation.Bisync),
                 })
-                    Add(text, () => OpenTransferDialog(m, op));
+                    Add(text, Glyphs.Transfers, () => OpenTransferDialog(m, op));
                 menu.Items.Add(new ToolStripSeparator());
             }
-            Add("Show account", () =>
+            Add("Show account", Glyphs.Account, () =>
             {
                 selectedRemoteName = m.RemoteName;
                 RebuildRailSelection();
                 RefreshDetail();
                 ShowPage(AppPage.Accounts);
             });
-            Add("Show log", () => ShowPage(AppPage.Log));
+            var output = mountService?.IsMounted(m) == true ? mountService.GetRecentStderr(m) : m.RcloneOutput;
+            if (output is { Count: > 0 })
+                Add("Show rclone output", Glyphs.Log, () =>
+                {
+                    using var box = new MountLogForm("rclone output", $"{DriveListModel.Title(m)} at {m.DriveLetter}",
+                        DriveListModel.OutputText(output));
+                    box.ShowDialog(this);
+                });
+            else Add("Show log", Glyphs.Log, () => ShowPage(AppPage.Log));
             menu.Items.Add(new ToolStripSeparator());
-            Add(DriveListModel.ActionText(DriveAction.Remove), () => Run(DriveAction.Remove), "Del");
+            Add(DriveListModel.ActionText(DriveAction.Remove), Glyphs.Remove, () => Run(DriveAction.Remove), "Del",
+                critical: true);
             return menu;
         }
     }

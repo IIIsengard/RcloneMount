@@ -37,6 +37,7 @@ namespace RcloneMount
                 {
                     failed.Add($"{m.RemoteName} → {requestedLetter} (no free drive letter)");
                     m.MountFailed = true;
+                    m.FailureReason = "no free drive letter";
                     RefreshMountList();
                     continue;
                 }

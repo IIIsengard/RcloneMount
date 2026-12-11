@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
+using RcloneMount.UI;
 
 namespace RcloneMount
 {
@@ -55,6 +56,7 @@ namespace RcloneMount
         private void TrayMenu_Opening(object? sender, System.ComponentModel.CancelEventArgs e)
         {
             trayMenu.Items.Clear();
+            if (trayMenu.Renderer is not ThemedMenuRenderer) trayMenu.Renderer = new ThemedMenuRenderer();
             trayMenu.Items.Add("Show window", null, (_, _) => ShowFromTray());
             trayMenu.Items.Add(new ToolStripSeparator());
 
@@ -88,6 +90,7 @@ namespace RcloneMount
                         var mount = m;
                         sub.DropDownItems.Add("Mount", null, async (_, _) => await MountFromTrayAsync(mount));
                     }
+                    sub.DropDown.Renderer = trayMenu.Renderer; // a submenu does not take its parent's
                     trayMenu.Items.Add(sub);
                 }
             }
@@ -109,6 +112,16 @@ namespace RcloneMount
             trayMenu.Items.Add(silence);
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (_, _) => { exitFromTray = true; Close(); });
+        }
+
+        // An amber dot on the tray icon while a drive needs attention; its tooltip says it in words.
+        private void ShowTrayAttention(int count)
+        {
+            if (trayIcon is null || shutdownComplete) return; // a late refresh after the icon is disposed
+            var size = SystemInformation.SmallIconSize.Width;
+            trayIcon.Icon = count == 0 ? AppIcon.Get(size) : AppIcon.Attention(size);
+            trayIcon.Text = count == 0 ? "RcloneMount"
+                : $"RcloneMount - {count} {(count == 1 ? "drive needs" : "drives need")} attention";
         }
 
         private async Task MountFromTrayAsync(Mount m)

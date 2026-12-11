@@ -1,3 +1,4 @@
+using System;
 using System.Windows.Forms;
 using RcloneMount.Models;
 using RcloneMount.Services;
@@ -66,6 +67,84 @@ public class DriveListModelTests
         Assert.EndsWith(", " + RcloneStatsPoller.FormatRate(1024), Detail(MountRowStatus.Mounted, 2, 1024));
         Assert.Equal("1 upload waiting", Detail(MountRowStatus.Detached, 1, 1048576));
         Assert.DoesNotContain("upload", Detail(MountRowStatus.Stopped, 2, 1048576));
+    }
+
+    private static string FailedDetail(string? reason)
+    {
+        var drive = Drive(failed: true);
+        drive.FailureReason = reason;
+        return DriveListModel.Describe(drive, MountRowStatus.Stopped, false, 0, 0).Detail;
+    }
+
+    [Theory]
+    [InlineData(null, "see Log")]
+    [InlineData("  \r\n ", "see Log")]
+    [InlineData("nas.local did not answer", "nas.local did not answer")]
+    [InlineData("couldn't list:\r\n\t403 denied", "couldn't list: 403 denied")]
+    public void Failed_ShowsTheReason_OnOneLine(string? reason, string shown) => Assert.Equal(shown, FailedDetail(reason));
+
+    [Theory]
+    [InlineData("login failed pass=hunter2")]
+    [InlineData("bad flag --sftp-pass hunter2")]
+    [InlineData("Authorization: Bearer hunter2")]
+    [InlineData("token expired: {\"access_token\":\"hunter2\",\"expiry\":\"x\"}")]
+    [InlineData("config {\"refresh_token\": \"a\\\"hunter2\"}")]
+    public void Failed_NeverShowsASecret(string reason)
+    {
+        var shown = FailedDetail(reason);
+
+        Assert.DoesNotContain("hunter2", shown);
+        Assert.Contains("[REDACTED]", shown);
+    }
+
+    [Fact]
+    public void Failed_CutsALongReason_To90()
+    {
+        var shown = FailedDetail(new string('x', 5000));
+
+        Assert.Equal(new string('x', 89) + "…", shown);
+        Assert.Equal(new string('x', 90), FailedDetail(new string('x', 90)));
+        // Not through the middle of a two-char character.
+        Assert.Equal(new string('x', 88) + "…", FailedDetail(new string('x', 88) + "\U0001F600" + "yy"));
+    }
+
+    [Fact]
+    public void Retrying_SaysWhichTry()
+    {
+        var drive = Drive(auto: true);
+        drive.RetryAttempt = 3;
+
+        var detached = DriveListModel.Describe(drive, MountRowStatus.Detached, false, 1, 0);
+        Assert.Equal(("Not responding", "reconnecting, try 3 · 1 upload waiting"), (detached.Word, detached.Detail));
+
+        // Between tries rclone is not running.
+        var waiting = DriveListModel.Describe(drive, MountRowStatus.Stopped, false, 0, 0);
+        Assert.Equal((DriveGroup.NeedsAttention, "Not responding", "reconnecting, try 3", DriveTone.Warn),
+            (waiting.Group, waiting.Word, waiting.Detail, waiting.Tone));
+        Assert.Equal((DriveAction.TryAgain, (DriveAction?)DriveAction.Connect), (waiting.Primary, waiting.Toggle));
+
+        Assert.Equal("Connected", DriveListModel.Describe(drive, MountRowStatus.Mounted, false, 0, 0).Word);
+        Assert.Equal("Remote missing", DriveListModel.Describe(drive, MountRowStatus.Stopped, true, 0, 0).Word);
+        drive.MountFailed = true;
+        Assert.Equal("Couldn't connect", DriveListModel.Describe(drive, MountRowStatus.Stopped, false, 0, 0).Word);
+    }
+
+    [Fact]
+    public void OutputReason_PicksTheLineThatSaysWhy()
+    {
+        Assert.Null(DriveListModel.OutputReason(Array.Empty<string>()));
+        Assert.Equal("Failed to create file system: no route", DriveListModel.OutputReason(new[]
+        {
+            "2026/12/11 10:00:00 CRITICAL: Failed to create file system: no route",
+            "2026/12/11 10:00:01 NOTICE: bye",
+            "",
+        }));
+        Assert.Equal("last words", DriveListModel.OutputReason(new[] { "first", "last words", " " }));
+        // The password hint is appended after rclone's own words: it is the thing to do.
+        Assert.Equal(RcloneConfigPassword.RefreshHint, DriveListModel.OutputReason(new[]
+        {
+            "ERROR : unable to decrypt configuration", RcloneConfigPassword.RefreshHint,
+        }));
     }
 
     [Theory]

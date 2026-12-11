@@ -401,6 +401,7 @@ namespace RcloneMount
             checkForUpdatesOnStartup = settings.CheckForUpdatesOnStartup;
             autoInstallUpdates = settings.AutoInstallUpdates;
             notificationsEnabled = settings.NotificationsEnabled;
+            googleKeyNoticeLaterUtc = settings.GoogleKeyNoticeLaterUtc;
             firstRunSetupDone = settings.FirstRunSetupDone;
             themePreferenceOverride = string.IsNullOrWhiteSpace(settings.ThemePreference) ? "Auto" : settings.ThemePreference;
             HookSystemThemeChanges();
@@ -672,6 +673,8 @@ namespace RcloneMount
                     return;
 
                 mount.MountFailed = true; // painted by the refresh queued above
+                mount.FailureReason = DriveListModel.OutputReason(e.RecentOutput);
+                mount.RcloneOutput = e.RecentOutput;
                 if (mount.AutoMount)
                 {
                     Notify("Mount dropped",
@@ -681,9 +684,7 @@ namespace RcloneMount
                     return;
                 }
 
-                var tail = e.RecentOutput.Count == 0
-                    ? "(no output captured)"
-                    : string.Join(Environment.NewLine, e.RecentOutput);
+                var tail = e.RecentOutput.Count == 0 ? "(no output captured)" : DriveListModel.OutputText(e.RecentOutput);
 
                 // Always fire a tray balloon so the user knows even when the window is
                 // hidden. Only pop the modal log dialog when the window is actually
@@ -769,6 +770,7 @@ namespace RcloneMount
                     CheckForUpdatesOnStartup = checkForUpdatesOnStartup,
                     AutoInstallUpdates = autoInstallUpdates,
                     NotificationsEnabled = notificationsEnabled,
+                    GoogleKeyNoticeLaterUtc = googleKeyNoticeLaterUtc,
                     FirstRunSetupDone = firstRunSetupDone,
                     ThemePreference = themePreferenceOverride,
                     BackupsFolderOverride = backupsFolderOverride,

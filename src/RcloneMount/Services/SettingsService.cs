@@ -18,6 +18,8 @@ namespace RcloneMount.Services
         public bool FirstRunSetupDone { get; set; }
         public string ThemePreference { get; set; } = "Auto"; // Auto | Light | Dark
         public bool NotificationsEnabled { get; set; } = true;
+        // When "Later" was last clicked on the Google key notice.
+        public DateTime? GoogleKeyNoticeLaterUtc { get; set; }
         // When set, settings backups go here instead of %AppData%\RcloneMount\backups.
         public string? BackupsFolderOverride { get; set; }
         public List<Mount> Mounts { get; set; } = new();

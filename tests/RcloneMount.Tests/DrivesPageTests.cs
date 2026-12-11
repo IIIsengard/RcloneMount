@@ -458,8 +458,10 @@ public class DrivesPageTests
 
         Assert.True(notice.Visible);
         Assert.False(notice.UseMnemonic);
-        Assert.Equal($"{name} uses rclone's shared Google key, which stops working in 2026. Show me how", notice.Text);
-        var link = notice.Links.Cast<LinkLabel.Link>().Single();
+        Assert.Equal($"{name} uses rclone's shared Google key, which stops working in 2026. Show me how · Later", notice.Text);
+        var link = notice.Links.Cast<LinkLabel.Link>().First();
+        var later = notice.Links.Cast<LinkLabel.Link>().Last();
+        Assert.Equal("Later", new StringInfo(notice.Text).SubstringByTextElements(later.Start, later.Length));
         Assert.Equal("Show me how", new StringInfo(notice.Text).SubstringByTextElements(link.Start, link.Length));
         Assert.Equal(guide, notice.Tag);
         Assert.Equal((Theme.WarnTint, Theme.TextPrimary, Theme.AccentHover), (notice.BackColor, notice.ForeColor, notice.LinkColor));
@@ -478,13 +480,210 @@ public class DrivesPageTests
         Set(form, "remotes", new[] { next });
         Call(form, "RefreshDrives");
 
-        link = notice.Links.Cast<LinkLabel.Link>().Single();
+        link = notice.Links.Cast<LinkLabel.Link>().First();
         Assert.Equal("Show me how", notice.Text.Substring(link.Start, link.Length));
 
         next.Parameters["client_id"] = "mine";
         Call(form, "RefreshDrives");
 
         Assert.False(notice.Visible);
+    });
+
+    [Fact]
+    public void Later_HidesTheNotice_ForAWeek() => Sta(() =>
+    {
+        var form = Page(Drive(Letters[0], "g"));
+        Set(form, "activityLog", new ActivityLog());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "g", Type = "drive" } });
+        Call(form, "RefreshDrives");
+        using var window = Window(form);
+        var notice = (LinkLabel)Get(form, "driveKeyNotice")!;
+        Assert.True(notice.Visible);
+        var before = DateTime.UtcNow;
+
+        typeof(LinkLabel).GetMethod("OnLinkClicked", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(notice, new object[] { new LinkLabelLinkClickedEventArgs(notice.Links.Cast<LinkLabel.Link>().Last()) });
+        Finish(null);
+
+        Assert.False(notice.Visible);
+        var saved = SettingsService.LoadAsync().GetAwaiter().GetResult().GoogleKeyNoticeLaterUtc;
+        Assert.InRange(saved!.Value, before, DateTime.UtcNow);
+        Call(form, "RefreshDrives");
+        Assert.False(notice.Visible);
+
+        Set(form, "googleKeyNoticeLaterUtc", DateTime.UtcNow.AddDays(-6.9));
+        Call(form, "RefreshDrives");
+        Assert.False(notice.Visible);
+        Set(form, "googleKeyNoticeLaterUtc", DateTime.UtcNow.AddDays(-7.1));
+        Call(form, "RefreshDrives");
+        Assert.True(notice.Visible);
+    });
+
+    // The row's reason comes from the failure itself, and a good start drops it.
+    [Fact]
+    public void AFailedStart_KeepsWhy_AndAGoodOneClearsIt() => Sta(() =>
+    {
+        using var service = new RcloneMountService("no-rclone.exe");
+        var (form, mount, _) = Running(service);
+        Processes(service).Remove(mount.Id); // so the next start really runs the missing rclone
+        mount.RemoteName = "rr"; // a one-letter name is refused before rclone is run
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "rr", Type = "local" } });
+
+        var failed = Begin(form, "StartRcloneAsync", mount);
+        Assert.Throws<System.ComponentModel.Win32Exception>(() => Finish(failed));
+
+        Assert.True(mount.MountFailed);
+        Assert.False(string.IsNullOrEmpty(mount.FailureReason));
+
+        CliMountTests.PretendMounted(service, mount); // the next start finds it up
+        Call(form, "StartRcloneAsync", mount);
+
+        Assert.False(mount.MountFailed);
+        Assert.Null(mount.FailureReason);
+    });
+
+    [Fact]
+    public void TryCount_SurvivesARestartedLoop_AndEndsWithIt() => Sta(() =>
+    {
+        var drive = Drive(Letters[0]);
+        var form = Page(drive);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+        try
+        {
+            Call(form, "ScheduleRetry", drive);
+            Assert.Equal(1, drive.RetryAttempt);
+            Call(form, "ScheduleRetry", drive); // rclone started and exited again
+            Assert.Equal(2, drive.RetryAttempt);
+
+            Call(form, "KeepUnmounted", drive);
+            Assert.Equal(0, drive.RetryAttempt);
+        }
+        finally { Call(form, "CancelRetry", drive.Id); }
+    });
+
+    [Fact]
+    public void ADriveThatAnswersAgain_ForgetsItsTries() => Sta(() =>
+    {
+        using var service = new RcloneMountService("no-rclone.exe");
+        var (form, mount, _) = Running(service);
+        Set(form, "unhealthyPollHits", new Dictionary<string, int>());
+        Set(form, "recoverDeferred", Activator.CreateInstance(Field("recoverDeferred").FieldType)!);
+        mount.RetryAttempt = 4;
+
+        Call(form, "RunDetachWatchdog", new Dictionary<string, MountSample> { [mount.Id] = new() { MountId = mount.Id, Healthy = true } });
+
+        Assert.Equal(0, mount.RetryAttempt);
+    });
+
+    [Fact]
+    public void Menu_HasIcons_AndOffersTheOutputWhenThereIsSome() => Sta(() =>
+    {
+        var drive = Drive(Letters[0], failed: true);
+        var form = Page(drive);
+        ContextMenuStrip Build() => (ContextMenuStrip)typeof(MainForm).GetMethod("BuildDriveMenu", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(form, new object[] { Rows(form).Single() })!;
+
+        using (var menu = Build())
+        {
+            Assert.IsType<ThemedMenuRenderer>(menu.Renderer);
+            var items = menu.Items.OfType<ToolStripMenuItem>().ToArray();
+            Assert.All(items, i => Assert.IsType<MenuIcon>(i.Tag));
+            Assert.All(items, i => Assert.NotNull(i.Image));
+            Assert.Equal(new[] { "Remove drive…" }, items.Where(i => ((MenuIcon)i.Tag!).Critical).Select(i => i.Text));
+            Assert.Contains(items, i => i.Text == "Show log");
+        }
+
+        drive.RcloneOutput = new[] { "ERROR : boom" };
+        using var withOutput = Build();
+        var texts = withOutput.Items.OfType<ToolStripMenuItem>().Select(i => i.Text).ToArray();
+        Assert.Contains("Show rclone output", texts);
+        Assert.DoesNotContain("Show log", texts);
+    });
+
+    [Fact]
+    public void RcloneOutput_IsRedactedBeforeItIsShown()
+    {
+        var text = DriveListModel.OutputText(new[] { "pass=hunter2", "token {\"access_token\":\"hunter3\"}" });
+
+        Assert.DoesNotContain("hunter", text);
+        Assert.Equal(2, text.Split(Environment.NewLine).Length);
+    }
+
+    [Theory]
+    [InlineData(ThemeMode.Light)]
+    [InlineData(ThemeMode.Dark)]
+    public void Menus_ArePaintedInTheTheme(ThemeMode mode) => Sta(() =>
+    {
+        var before = Theme.Mode;
+        try
+        {
+            Theme.SetMode(mode);
+            using var menu = new ContextMenuStrip { Renderer = new ThemedMenuRenderer() };
+            menu.Items.Add(ThemedMenuRenderer.Item("Remove drive…", Glyphs.Remove, critical: true));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Silence notifications") { Checked = true });
+            menu.CreateControl();
+            menu.Size = menu.PreferredSize;
+            menu.PerformLayout();
+            using var bitmap = new Bitmap(menu.Width, menu.Height);
+            menu.DrawToBitmap(bitmap, new Rectangle(Point.Empty, menu.Size));
+
+            var colours = new Dictionary<int, int>();
+            for (var x = 0; x < bitmap.Width; x++)
+                for (var y = 0; y < bitmap.Height; y++)
+                {
+                    var c = bitmap.GetPixel(x, y).ToArgb();
+                    colours[c] = colours.GetValueOrDefault(c) + 1;
+                }
+            Assert.Equal(Theme.SurfaceRaised.ToArgb(), colours.MaxBy(c => c.Value).Key);
+        }
+        finally { Theme.SetMode(before); }
+    });
+
+    [Fact]
+    public void TrayMenu_AndItsSubmenus_AreThemed() => Sta(() =>
+    {
+        var form = Shell();
+        ((List<Mount>)Get(form, "mounts")!).Add(Drive(Letters[0]));
+        using var menu = new ContextMenuStrip();
+        Set(form, "trayMenu", menu);
+
+        Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+
+        Assert.IsType<ThemedMenuRenderer>(menu.Renderer);
+        var sub = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.HasDropDownItems);
+        Assert.IsType<ThemedMenuRenderer>(sub.DropDown.Renderer);
+    });
+
+    [Fact]
+    public void TrayIcon_HasADot_WhileADriveNeedsAttention() => Sta(() =>
+    {
+        var drive = Drive(Letters[0]);
+        var form = Page(drive);
+        using var tray = new NotifyIcon(); // never made visible
+        Set(form, "trayIcon", tray);
+        var size = SystemInformation.SmallIconSize.Width;
+
+        drive.MountFailed = true;
+        Call(form, "RefreshDrives");
+
+        Assert.Same(AppIcon.Attention(size), tray.Icon);
+        Assert.Equal("RcloneMount - 1 drive needs attention", tray.Text);
+        using (var dotted = tray.Icon!.ToBitmap())
+            Assert.Equal(Theme.TrayAttention.ToArgb(), dotted.GetPixel(size * 3 / 4, size * 3 / 4).ToArgb());
+
+        drive.MountFailed = false;
+        Call(form, "RefreshDrives");
+
+        Assert.Same(AppIcon.Get(size), tray.Icon);
+        Assert.Equal("RcloneMount", tray.Text);
+
+        // On the way out the icon is already gone; a late refresh must leave it alone.
+        tray.Dispose();
+        Set(form, "shutdownComplete", true);
+        drive.MountFailed = true;
+        Call(form, "RefreshDrives");
     });
 
     // The side bar and the Drives page on a shown window off the screen.

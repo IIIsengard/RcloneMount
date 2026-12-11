@@ -66,6 +66,9 @@ namespace RcloneMount.UI
         // Text on a Warn fill: dark mode's amber is too light for white. Not in SnapshotAll (white there is TextOnAccent).
         public static Color TextOnWarn     => IsDark ? RGB(0x14, 0x16, 0x1B) : Color.White;
 
+        // The tray icon's dot, on the taskbar and not on the app's surfaces: the same amber in both themes.
+        public static Color TrayAttention  => RGB(0xF5, 0x9E, 0x0B);
+
         // Rail selection tints
         public static Color RailActiveBg   => IsDark ? RGB(0x26, 0x2A, 0x35) : RGB(0xE8, 0xEB, 0xF4);
         public static Color RailHoverBg    => IsDark ? RGB(0x1F, 0x22, 0x29) : RGB(0xEE, 0xF0, 0xF5);
