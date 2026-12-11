@@ -11,9 +11,9 @@ public class ThemeContrastTests
     // Every text colour with every background the app draws it on. All of it is small text: AA needs 4.5:1.
     private static readonly (string Text, string[] Backgrounds)[] Pairs =
     {
-        ("TextPrimary",   new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "WarnTint" }),
+        ("TextPrimary",   new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "WarnTint", "AccentTint" }),
         ("TextSecondary", new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "BorderEmphasis" }),
-        ("TextTertiary",  new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg" }),
+        ("TextTertiary",  new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "RailActiveBg", "RailHoverBg", "AccentTint" }),
         ("Accent",        new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "AccentTint" }),
         ("AccentHover",   new[] { "SurfaceBase", "SurfaceRaised", "WarnTint" }),
         ("Good",          new[] { "SurfaceBase", "SurfaceRaised", "SurfaceSunken", "GoodTint" }),

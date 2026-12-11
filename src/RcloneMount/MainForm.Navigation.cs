@@ -15,6 +15,8 @@ namespace RcloneMount
     {
         private Dictionary<AppPage, (Panel Page, Button Item)> pages = null!;
         private AppPage currentPage;
+        private int driveAttention;
+        private Panel? speedFooter;
 
         private void BuildNavigation(Panel nav, Panel content)
         {
@@ -40,6 +42,16 @@ namespace RcloneMount
                     AutoScroll = page is AppPage.Settings or AppPage.About,
                 };
                 var item = MakePillTab(page.ToString(), isActive: false);
+                item.SetGlyph(page switch
+                {
+                    AppPage.Drives => Glyphs.Drive,
+                    AppPage.Transfers => Glyphs.Transfers,
+                    AppPage.Jobs => Glyphs.Jobs,
+                    AppPage.Accounts => Glyphs.Account,
+                    AppPage.Log => Glyphs.Log,
+                    AppPage.Settings => Glyphs.Settings,
+                    _ => Glyphs.About,
+                });
                 // A mouse click moves focus off the item; a keyboard user stays on it.
                 item.Click += (_, e) =>
                 {
@@ -64,21 +76,72 @@ namespace RcloneMount
             brand.Controls.Add(brandIcon);
             brand.Controls.Add(brandName);
 
-            // Docked last-added first: the border, the brand, then the two columns. Tab order is the add order.
+            speedFooter = BuildSpeedFooter();
+            TransfersChanged += UpdateNavBadges;
+
+            // Docked last-added first: the border, the brand, the speeds, then the two columns. Tab order is the add order.
             nav.Controls.Add(main);
             nav.Controls.Add(bottom);
+            nav.Controls.Add(speedFooter);
             nav.Controls.Add(brand);
             nav.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Theme.BorderSubtle });
         }
 
-        // Ctrl+1…6 open the pages from Drives to Settings; Ctrl+N and Ctrl+F act on the Drives page.
+        // Download and upload speed under a rule, at the foot of the column. Painted, so each number can be bold.
+        private Panel BuildSpeedFooter()
+        {
+            var plain = new Font(Font.FontFamily, 8.25f);
+            var bold = new Font(plain, FontStyle.Bold);
+            var line = Math.Max(TextRenderer.MeasureText("Ag", plain).Height, TextRenderer.MeasureText("Ag", bold).Height);
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = line * 2 + 19, BackColor = Color.Transparent };
+            footer.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(pen, 8, 0, footer.Width - 9, 0);
+                var y = 8;
+                foreach (var (arrow, rate, word) in new[] { ("↓", aggregateDownBytesPerSecond, "down"), ("↑", aggregateUpBytesPerSecond, "up") })
+                {
+                    var x = 16;
+                    foreach (var (text, font, color) in new[]
+                    {
+                        (arrow, plain, Theme.TextSecondary),
+                        (Services.RcloneStatsPoller.FormatRate(rate), bold, Theme.TextPrimary),
+                        (word, plain, Theme.TextTertiary),
+                    })
+                    {
+                        TextRenderer.DrawText(e.Graphics, text, font, new Point(x, y), color, TextFormatFlags.NoPadding);
+                        x += TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding).Width + 6;
+                    }
+                    y += line + 2;
+                }
+            };
+            footer.AccessibleName = SpeedText();
+            return footer;
+        }
+
+        private string SpeedText() =>
+            $"Download {Services.RcloneStatsPoller.FormatRate(aggregateDownBytesPerSecond)}, upload {Services.RcloneStatsPoller.FormatRate(aggregateUpBytesPerSecond)}";
+
+        private void ShowSpeeds()
+        {
+            if (speedFooter is null || speedFooter.AccessibleName == SpeedText()) return;
+            speedFooter.AccessibleName = SpeedText();
+            speedFooter.Invalidate();
+        }
+
+        // Ctrl+1…6 open the pages from Drives to Settings, Ctrl+Tab and Ctrl+Shift+Tab step through all of them;
+        // Ctrl+N and Ctrl+F act on the Drives page.
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (keyData is >= (Keys.Control | Keys.D1) and <= (Keys.Control | Keys.D6))
             {
-                var page = (AppPage)((keyData & Keys.KeyCode) - Keys.D1);
-                ShowPage(page);
-                pages[page].Item.Focus(); // not left on the page that went away, where Del would still act
+                OpenFromKeyboard((AppPage)((keyData & Keys.KeyCode) - Keys.D1));
+                return true;
+            }
+            if (keyData is (Keys.Control | Keys.Tab) or (Keys.Control | Keys.Shift | Keys.Tab))
+            {
+                var step = keyData.HasFlag(Keys.Shift) ? pages.Count - 1 : 1;
+                OpenFromKeyboard((AppPage)(((int)currentPage + step) % pages.Count));
                 return true;
             }
             if (currentPage == AppPage.Drives)
@@ -98,13 +161,35 @@ namespace RcloneMount
             return base.ProcessCmdKey(ref msg, keyData);
         }
 
+        private void OpenFromKeyboard(AppPage page)
+        {
+            ShowPage(page);
+            pages[page].Item.Focus(); // not left on the page that went away, where Del would still act
+        }
+
         // The Drives item counts the drives that need attention, so it shows from every page.
         private void ShowDriveAttention(int count)
         {
+            driveAttention = count;
+            UpdateNavBadges();
+        }
+
+        private void UpdateNavBadges()
+        {
             if (pages is null) return; // the side bar was never built
-            var item = pages[AppPage.Drives].Item;
-            item.Text = count == 0 ? "Drives" : $"Drives · {count}";
-            item.AccessibleName = count == 0 ? null : $"Drives, {count} need attention";
+            void Show(AppPage page, int count, string unit, NavTone tone, string says) =>
+                ((NavButton)pages[page].Item).SetBadge(count, unit, tone, count == 0 ? null : $"{page}, {says}");
+            void Total(AppPage page, int count, string noun) =>
+                Show(page, count, "", NavTone.Plain, $"{count} {noun}{(count == 1 ? "" : "s")}");
+
+            if (driveAttention > 0)
+                Show(AppPage.Drives, driveAttention, "", NavTone.Warning,
+                    $"{driveAttention} need{(driveAttention == 1 ? "s" : "")} attention");
+            else Total(AppPage.Drives, mounts.Count, "drive");
+            var failed = FailedTodayCount;
+            Show(AppPage.Transfers, failed, "failed", NavTone.Critical, $"{failed} failed today");
+            Total(AppPage.Jobs, jobs.Count, "job");
+            Total(AppPage.Accounts, remotes.Count, "account");
         }
 
         private void ShowPage(AppPage page)

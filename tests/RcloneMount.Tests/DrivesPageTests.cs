@@ -423,23 +423,108 @@ public class DrivesPageTests
     {
         var form = Shell();
         var drive = Drive(Letters[0]);
-        ((List<Mount>)Get(form, "mounts")!).Add(drive);
+        ((List<Mount>)Get(form, "mounts")!).AddRange(new[] { drive, Drive(Letters[1]) });
         using var window = Navigated(form);
-        var item = Entry(form, AppPage.Drives).Item;
-        Assert.Equal("Drives", item.Text);
-        Assert.Null(item.AccessibleName);
+        var item = Item(form, AppPage.Drives);
+        Assert.Equal(("Drives", "2", NavTone.Plain, "Drives, 2 drives"), Said(item));
 
         drive.MountFailed = true;
         Call(form, "RefreshDrives");
 
-        Assert.Equal("Drives · 1", item.Text);
-        Assert.Equal("Drives, 1 need attention", item.AccessibleName);
+        Assert.Equal(("Drives", "1", NavTone.Warning, "Drives, 1 needs attention"), Said(item));
 
         drive.MountFailed = false;
         Call(form, "RefreshDrives");
 
-        Assert.Equal("Drives", item.Text);
-        Assert.Null(item.AccessibleName);
+        Assert.Equal(("Drives", "2", NavTone.Plain, "Drives, 2 drives"), Said(item));
+    });
+
+    [Fact]
+    public void NavCounts_ForTransfersJobsAndAccounts() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+        var (transfers, jobs, accounts) = (Item(form, AppPage.Transfers), Item(form, AppPage.Jobs), Item(form, AppPage.Accounts));
+        Assert.All(new[] { transfers, jobs, accounts }, i => Assert.Equal(("", (string?)null), (i.BadgeShown, i.AccessibleName)));
+
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+        Call(form, "RefreshDrives"); // what a new account list ends with
+        ((List<TransferJob>)Get(form, "jobs")!).AddRange(new[] { new TransferJob(), new TransferJob() });
+        Call(form, "RefreshJobsList");
+        ((List<TransferHistoryEntry>)Get(form, "transferHistory")!).Add(
+            new TransferHistoryEntry { RemoteName = "r", FileName = "f", Error = "denied", CompletedAtUtc = DateTime.UtcNow });
+        Call(form, "ShowTransferSummary");
+
+        Assert.Equal(("Transfers", "1 failed", NavTone.Critical, "Transfers, 1 failed today"), Said(transfers));
+        Assert.Equal(("Jobs", "2", NavTone.Plain, "Jobs, 2 jobs"), Said(jobs));
+        Assert.Equal(("Accounts", "1", NavTone.Plain, "Accounts, 1 account"), Said(accounts));
+    });
+
+    // Where the word does not fit beside the page name (150 %), the number stays and the accessible name says the rest.
+    [Fact]
+    public void NavBadge_DropsItsWord_WhenItDoesNotFit() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+        var item = Item(form, AppPage.Transfers);
+        item.SetBadge(1, "failed", NavTone.Critical, "Transfers, 1 failed today");
+        Assert.Equal("1 failed", item.BadgeShown);
+
+        item.Width -= 40;
+
+        Assert.Equal("1", item.BadgeShown);
+    });
+
+    [Fact]
+    public void SideBar_ShowsTheSpeeds() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+        using var status = new Label();
+        Set(form, "lblStatus", status);
+        var footer = (Control)Get(form, "speedFooter")!;
+        Assert.Equal("Download 0 B/s, upload 0 B/s", footer.AccessibleName);
+
+        Set(form, "aggregateDownBytesPerSecond", 11.3 * 1024 * 1024);
+        Set(form, "aggregateUpBytesPerSecond", 2048.0);
+        Call(form, "UpdateStatusBar");
+
+        Assert.Equal("Download 11.3 MB/s, upload 2.0 KB/s", footer.AccessibleName);
+    });
+
+    [Fact]
+    public void SideBar_FitsAtTheMinimumHeight() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+        // MinimumSize is 560 tall, title bar and borders included.
+        window.ClientSize = new Size(window.ClientSize.Width, 560 - SystemInformation.CaptionHeight - 16);
+        var footer = (Control)Get(form, "speedFooter")!;
+        var items = Enum.GetValues<AppPage>().Select(p => Item(form, p)).ToList();
+        var main = items[(int)AppPage.Drives].Parent!;
+        var bottom = items[(int)AppPage.Log].Parent!;
+
+        Assert.True(main.Bottom <= bottom.Top, $"{main.Bounds} overlaps {bottom.Bounds}");
+        Assert.True(bottom.Bottom <= footer.Top, $"{bottom.Bounds} overlaps {footer.Bounds}");
+        Assert.True(footer.Bottom <= footer.Parent!.Height);
+    });
+
+    [Fact]
+    public void CtrlTab_MovesThroughThePages_AndWraps() => Sta(() =>
+    {
+        var form = Shell();
+        using var window = Navigated(form);
+
+        Assert.True(Shortcut(form, Keys.Control | Keys.Tab));
+        AssertOnly(form, AppPage.Transfers);
+        Assert.True(Item(form, AppPage.Transfers).Focused);
+
+        Assert.True(Shortcut(form, Keys.Control | Keys.Shift | Keys.Tab));
+        Assert.True(Shortcut(form, Keys.Control | Keys.Shift | Keys.Tab));
+        AssertOnly(form, AppPage.About);
+
+        Assert.True(Shortcut(form, Keys.Control | Keys.Tab));
+        AssertOnly(form, AppPage.Drives);
     });
 
     [Theory]
@@ -708,6 +793,11 @@ public class DrivesPageTests
 
     private static (Panel Page, Button Item) Entry(MainForm form, AppPage page) =>
         ((Dictionary<AppPage, (Panel Page, Button Item)>)Get(form, "pages")!)[page];
+
+    private static NavButton Item(MainForm form, AppPage page) => (NavButton)Entry(form, page).Item;
+
+    private static (string, string, NavTone, string?) Said(NavButton item) =>
+        (item.Text, item.BadgeShown, item.Tone, item.AccessibleName);
 
     private static void AssertOnly(MainForm form, AppPage page)
     {

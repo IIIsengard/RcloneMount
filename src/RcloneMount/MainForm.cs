@@ -34,10 +34,8 @@ namespace RcloneMount
         private readonly List<TransferJob> jobs = new();
         private RcloneMount.Services.RcloneStatsPoller? statsPoller;
         private System.Windows.Forms.Timer? statsTimer;
-        private double aggregateBytesPerSecond;
         private double aggregateDownBytesPerSecond;
         private double aggregateUpBytesPerSecond;
-        private string statusCenterText = "↕ 0 B/s";
 
         // Lifetime cumulative totals — persisted across sessions.
         private Services.TransferTotals lifetimeTotals = new();
@@ -230,8 +228,8 @@ namespace RcloneMount
             BuildAboutTab(Page(AppPage.About));
             ShowPage(AppPage.Drives);
 
-            // Status strip is a single label that paints three text regions itself — left
-            // (mount count), center (transfer rate), right (app version). Overlaying separate
+            // Status strip is a single label that paints two text regions itself — left
+            // (mount count) and right (app version). Overlaying separate
             // labels turned out to be fragile with Anchor+Location math, so we owner-draw.
             // It and Quit sit under the pages, as wide as they are.
             lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(pageX, 605), Size = new Size(LayoutMetrics.TabHostWidth - 106, 24), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120, 0) };
@@ -249,13 +247,8 @@ namespace RcloneMount
                 using (var solid = new SolidBrush(dotColor))
                     e.Graphics.FillEllipse(solid, dot);
 
-                // Center + right regions painted here so the strip stays a single label —
+                // The right region is painted here so the strip stays a single label —
                 // left region is handled by lblStatus's own Text/TextAlign.
-                var centerRect = new Rectangle(0, 0, lblStatus.Width, lblStatus.Height);
-                var rateColor = aggregateBytesPerSecond > 0 ? Theme.Good : lblStatus.ForeColor;
-                TextRenderer.DrawText(e.Graphics, statusCenterText, lblStatus.Font, centerRect, rateColor,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
                 var rightRect = new Rectangle(0, 0, lblStatus.Width - 12, lblStatus.Height);
                 TextRenderer.DrawText(e.Graphics, statusRightText, lblStatus.Font, rightRect, lblStatus.ForeColor,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
@@ -966,7 +959,7 @@ namespace RcloneMount
             return Apply;
         }
 
-        private Button MakePillTab(string text, bool isActive)
+        private NavButton MakePillTab(string text, bool isActive)
         {
             var b = new NavButton
             {
@@ -975,7 +968,6 @@ namespace RcloneMount
                 UseVisualStyleBackColor = false,
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.75f, FontStyle.Regular),
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(8, 0, 0, 0),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 0, 2),
             };
@@ -989,12 +981,11 @@ namespace RcloneMount
         private void SetPillActive(Button pill, bool active)
         {
             pill.AccessibleDescription = active ? "Current tab" : null;
+            if (pill is NavButton item) item.Current = active;
             if (active)
             {
-                // Use RailActiveBg (a tinted step above raised surface) so the active pill
-                // reads clearly against SurfaceSunken in both themes. In dark mode the
-                // SurfaceRaised-vs-SurfaceSunken gap is too small on its own.
-                pill.BackColor = Theme.IsDark ? Theme.RailActiveBg : Theme.SurfaceRaised;
+                // The accent tint reads against SurfaceSunken in both themes.
+                pill.BackColor = Theme.AccentTint;
                 pill.ForeColor = Theme.TextPrimary;
                 pill.Font = new Font(pill.Font, FontStyle.Bold);
                 pill.FlatAppearance.MouseOverBackColor = pill.BackColor;
@@ -1169,12 +1160,7 @@ namespace RcloneMount
                 leftText = $"{running} of {mounts.Count} mount{(mounts.Count == 1 ? "" : "s")}";
             }
             lblStatus.Text = leftText;
-            // When any direction has meaningful movement (≥ 1 KB/s to avoid twitchy 0),
-            // show ↓ down / ↑ up split. Otherwise fall back to the aggregate indicator.
-            var hasSplit = aggregateDownBytesPerSecond >= 1024 || aggregateUpBytesPerSecond >= 1024;
-            statusCenterText = hasSplit
-                ? $"↓ {Services.RcloneStatsPoller.FormatRate(aggregateDownBytesPerSecond)}   ↑ {Services.RcloneStatsPoller.FormatRate(aggregateUpBytesPerSecond)}"
-                : $"↕ {Services.RcloneStatsPoller.FormatRate(aggregateBytesPerSecond)}";
+            ShowSpeeds();
             statusRightText  = $"RcloneMount v{AppVersion}";
             lblStatus.Invalidate();
         }

@@ -359,6 +359,7 @@ namespace RcloneMount
         // rows on every change rather than doing MountRow-style reconcile-in-place.
         private void RefreshJobsList()
         {
+            UpdateNavBadges();
             if (jobsFlow is null || jobsEmpty is null) return;
             jobsFlow.SuspendLayout();
             foreach (Control c in jobsFlow.Controls) c.Dispose();

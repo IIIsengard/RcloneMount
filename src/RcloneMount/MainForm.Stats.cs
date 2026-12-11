@@ -52,7 +52,6 @@ namespace RcloneMount
             try
             {
                 stats = await statsPoller.PollAsync();
-                aggregateBytesPerSecond = stats.BytesPerSecond;
                 aggregateDownBytesPerSecond = stats.DownBytesPerSecond;
                 aggregateUpBytesPerSecond   = stats.UpBytesPerSecond;
                 lastTransfers = stats.ActiveTransfers;
@@ -61,7 +60,6 @@ namespace RcloneMount
             }
             catch
             {
-                aggregateBytesPerSecond = 0;
                 aggregateDownBytesPerSecond = 0;
                 aggregateUpBytesPerSecond = 0;
                 lastTransfers = Array.Empty<TransferInfo>();
