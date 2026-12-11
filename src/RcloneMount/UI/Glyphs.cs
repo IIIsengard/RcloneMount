@@ -31,6 +31,8 @@ namespace RcloneMount.UI
         public const string ChevronRight = "\uE76C";
         public const string ChevronDown = "\uE70D";
         public const string Calendar = "\uE787";
+        public const string Pause = "\uE769";
+        public const string Play = "\uE768";
         public const string Key = "\uE8D7";
         public const string Duplicate = "\uE8C8";
         public const string Config = "";

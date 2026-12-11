@@ -334,7 +334,7 @@ public class UiTextTests
         var started = new List<string>();
         using var dialog = SavedJobDialog(SavedJob(), started);
         ((TextBox)Of(dialog, "txtName")).Text = "renamed";
-        ((TextBox)Of(dialog, "txtSchedule")).Text = "daily 03:00";
+        ((ThemedDropDown)Of(dialog, "cbRuns")).SelectedIndex = 2; // Every day
 
         Invoke(dialog, "StartAndClose", false);
 

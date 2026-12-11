@@ -584,10 +584,16 @@ namespace RcloneMount
             return changed;
         }
 
-        internal static void UpsertInto(List<TransferJob> jobs, TransferJob incoming)
+        internal static void UpsertInto(List<TransferJob> jobs, TransferJob incoming, DateTimeOffset? now = null)
         {
             var idx = jobs.FindIndex(j => j.Id == incoming.Id);
-            if (idx < 0) { jobs.Add(incoming); return; }
+            if (idx < 0)
+            {
+                // A new job whose time today has passed starts at the next slot, not at once.
+                Schedule.SkipMissed(incoming, now ?? DateTimeOffset.Now);
+                jobs.Add(incoming);
+                return;
+            }
             // The dialog only knows the editable fields; keep the run history and the schedule
             // watermark, or editing a job would make it fire again today. A run still in progress
             // is recorded on the new object by CompleteRun.
@@ -603,6 +609,7 @@ namespace RcloneMount
                 incoming.LastScheduledFireUtc = DateTime.UtcNow;
             incoming.LastRunUtc = old.LastRunUtc;
             incoming.LastResultKind = old.LastResultKind;
+            incoming.SchedulePaused = old.SchedulePaused && !string.IsNullOrEmpty(incoming.Schedule);
             incoming.InFlight = old.InFlight;
             incoming.InFlightStartedUtc = old.InFlightStartedUtc;
             jobs[idx] = incoming;

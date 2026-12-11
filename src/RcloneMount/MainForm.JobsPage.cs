@@ -208,7 +208,7 @@ namespace RcloneMount
             jobMenu.Show(row.MoreButton, new Point(0, row.MoreButton.Height));
         }
 
-        // The ⋯ menu. There is no pause: a job's schedule is cleared in Edit.
+        // The ⋯ menu. Pause only switches the schedule off; Run still works, and Edit changes or clears it.
         private ContextMenuStrip BuildJobMenu(JobRow row)
         {
             var job = row.Job;
@@ -221,12 +221,24 @@ namespace RcloneMount
                 menu.Items.Add(item);
             }
 
+            if (!string.IsNullOrWhiteSpace(job.Schedule))
+                Add(job.SchedulePaused ? "Resume schedule" : "Pause schedule", job.SchedulePaused ? Glyphs.Play : Glyphs.Pause,
+                    () => SetSchedulePaused(job, !job.SchedulePaused));
             Add("Duplicate", Glyphs.Duplicate, () => DuplicateJob(job));
             if (job.LastRunUtc is not null || LastRunOf(job) is not null)
                 Add("Show last output", Glyphs.Log, () => ShowJobOutput(job));
             menu.Items.Add(new ToolStripSeparator());
             Add("Remove job…", Glyphs.Remove, async () => await RunJobActionAsync(job, JobAction.Remove), "Del", critical: true);
             return menu;
+        }
+
+        // Resuming does not run for the time spent paused: the next run is the next normal slot.
+        private void SetSchedulePaused(TransferJob job, bool paused)
+        {
+            job.SchedulePaused = paused;
+            if (!paused) Schedule.SkipMissed(job, DateTimeOffset.Now);
+            _ = SaveSettingsAsync();
+            RefreshJobsList();
         }
 
         private JobRun? LastRunOf(TransferJob job) => jobQueue?.Snapshot()

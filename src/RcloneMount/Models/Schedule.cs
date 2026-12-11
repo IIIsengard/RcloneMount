@@ -3,6 +3,9 @@ using System.Linq;
 
 namespace RcloneMount.Models
 {
+    // The choices of the job dialog's "Runs" drop-down, in its order.
+    public enum ScheduleKind { Manual, EveryHours, Daily, Weekdays, Days }
+
     // Parsed TransferJob.Schedule text, local time:
     //   "daily HH:MM" | "weekdays HH:MM" | "mon,wed HH:MM" | "every Nh" (1-168). Empty = manual only.
     // Everything that reads the text (dialog, scheduler, Jobs list) goes through here, so a
@@ -20,6 +23,38 @@ namespace RcloneMount.Models
         private Schedule() { }
 
         public bool IsInterval => everyHours > 0;
+
+        public ScheduleKind Kind => everyHours > 0 ? ScheduleKind.EveryHours
+            : dayMask == 0x7F ? ScheduleKind.Daily : dayMask == 0b0111110 ? ScheduleKind.Weekdays : ScheduleKind.Days;
+        public int Hours => everyHours;
+        public TimeSpan Time => time;
+        public int DayMask => dayMask;   // bit per DayOfWeek, Sunday = bit 0
+
+        // Monday first, as people read a week.
+        private static readonly int[] WeekOrder = { 1, 2, 3, 4, 5, 6, 0 };
+
+        // The picker's choices as the saved text (the syntax above), so settings files stay compatible.
+        public static string Format(ScheduleKind kind, int hours, TimeSpan time, int dayMask) => kind switch
+        {
+            ScheduleKind.Manual => "",
+            ScheduleKind.EveryHours => $"every {hours}h",
+            ScheduleKind.Daily => "daily " + Clock(time),
+            ScheduleKind.Weekdays => "weekdays " + Clock(time),
+            _ => string.Join(",", WeekOrder.Where(d => (dayMask & (1 << d)) != 0).Select(d => DayNames[d])) + " " + Clock(time),
+        };
+
+        // The schedule in words for the dialog and the Jobs cards: "every day at 02:00", "Mon, Wed at 21:30".
+        public string Phrase => Kind switch
+        {
+            ScheduleKind.EveryHours => everyHours == 1 ? "every hour" : $"every {everyHours} hours",
+            ScheduleKind.Daily => "every day at " + Clock(time),
+            ScheduleKind.Weekdays => "weekdays at " + Clock(time),
+            _ => string.Join(", ", WeekOrder.Where(d => (dayMask & (1 << d)) != 0).Select(d => DayName(d))) + " at " + Clock(time),
+        };
+
+        public static string DayName(int dayOfWeek) => char.ToUpperInvariant(DayNames[dayOfWeek][0]) + DayNames[dayOfWeek][1..];
+
+        private static string Clock(TimeSpan t) => $"{t.Hours:00}:{t.Minutes:00}";
 
         // True for valid text AND for empty text (schedule stays null = no schedule).
         // False sets `error` to a message fit for the dialog.
@@ -127,6 +162,14 @@ namespace RcloneMount.Models
                 if (now >= due && now - due <= OnTime) return due.UtcDateTime;
             }
             return now.UtcDateTime;
+        }
+
+        // A job that comes back (resumed after a pause, or just created) must not run for a slot that
+        // passed before: when its next run is already due, count it as fired now, so the next one is
+        // the next normal slot.
+        public static void SkipMissed(TransferJob job, DateTimeOffset now, TimeZoneInfo? tz = null)
+        {
+            if (NextRunOf(job, now, tz) is { } next && next <= now) job.LastScheduledFireUtc = now.UtcDateTime;
         }
 
         // The job's next run, or null when it has no (valid) schedule.

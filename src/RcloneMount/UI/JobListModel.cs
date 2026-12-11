@@ -6,7 +6,7 @@ using RcloneMount.Models;
 
 namespace RcloneMount.UI
 {
-    public enum JobGroup { NeedsAttention, Running, Scheduled, Manual }
+    public enum JobGroup { NeedsAttention, Running, Scheduled, Paused, Manual }
     public enum JobTone { Good, Warn, Critical, Running, Idle }
     public enum JobAction { Run, Stop, Edit, More, Remove }
 
@@ -24,8 +24,10 @@ namespace RcloneMount.UI
         public static JobState Describe(TransferJob job, JobRun? active, string? reason, DateTimeOffset now)
         {
             var schedule = job.Schedule?.Trim() ?? "";
-            var valid = schedule.Length == 0 || Schedule.TryParse(schedule, out _, out _);
-            var words = schedule.Length == 0 ? "manual" : valid ? schedule + Next(job, now) : "invalid schedule: " + schedule;
+            var valid = Schedule.TryParse(schedule, out var parsed, out _);
+            var paused = parsed is not null && job.SchedulePaused;
+            var words = parsed is null ? valid ? "manual" : "invalid schedule: " + schedule
+                : parsed.Phrase + (paused ? " · Paused" : Next(job, now));
             var (result, resultTone) = LastResult(job, reason, now.UtcDateTime);
 
             if (active?.State == JobRunState.Running)
@@ -42,8 +44,9 @@ namespace RcloneMount.UI
                 return new(JobGroup.NeedsAttention, "Schedule invalid", JobTone.Warn, words, result, resultTone, JobAction.Run, RunText);
             if (resultTone == JobTone.Critical)
                 return new(JobGroup.NeedsAttention, "Failed", JobTone.Critical, words, result, resultTone, JobAction.Run, RunText);
-            return new(schedule.Length > 0 ? JobGroup.Scheduled : JobGroup.Manual, schedule.Length > 0 ? "Scheduled" : "Manual",
-                JobTone.Idle, words, result, resultTone, JobAction.Run, RunText);
+            var (group, word) = parsed is null ? (JobGroup.Manual, "Manual")
+                : paused ? (JobGroup.Paused, "Paused") : (JobGroup.Scheduled, "Scheduled");
+            return new(group, word, JobTone.Idle, words, result, resultTone, JobAction.Run, RunText);
         }
 
         private static (string Text, JobTone Tone) LastResult(TransferJob job, string? reason, DateTime nowUtc)
@@ -73,12 +76,14 @@ namespace RcloneMount.UI
             JobGroup.NeedsAttention => "Needs attention",
             JobGroup.Running => "Running now",
             JobGroup.Scheduled => "Scheduled",
+            JobGroup.Paused => "Paused",
             _ => "Manual",
         };
 
         public static string Summary(IReadOnlyCollection<JobState> all) =>
             $"{all.Count} {(all.Count == 1 ? "job" : "jobs")} · {all.Count(s => s.Tone == JobTone.Running)} running"
-            + $" · {all.Count(s => s.Word == "Failed")} failed";
+            + $" · {all.Count(s => s.Word == "Failed")} failed"
+            + (all.Count(s => s.Group == JobGroup.Paused) is > 0 and var paused ? $" · {paused} paused" : "");
 
         // The row is painted, so screen readers get this.
         public static string Spoken(TransferJob job, JobState s) =>

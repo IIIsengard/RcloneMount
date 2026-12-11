@@ -42,6 +42,12 @@ namespace RcloneMount.UI
                             TextBoxDarkChrome.Attach(tb);
                         if (tb.Multiline) NativeTheme.ApplyDarkChromeIfDark(tb); // its scrollbar
                         break;
+                    case NumericUpDown nud:
+                        nud.BorderStyle = BorderStyle.FixedSingle;
+                        nud.BackColor = Theme.SurfaceRaised;
+                        nud.ForeColor = Theme.TextPrimary;
+                        NativeTheme.ApplyDarkChromeIfDark(nud);
+                        break;
                     case ComboBox cb:
                         StyleComboBox(cb);
                         break;

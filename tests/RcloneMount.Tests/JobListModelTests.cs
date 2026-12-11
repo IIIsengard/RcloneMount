@@ -48,9 +48,9 @@ public class JobListModelTests
 
     // An interval does not depend on the time zone.
     [Theory]
-    [InlineData(-60, "every 6h · next in 5 h")]
-    [InlineData(-330, "every 6h · next in 30 min")]
-    [InlineData(-400, "every 6h · due now")]
+    [InlineData(-60, "every 6 hours · next in 5 h")]
+    [InlineData(-330, "every 6 hours · next in 30 min")]
+    [InlineData(-400, "every 6 hours · due now")]
     public void TheScheduleIsInWords_WithTheNextRun(int firedMinutesAgo, string text)
     {
         var job = Job("every 6h", "Success");
@@ -118,4 +118,50 @@ public class JobListModelTests
 
         Assert.Equal("Photos, Failed, manual, Failed (exit 3), 2 h ago", JobListModel.Spoken(job, Describe(job)));
     }
+
+    [Fact]
+    public void APausedJob_SitsInItsOwnGroup_AndShowsPausedInsteadOfANextRun()
+    {
+        var job = Job("daily 02:00", "Success");
+        job.SchedulePaused = true;
+        var s = Describe(job);
+
+        Assert.Equal((JobGroup.Paused, "Paused", JobTone.Idle, JobAction.Run), (s.Group, s.Word, s.Tone, s.Primary));
+        Assert.Equal("every day at 02:00 · Paused", s.Schedule);
+        Assert.DoesNotContain("next", s.Schedule);
+        Assert.Equal("Paused", JobListModel.GroupName(JobGroup.Paused));
+    }
+
+    // Problems and runs still come first; a flag left on a job with no schedule means nothing.
+    [Fact]
+    public void Paused_DoesNotHideAFailureOrARun_AndMeansNothingWithoutASchedule()
+    {
+        var failed = Job("daily 02:00", "Failed (exit 3)");
+        failed.SchedulePaused = true;
+        var manual = Job();
+        manual.SchedulePaused = true;
+        var running = Job("daily 02:00");
+        running.SchedulePaused = true;
+
+        Assert.Equal(JobGroup.NeedsAttention, Describe(failed).Group);
+        Assert.Equal(JobGroup.Manual, Describe(manual).Group);
+        Assert.Equal(JobGroup.Running, Describe(running, new JobRun { State = JobRunState.Running }).Group);
+    }
+
+    [Fact]
+    public void TheSummary_CountsPausedJobsOnlyWhenThereAre()
+    {
+        var paused = Job("daily 02:00");
+        paused.SchedulePaused = true;
+
+        Assert.Equal("2 jobs · 0 running · 0 failed · 1 paused", JobListModel.Summary(new[] { Describe(paused), Describe(Job()) }));
+    }
+
+    [Theory]
+    [InlineData("daily 02:00", "every day at 02:00")]
+    [InlineData("weekdays 03:00", "weekdays at 03:00")]
+    [InlineData("mon,wed 21:30", "Mon, Wed at 21:30")]
+    [InlineData("every 1h", "every hour")]
+    public void TheScheduleIsInPlainWords_NotTheSavedText(string text, string words) =>
+        Assert.StartsWith(words, Describe(Job(text)).Schedule);
 }

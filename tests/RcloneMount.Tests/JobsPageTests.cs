@@ -148,7 +148,7 @@ public class JobsPageTests
         var form = Page(job);
         var row = Rows(form).Single();
 
-        Assert.StartsWith("backup, Failed, every 6h · next in 5 h, ", row.AccessibleName);
+        Assert.StartsWith("backup, Failed, every 6 hours · next in 5 h, ", row.AccessibleName);
         Assert.Contains("Failed (exit 1), 2 h ago", row.AccessibleName);
         Assert.Equal("Run backup", row.PrimaryButton.AccessibleName);
         Assert.Equal("Edit backup", row.EditButton.AccessibleName);
@@ -178,7 +178,7 @@ public class JobsPageTests
             Assert.IsType<ThemedMenuRenderer>(menu.Renderer);
             var items = menu.Items.OfType<ToolStripMenuItem>().ToArray();
             Assert.All(items, i => Assert.IsType<MenuIcon>(i.Tag));
-            Assert.Equal(new[] { "Duplicate", "Remove job…" }, items.Select(i => i.Text));
+            Assert.Equal(new[] { "Duplicate", "Remove job…" }, items.Select(i => i.Text)); // no schedule: nothing to pause
             Assert.Equal(new[] { "Remove job…" }, items.Where(i => ((MenuIcon)i.Tag!).Critical).Select(i => i.Text));
         }
 
@@ -224,6 +224,63 @@ public class JobsPageTests
 
         Assert.Contains("backup", asked);
         Assert.Equal(new[] { "Manual  1", "other" }, Shown(form));
+    });
+
+    [Fact]
+    public void PauseAndResume_MoveTheCard_SaveTheChoice_AndResumeDoesNotCatchUp() => Sta(() =>
+    {
+        var job = Job("a", "backup", "daily 00:00");
+        job.LastScheduledFireUtc = DateTime.UtcNow.AddDays(-3); // its slot has passed: due now
+        var form = Page(job, Job("b", "other"));
+        ContextMenuStrip Build() => (ContextMenuStrip)typeof(MainForm).GetMethod("BuildJobMenu", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(form, new object[] { Rows(form).Single(r => r.Job.Id == "a") })!;
+        static string[] Texts(ContextMenuStrip m) => m.Items.OfType<ToolStripMenuItem>().Select(i => i.Text!).ToArray();
+
+        using (var menu = Build())
+        {
+            Assert.Equal(new[] { "Pause schedule", "Duplicate", "Remove job…" }, Texts(menu));
+            menu.Items.OfType<ToolStripMenuItem>().First().PerformClick();
+        }
+        Finish(null);
+
+        Assert.True(job.SchedulePaused);
+        Assert.Equal(new[] { "Paused  1", "backup", "Manual  1", "other" }, Shown(form));
+        Assert.Equal("2 jobs · 0 running · 0 failed · 1 paused", Summary(form));
+        Assert.EndsWith("· Paused", Rows(form).Single(r => r.Job == job).State.Schedule);
+        using (var menu = Build())
+        {
+            Assert.Equal("Resume schedule", Texts(menu)[0]);
+            menu.Items.OfType<ToolStripMenuItem>().First().PerformClick();
+        }
+        Finish(null);
+
+        Assert.False(job.SchedulePaused);
+        Assert.Equal(new[] { "Scheduled  1", "backup", "Manual  1", "other" }, Shown(form));
+        Assert.True(Schedule.NextRunOf(job, DateTimeOffset.Now) > DateTimeOffset.Now); // the missed slot is not run
+        Assert.Equal("2 jobs · 0 running · 0 failed", Summary(form));
+    });
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void TheScheduler_NeverFiresAPausedJob(bool paused, int runs) => Sta(() =>
+    {
+        var form = Shell();
+        Set(form, "jobService", new RcloneJobService(Path.Combine(TestIsolation.Dir, "no-rclone.exe")));
+        var queue = Queue();
+        Set(form, "jobQueue", queue);
+        Set(form, "scheduledInFlight", new HashSet<string>()); // field initializers did not run
+        Set(form, "invalidScheduleWarned", new HashSet<string>());
+        Set(form, "activityLog", new ActivityLog());
+        var job = Job("a", "backup", "daily 00:00");
+        job.LastScheduledFireUtc = DateTime.UtcNow.AddDays(-3); // due now
+        job.SchedulePaused = paused;
+        ((List<TransferJob>)Get(form, "jobs")!).Add(job);
+
+        Call(form, "SchedulerTick");
+
+        Assert.Equal(runs, queue.Snapshot().Count);
+        if (paused) Assert.True(job.LastScheduledFireUtc < DateTime.UtcNow.AddDays(-2)); // no time was counted as missed
     });
 
     [Theory]

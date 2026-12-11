@@ -317,4 +317,89 @@ public class ScheduleTests
         var gone = new TransferJob { Id = "x", InFlight = true };
         Assert.Same(gone, MainForm.CompleteRun(new List<TransferJob>(), gone, "Failed", DateTime.UtcNow));
     }
+
+    // The picker writes the same text the parser reads; the words are what the dialog and the cards say.
+    [Theory]
+    [InlineData("daily 02:00", ScheduleKind.Daily, "every day at 02:00")]
+    [InlineData("Weekdays 3:05", ScheduleKind.Weekdays, "weekdays at 03:05")]
+    [InlineData("mon,wed 21:30", ScheduleKind.Days, "Mon, Wed at 21:30")]
+    [InlineData("sun,sat 10:00", ScheduleKind.Days, "Sat, Sun at 10:00")]
+    [InlineData("mon,tue,wed,thu,fri 03:00", ScheduleKind.Weekdays, "weekdays at 03:00")]
+    [InlineData("every 6h", ScheduleKind.EveryHours, "every 6 hours")]
+    [InlineData("every 1h", ScheduleKind.EveryHours, "every hour")]
+    public void Phrase_AndKind_ReadTheSavedText(string text, ScheduleKind kind, string words)
+    {
+        Assert.True(Schedule.TryParse(text, out var s, out _));
+        Assert.Equal((kind, words), (s!.Kind, s.Phrase));
+    }
+
+    [Theory]
+    [InlineData(ScheduleKind.Manual, 6, 2, 5, 0x7F, "")]
+    [InlineData(ScheduleKind.EveryHours, 6, 2, 5, 0x7F, "every 6h")]
+    [InlineData(ScheduleKind.Daily, 6, 2, 5, 0x7F, "daily 02:05")]
+    [InlineData(ScheduleKind.Weekdays, 6, 23, 59, 0x7F, "weekdays 23:59")]
+    [InlineData(ScheduleKind.Days, 6, 21, 30, 0b0001010, "mon,wed 21:30")]    // bits are DayOfWeek, Sunday = bit 0
+    [InlineData(ScheduleKind.Days, 6, 9, 0, 0b1000001, "sat,sun 09:00")]      // written Monday first
+    public void Format_WritesTheExistingSyntax_SoSavedFilesStayCompatible(ScheduleKind kind, int hours, int h, int m, int mask, string text)
+    {
+        var written = Schedule.Format(kind, hours, new TimeSpan(h, m, 0), mask);
+
+        Assert.Equal(text, written);
+        Assert.True(Schedule.TryParse(written, out _, out var error), error);
+    }
+
+    // A schedule resumed after a pause waits for its next normal slot: the time spent paused is not "missed".
+    [Theory]
+    [InlineData("daily 03:00", 14, 10, 15)]   // today's slot passed while paused: tomorrow's
+    [InlineData("daily 03:00", 14, 1, 14)]    // today's slot still ahead: it stays
+    [InlineData("every 6h", 14, 10, 14)]      // elapsed while paused: a full interval from now
+    public void SkipMissed_ResumeWaitsForTheNextNormalSlot(string text, int day, int hour, int nextDay)
+    {
+        var now = Utc(1, day, hour);
+        var job = new TransferJob { Schedule = text, SchedulePaused = true, LastScheduledFireUtc = Utc(1, 10, 3, 0, 5).UtcDateTime };
+
+        Schedule.SkipMissed(job, now, Uk);
+
+        var next = Schedule.NextRunOf(job, now, Uk)!.Value.ToUniversalTime();
+        Assert.True(next > now, "must not be due at once");
+        Assert.Equal(nextDay, next.Day);
+        if (hour == 1) Assert.Equal(Utc(1, 10, 3, 0, 5).UtcDateTime, job.LastScheduledFireUtc); // untouched
+    }
+
+    [Fact]
+    public void Edit_KeepsThePause_ButAJobWithoutASchedule_CannotBePaused()
+    {
+        var jobs = new List<TransferJob> { new() { Id = "a", Schedule = "daily 03:00", SchedulePaused = true } };
+        MainForm.UpsertInto(jobs, new TransferJob { Id = "a", Schedule = "daily 09:00" });
+        Assert.True(jobs[0].SchedulePaused);
+
+        MainForm.UpsertInto(jobs, new TransferJob { Id = "a", Schedule = "" });
+        Assert.False(jobs[0].SchedulePaused);
+    }
+
+    // A new job whose time today has already passed starts at the next slot, not at once.
+    [Fact]
+    public void NewJob_WhoseTimeHasPassedToday_DoesNotRunAtOnce()
+    {
+        var noon = DateTime.Today.AddHours(12);
+        var now = new DateTimeOffset(noon, TimeZoneInfo.Local.GetUtcOffset(noon));
+        var jobs = new List<TransferJob>();
+        MainForm.UpsertInto(jobs, new TransferJob { Id = "a", Schedule = "daily 11:00" }, now);
+        MainForm.UpsertInto(jobs, new TransferJob { Id = "b", Schedule = "daily 13:00" }, now);
+
+        Assert.True(Schedule.NextRunOf(jobs[0], now) > now);
+        Assert.Null(jobs[1].LastScheduledFireUtc); // still ahead today: nothing to skip
+        Assert.Equal(13, Schedule.NextRunOf(jobs[1], now)!.Value.ToLocalTime().Hour);
+    }
+
+    [Fact]
+    public void SchedulePaused_IsOffInSettingsWrittenBeforeIt_AndRoundTrips()
+    {
+        var old = System.Text.Json.JsonSerializer.Deserialize<TransferJob>("{\"Id\":\"a\",\"Schedule\":\"daily 03:00\"}")!;
+        Assert.False(old.SchedulePaused);
+
+        old.SchedulePaused = true;
+        var back = System.Text.Json.JsonSerializer.Deserialize<TransferJob>(System.Text.Json.JsonSerializer.Serialize(old))!;
+        Assert.True(back.SchedulePaused);
+    }
 }

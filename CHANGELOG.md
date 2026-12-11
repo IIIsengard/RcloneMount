@@ -19,6 +19,11 @@ changes (e.g. `settings.json` shape changes that need a migration).
   last run ended (a failure in red, with the reason). Cards are grouped as Needs attention,
   Running now, Scheduled and Manual. Each has Run (Stop while it runs), Edit and a ⋯ menu with
   Duplicate, Show last output and Remove. Keys work as on the Drives page.
+- **Schedules are chosen, not typed.** The job window has a Runs drop-down (Manual only, Every N
+  hours, Every day, Weekdays, Chosen days), a time, and one sentence saying when the next run is.
+  Jobs get Pause schedule and Resume schedule in the ⋯ menu; a paused job sits under Paused and
+  never runs by itself, and resuming does not run for the time spent paused. A new job whose time
+  today has already passed no longer runs the moment it is saved. Saved schedules are unchanged.
 - **Transfers page.** Failed jobs come first with Retry and Details, then what is moving now, then
   finished files as a table. All, Running, Failed and Finished filter it.
 - **One word for each thing.** The saved cloud login is an "account" and the drive letter is a

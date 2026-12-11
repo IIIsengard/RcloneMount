@@ -47,10 +47,23 @@ namespace RcloneMount.UI
         private readonly Label lblFiltersSummary;
         private readonly Label lblBwLabel;
         private readonly TextBox txtBwLimit;
-        private readonly Label lblScheduleLabel;
-        private readonly TextBox txtSchedule;
-        private readonly Label lblScheduleError;
-        private readonly ToolTip scheduleTip = new();
+        // The schedule picker (see InitSchedule): choices only, so nothing typed can be wrong.
+        private readonly FlowLayoutPanel scheduleBox = new();
+        private readonly ThemedDropDown cbRuns = new() { Width = 150, AccessibleName = "Runs" };
+        private readonly NumericUpDown nudHours = new() { Minimum = 1, Maximum = 168, Value = 6, Width = 64, AccessibleName = "Hours between runs" };
+        private readonly Label lblHours = new() { Text = "hours", AutoSize = true };
+        private readonly Label lblAt = new() { Text = "at", AutoSize = true };
+        private readonly ThemedDropDown cbHour = new() { Width = 56, AccessibleName = "Hour" };
+        private readonly Label lblColon = new() { Text = ":", AutoSize = true };
+        private readonly ThemedDropDown cbMinute = new() { Width = 56, AccessibleName = "Minute" };
+        private readonly FlowLayoutPanel panelHours = new() { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        private readonly FlowLayoutPanel panelTime = new() { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        private readonly FlowLayoutPanel flowDays = new();
+        private readonly CheckBox[] chkDays = new CheckBox[7]; // Monday first
+        private readonly Label lblScheduleSummary = new() { AutoSize = true, UseMnemonic = false };
+        private readonly Label lblScheduleNote = new() { AutoSize = true, UseMnemonic = false };
+        private readonly TransferJob? scheduleJob; // the saved job, if any: its schedule text is kept until the picker is used
+        private bool scheduleEdited;
         private readonly TextBox txtExtraFlags;
         private FilterRules filters = new();
         // Names this dialog was opened with; shown when one of them is not in the remote list.
@@ -92,10 +105,11 @@ namespace RcloneMount.UI
             this.enqueueCallback = enqueueCallback;
             this.saveCallback = saveCallback;
             this.editingJobId = existingJob?.Id;
+            scheduleJob = existingJob;
 
             Icon = AppIcon.Get();
             Text = existingJob is null ? "Transfer" : $"Transfer — {existingJob.Name}";
-            ClientSize = new Size(560, 501);
+            ClientSize = new Size(560, 501); // the height follows the content: LayoutBottom
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -236,24 +250,6 @@ namespace RcloneMount.UI
                 Text = existingJob?.BwLimit ?? "",
                 PlaceholderText = "e.g. 10M",
             };
-            lblScheduleLabel = new Label { Text = "Schedule:", Location = new Point(245, 324), AutoSize = true };
-            txtSchedule = new TextBox
-            {
-                Location = new Point(315, 321),
-                Width = 225,
-                Text = existingJob?.Schedule ?? "",
-                PlaceholderText = "daily 03:00 · mon,wed 21:30 · every 6h",
-            };
-            scheduleTip.SetToolTip(txtSchedule,
-                "Local time: " + Schedule.Syntax + ". Leave empty to run manually only. The app must be running when the time arrives.");
-            lblScheduleError = new Label
-            {
-                // Full dialog width so the format list is never ellipsised; ends at y 357, where the Extra flags box starts.
-                Location = new Point(16, 344), Size = new Size(524, 13), AutoEllipsis = true, UseMnemonic = false,
-                Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 7.5f),
-            };
-            txtSchedule.TextChanged += (_, _) => ShowScheduleError();
-            FormClosed += (_, _) => scheduleTip.Dispose();
             var lblExtraFlags = new Label { Text = "Extra rclone flags:", Location = new Point(16, 360), AutoSize = true };
             txtExtraFlags = new TextBox
             {
@@ -264,7 +260,7 @@ namespace RcloneMount.UI
             };
 
             // Two lines per missing side; the ellipsis tooltip covers longer names.
-            lblMissingRemote = new Label { Location = new Point(16, 384), Size = new Size(524, 68), AutoEllipsis = true, UseMnemonic = false };
+            lblMissingRemote = new Label { Size = new Size(524, 68), AutoEllipsis = true, UseMnemonic = false };
 
             btnSave = new Button
             {
@@ -300,12 +296,14 @@ namespace RcloneMount.UI
                 chkOneWay, chkSizeOnly,
                 chkCheckAccess, lblConflict, cbConflict, lblMaxDelete, txtMaxDelete,
                 btnFilters, lblFiltersSummary,
-                lblBwLabel, txtBwLimit, lblScheduleLabel, txtSchedule, lblScheduleError,
+                lblBwLabel, txtBwLimit,
                 lblExtraFlags, txtExtraFlags,
+                scheduleBox,
                 lblMissingRemote,
                 btnSave, btnInitialise, btnStart, btnCancel,
             });
 
+            InitSchedule(existingJob);
             DialogTheme.Apply(this);
             RoundedButtons.Apply(this);
 
@@ -313,7 +311,7 @@ namespace RcloneMount.UI
             cbSourceRemote.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
             cbDestRemote.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
             SyncOptionVisibility();
-            ShowScheduleError();
+            ShowSchedule(); // after Apply: it sets the hint colours
 
             if (existingJob is not null) savedInputs = InputSnapshot();
         }
@@ -376,7 +374,8 @@ namespace RcloneMount.UI
             lblMissingRemote.Text = (source + "\n" + dest).Trim();
             var picked = source.Length == 0 && dest.Length == 0;
             btnStart.Enabled = btnInitialise.Enabled = picked;
-            btnSave.Enabled = picked && saveCallback is not null;
+            btnSave.Enabled = picked && saveCallback is not null && ScheduleChosen;
+            LayoutBottom();
         }
 
         private string MissingRemoteNote(ThemedDropDown cb, string side, string name)
@@ -396,14 +395,128 @@ namespace RcloneMount.UI
             (cbConflict.SelectedIndex, chkCheckAccess.Checked, txtMaxDelete.Text, txtBwLimit.Text, txtExtraFlags.Text),
             (filters.PatternsText, filters.MinSize, filters.MaxSize, filters.MinAge, filters.MaxAge));
 
-        // Inline error under the Schedule box; set after DialogTheme.Apply so the colour sticks.
-        private string? ShowScheduleError()
+        private ScheduleKind RunsKind => (ScheduleKind)Math.Max(0, cbRuns.SelectedIndex);
+        private int DayMask => chkDays.Select((c, i) => c.Checked ? 1 << (i + 1) % 7 : 0).Sum(); // Monday first -> DayOfWeek bits
+        private bool ScheduleChosen => RunsKind != ScheduleKind.Days || DayMask != 0;
+
+        // The text to save. The saved text stays exactly as it was until the picker is used, so a schedule
+        // written by hand, or by an older version, is never rewritten by an unrelated edit.
+        private string ScheduleText => !scheduleEdited ? (scheduleJob?.Schedule ?? "").Trim()
+            : Schedule.Format(RunsKind, (int)nudHours.Value, new TimeSpan(cbHour.SelectedIndex, int.Parse(cbMinute.SelectedText), 0), DayMask);
+
+        // Builds the picker: "Runs" choice, then only the controls that choice needs, then one plain sentence.
+        private void InitSchedule(TransferJob? existing)
         {
-            Schedule.TryParse(txtSchedule.Text, out _, out var error);
-            lblScheduleError.ForeColor = Theme.Critical;
-            lblScheduleError.Text = error ?? "";
-            txtSchedule.AccessibleDescription = error ?? "";
-            return error;
+            cbRuns.AddItems(new object[] { "Manual only", "Every N hours", "Every day", "Weekdays", "Chosen days" });
+            for (var h = 0; h < 24; h++) cbHour.AddItem(h.ToString("00"));
+            var days = new[] { 1, 2, 3, 4, 5, 6, 0 }; // Monday first
+            for (var i = 0; i < 7; i++)
+                chkDays[i] = new CheckBox
+                {
+                    Text = Schedule.DayName(days[i]), AutoSize = true, Margin = new Padding(0, 0, 10, 0), Checked = i < 5,
+                    AccessibleName = ((DayOfWeek)days[i]).ToString(),
+                };
+
+            // The saved schedule, when this picker can show it; otherwise "Manual only" and the sentence says so.
+            Schedule.TryParse(existing?.Schedule, out var s, out _);
+            var minute = s is null ? 0 : s.Time.Minutes;
+            for (var m = 0; m < 60; m += 5) cbMinute.AddItem(m.ToString("00"));
+            if (minute % 5 != 0) // any minute of a saved job stays possible
+            {
+                var at = 0;
+                while (int.Parse(cbMinute.Items[at].ToString()!) < minute) at++;
+                cbMinute.Items.Insert(at, minute.ToString("00"));
+            }
+            cbHour.SelectedIndex = s is null || s.IsInterval ? 2 : s.Time.Hours;
+            cbMinute.SelectedIndex = cbMinute.Items.IndexOf(minute.ToString("00"));
+            if (s is { IsInterval: true }) nudHours.Value = s.Hours;
+            if (s is { Kind: ScheduleKind.Days }) for (var i = 0; i < 7; i++) chkDays[i].Checked = (s.DayMask & (1 << days[i])) != 0;
+            cbRuns.SelectedIndex = s is null ? 0 : (int)s.Kind;
+
+            lblScheduleNote.Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8f);
+            lblScheduleNote.Text = "RcloneMount has to be open (it can sit in the tray) when a run is due.";
+            lblScheduleSummary.MaximumSize = lblScheduleNote.MaximumSize = new Size(524, 0);
+
+            var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+            var runs = new Label { Text = "Runs:", Width = 124, Height = 23, TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty };
+            foreach (var label in new[] { lblHours, lblAt, lblColon })
+            {
+                label.Margin = new Padding(0, 5, 6, 0);
+            }
+            panelHours.Controls.AddRange(new Control[] { nudHours, lblHours });
+            panelTime.Controls.AddRange(new Control[] { lblAt, cbHour, lblColon, cbMinute });
+            row.Controls.AddRange(new Control[] { runs, cbRuns, panelHours, panelTime });
+            foreach (var c in new Control[] { cbRuns, nudHours, cbHour, cbMinute }) c.Margin = new Padding(0, 0, 8, 0);
+            cbRuns.Margin = new Padding(0, 0, 14, 0);
+            flowDays.AutoSize = true;
+            flowDays.MaximumSize = new Size(400, 0);
+            flowDays.Margin = new Padding(124, 4, 0, 0);
+            flowDays.Controls.AddRange(chkDays);
+
+            scheduleBox.AutoSize = true;
+            scheduleBox.FlowDirection = FlowDirection.TopDown;
+            scheduleBox.WrapContents = false;
+            scheduleBox.Location = new Point(16, 392);
+            scheduleBox.MinimumSize = new Size(524, 110); // room for the day boxes, so choosing does not move the buttons
+            lblScheduleSummary.Margin = new Padding(0, 8, 0, 2);
+            scheduleBox.Controls.AddRange(new Control[] { row, flowDays, lblScheduleSummary, lblScheduleNote });
+
+            // Wired last: filling in the saved values above must not count as the user's edit.
+            cbRuns.SelectedIndexChanged += (_, _) => { scheduleEdited = true; ShowSchedule(); SyncOptionVisibility(); };
+            cbHour.SelectedIndexChanged += (_, _) => { scheduleEdited = true; ShowSchedule(); };
+            cbMinute.SelectedIndexChanged += (_, _) => { scheduleEdited = true; ShowSchedule(); };
+            nudHours.ValueChanged += (_, _) => { scheduleEdited = true; ShowSchedule(); };
+            foreach (var box in chkDays) box.CheckedChanged += (_, _) => { scheduleEdited = true; ShowSchedule(); SyncOptionVisibility(); };
+        }
+
+        // Shows the controls the choice needs and says in one sentence what it will do. Nothing here warns:
+        // a choice that cannot be saved (no day ticked) is a grey hint and a disabled Save.
+        private void ShowSchedule()
+        {
+            var kind = RunsKind;
+            var timed = kind is ScheduleKind.Daily or ScheduleKind.Weekdays or ScheduleKind.Days;
+            panelHours.Visible = kind == ScheduleKind.EveryHours;
+            panelTime.Visible = timed;
+            flowDays.Visible = kind == ScheduleKind.Days;
+            lblScheduleNote.Visible = kind != ScheduleKind.Manual;
+            lblScheduleNote.ForeColor = Theme.TextSecondary;
+
+            string text;
+            var hint = false;
+            Schedule.TryParse(ScheduleText, out var s, out _);
+            if (!ScheduleChosen) (text, hint) = ("Pick at least one day.", true);
+            else if (s is null)
+                text = ScheduleText.Length > 0 // a saved text the picker cannot show, kept until the picker is used
+                    ? $"The saved schedule \"{ScheduleText}\" is not one this window knows, so the job runs only when you press Run. Choose a schedule here to replace it."
+                    : "Manual only: runs when you press Run.";
+            else
+            {
+                // The same rules as saving: a changed clock, or a slot that has passed, decides the next run.
+                var probe = new TransferJob { Id = scheduleJob?.Id ?? "", Schedule = ScheduleText };
+                MainForm.UpsertInto(scheduleJob is null ? new List<TransferJob>() : new List<TransferJob> { scheduleJob }, probe);
+                var next = Schedule.NextRunOf(probe, DateTimeOffset.Now);
+                text = $"Runs {(s.Kind == ScheduleKind.Days ? "on " : "")}{s.Phrase}."
+                    + (next is { } n ? $" Next run: {n.ToLocalTime():ddd d MMM, HH:mm}." : "")
+                    + (scheduleJob is { SchedulePaused: true } ? " The schedule is paused: resume it from the job's menu on the Jobs page." : "");
+            }
+            lblScheduleSummary.Text = text;
+            lblScheduleSummary.ForeColor = hint ? Theme.TextSecondary : Theme.TextPrimary;
+            cbRuns.AccessibleDescription = text;
+            LayoutBottom();
+        }
+
+        // Everything under the picker follows its height, so a larger font or a longer note pushes it down
+        // instead of overlapping, and the window grows to fit.
+        private void LayoutBottom()
+        {
+            if (scheduleBox.Parent is null) return; // still building
+            scheduleBox.PerformLayout();
+            var y = scheduleBox.Bottom + 6;
+            lblMissingRemote.Visible = lblMissingRemote.Text.Length > 0;
+            lblMissingRemote.Location = new Point(16, y);
+            if (lblMissingRemote.Visible) y += lblMissingRemote.Height + 6;
+            foreach (var b in new[] { btnSave, btnInitialise, btnStart, btnCancel }) b.Top = y;
+            ClientSize = new Size(ClientSize.Width, y + btnStart.Height + 16);
         }
 
         private static readonly HashSet<int> CheckOpIndexes = new() { 3, 4 };
@@ -540,18 +653,12 @@ namespace RcloneMount.UI
 
         private void SaveJob()
         {
-            if (saveCallback is null) return;
+            if (saveCallback is null || !btnSave.Enabled) return; // disabled: a remote or a day still has to be picked
             var name = (txtName.Text ?? "").Trim();
             if (name.Length == 0)
             {
                 MessageBox.Show(this, "Give the job a name first.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 txtName.Focus();
-                return;
-            }
-            if (ShowScheduleError() is { } scheduleError)
-            {
-                MessageBox.Show(this, scheduleError + "\n\nFix the schedule or clear it to save this job.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                txtSchedule.Focus();
                 return;
             }
             var saveSourceRemote = ResolveRemoteName(cbSourceRemote);
@@ -596,7 +703,7 @@ namespace RcloneMount.UI
                 CheckAccess = chkCheckAccess.Checked,
                 MaxDeletePct = maxDeletePct,
                 BwLimit = (txtBwLimit.Text ?? "").Trim(),
-                Schedule = (txtSchedule.Text ?? "").Trim(),
+                Schedule = ScheduleText,
                 ExtraFlags = (txtExtraFlags.Text ?? "").Trim(),
                 FilterPatterns = filters.PatternsText,
                 FilterMinSize = filters.MinSize,

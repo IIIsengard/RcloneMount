@@ -182,7 +182,7 @@ namespace RcloneMount.UI
             JobTone.Critical => (Theme.Critical, Theme.CriticalTint, Glyphs.Failed),
             JobTone.Warn => (Theme.Warn, Theme.WarnTint, Glyphs.Warning),
             JobTone.Running => (Theme.Accent, Theme.AccentTint, Glyphs.Transfers),
-            _ => (Theme.Idle, Theme.IdleTint, State.Group == JobGroup.Scheduled ? Glyphs.Calendar : Glyphs.Jobs),
+            _ => (Theme.Idle, Theme.IdleTint, State.Group switch { JobGroup.Scheduled => Glyphs.Calendar, JobGroup.Paused => Glyphs.Pause, _ => Glyphs.Jobs }),
         };
 
         // Text of a result in its tone; Idle is plain secondary text.
