@@ -19,6 +19,8 @@
 - Cancel leaves nothing half-made: an account the wizard created is deleted; one that already existed is never touched.
 - Sync is never started without the delete count shown in step 5.
 - UI follows the app: `DialogTheme.Apply(this)`, `GlyphButton` buttons, sentence-case text, no emoji.
+- The worktree holds the user's uncommitted work in about 35 files (`git status`). Never `git add -A`, `git add .` or `git commit -a`. Stage and commit by explicit path (`git add -- <paths>` then `git commit -m "..." -- <paths>`). Never edit, format or revert a file this plan does not name. Baseline: 877 tests pass; they must still pass.
+- Commit messages end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - Run rclone only through the existing services. Never put a passphrase or password in the activity log or a message.
 
 ## Review Focus
@@ -205,14 +207,14 @@
 
 **Files:**
 - Modify: `src/RcloneMount/MainForm.RemoteOps.cs` (`BtnAddRemote_Click`, line ~308)
-- Test: `tests/RcloneMount.Tests/AccountsPageTests.cs` (add)
+- Test: `tests/RcloneMount.Tests/ConnectWizardIntegrationTests.cs` (new; `AccountsPageTests.cs` holds uncommitted user work, leave it alone)
 
 **Interfaces:**
 - Consumes: everything from Tasks 1–6; `MainForm.CreateRemoteAsync`, `RefreshRemotesAsync`, `UpsertJob(TransferJob)`, `mounts`, `SaveSettingsAsync`, `jobQueue.Enqueue(JobSpec, string displayName, string jobId)`, `RunOAuthAsync`.
 
 - [ ] **Step 1: Write failing tests:** `AddAccount_OpensTheWizard` (a seam `Func<ConnectWizardForm, DialogResult>? showWizard` set by tests, like `confirmJobDelete`); `FullFormOutcome_OpensTheProviderPickerFlow`; `UseOtherProvider_PicksProvider_CreatesAccount_ThenContinuesAtTheFolderStep`; `Finished_Copy_SavesAJobAndQueuesItNow` (jobs list gains one job with `DryRun == false`; `jobQueue` has one run); `Finished_Drive_AddsAMountAndSavesSettings`; `Cancelled_ChangesNoJobsMountsOrAccounts`; `RcloneMissing_StillShowsLocateMessage`.
 - [ ] **Step 2: Run:** `dotnet test tests/RcloneMount.Tests --filter "FullyQualifiedName~AccountsPageTests"` — Expected: new tests FAIL.
-- [ ] **Step 3: Implement.** Move the current body of `BtnAddRemote_Click` (provider picker, `EditRemoteForm`, create, OAuth) unchanged into `private async Task AddAccountWithFullFormAsync()`. `BtnAddRemote_Click` keeps the `configService is null` check, then builds `ConnectWizardForm` (`RcloneConnectBackend` over `configService`; `listFolders` = `configService.ListFoldersAsync(name, path, Array.Empty<string>(), ct, remotes.Select(r => r.Type))`; `preview` = `jobService.RunAsync(spec, progress, ct, "", activity)` returning the `RunActivity`; free letters as `AddMountForm.AvailableDriveLetters`, made `internal static` if needed), shows it, and on the outcome: `UseFullForm` → `AddAccountWithFullFormAsync()`; `UseOtherProvider` → provider picker + editor + create + OAuth as before, then re-open the wizard starting at the Folder step for that account; `Finished` → `RefreshRemotesAsync()`, then add the mount (`mounts.Add`, `SaveSettingsAsync`) or `UpsertJob` + `jobQueue.Enqueue`. After every outcome call `RefreshRemotesAsync()`.
+- [ ] **Step 3: Implement.** Move the current body of `BtnAddRemote_Click` (provider picker, `EditRemoteForm`, create, OAuth) unchanged into `private async Task AddAccountWithFullFormAsync()`. `BtnAddRemote_Click` keeps the `configService is null` check, then builds `ConnectWizardForm` (`RcloneConnectBackend` over `configService`; `listFolders` = `configService.ListFoldersAsync(name, path, Array.Empty<string>(), ct, remotes.Select(r => r.Type))`; `preview` = `jobService.RunAsync(spec, progress, ct, "", activity)` returning the `RunActivity`; free letters: read the rule in `AddMountForm.AvailableDriveLetters` and mirror it in a small private helper in `MainForm.RemoteOps.cs`; do not edit `AddMountForm.cs`, it holds uncommitted user work), shows it, and on the outcome: `UseFullForm` → `AddAccountWithFullFormAsync()`; `UseOtherProvider` → provider picker + editor + create + OAuth as before, then re-open the wizard starting at the Folder step for that account; `Finished` → `RefreshRemotesAsync()`, then add the mount (`mounts.Add`, `SaveSettingsAsync`) or `UpsertJob` + `jobQueue.Enqueue`. After every outcome call `RefreshRemotesAsync()`.
 - [ ] **Step 4: Run** the filter, then the whole suite: `dotnet test tests/RcloneMount.Tests` — Expected: all pass (822 before this work plus the new ones).
 - [ ] **Step 5: Commit** `git commit -m "feat: Add account opens the connect wizard; the old form stays as Use the full form"`
 
@@ -225,7 +227,7 @@
 - [ ] **Step 2:** Run `graphify update .` from the worktree.
 - [ ] **Step 3:** Build and run the real app: `dotnet build -c Release`, start the exe, open Add account, walk the five steps against a real server with a key, and against a wrong key. Record what happened in the final report; anything not run is listed as not verified.
 - [ ] **Step 4:** Full suite `dotnet test` — Expected: all pass.
-- [ ] **Step 5: Commit** `git add CHANGELOG.md docs/MANUAL-CHECKS.md graphify-out && git commit -m "docs: connect wizard changelog and manual checks"`
+- [ ] **Step 5: Commit only** `docs/MANUAL-CHECKS.md`: `git add -- docs/MANUAL-CHECKS.md && git commit -m "docs: connect wizard manual checks" -- docs/MANUAL-CHECKS.md`. `CHANGELOG.md` already holds the user's uncommitted entries: edit it but leave it uncommitted. Do not commit `graphify-out`.
 
 ---
 
