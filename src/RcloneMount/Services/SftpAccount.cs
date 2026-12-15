@@ -34,11 +34,14 @@ namespace RcloneMount.Services
             if (string.IsNullOrEmpty(error)) return SftpFailure.Other;
             if (Has(error, "unable to authenticate") || Has(error, "no supported methods remain"))
                 return SftpFailure.KeyRefused;
+            // "did not properly respond" is Windows' connect timeout; "timed out" is the app's own 30 s limit.
             if (Has(error, "i/o timeout") || Has(error, "connection refused") || Has(error, "no such host")
-                || Has(error, "network is unreachable") || Has(error, "actively refused"))
+                || Has(error, "unreachable") || Has(error, "actively refused") || Has(error, "did not properly respond")
+                || Has(error, "timed out") || Has(error, "no route to host") || Has(error, "connection reset"))
                 return SftpFailure.Unreachable;
-            if (Has(error, "key mismatch") || Has(error, "knownhosts")
-                || (Has(error, "host key") && (Has(error, "changed") || Has(error, "mismatch"))))
+            // Not "knownhosts" alone: rclone also says it for a key never seen and for a missing file.
+            if (Has(error, "key mismatch")
+                || (Has(error, "host key") && (Has(error, "changed") || Has(error, "mismatch") || Has(error, "does not match"))))
                 return SftpFailure.HostKeyChanged;
             return SftpFailure.Other;
         }
