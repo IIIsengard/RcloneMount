@@ -1,0 +1,58 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace RcloneMount.Services
+{
+    public enum SftpFailure { KeyRefused, Unreachable, HostKeyChanged, Other }
+
+    // Settings for a new SFTP account, and what a failed login means.
+    public static class SftpAccount
+    {
+        // New accounts always pin the host key. A key wins over a password.
+        public static Dictionary<string, string> Values(string host, int port, string user,
+            string? keyFile, string? keyPassphrase, string? password)
+        {
+            var v = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["host"] = host,
+                ["port"] = port.ToString(CultureInfo.InvariantCulture),
+                ["user"] = user,
+                ["pin_host_key"] = "true",
+            };
+            if (!string.IsNullOrEmpty(keyFile))
+            {
+                v["key_file"] = keyFile;
+                if (!string.IsNullOrEmpty(keyPassphrase)) v["key_file_pass"] = keyPassphrase;
+            }
+            else if (!string.IsNullOrEmpty(password)) v["pass"] = password;
+            return v;
+        }
+
+        public static SftpFailure Classify(string? error)
+        {
+            if (string.IsNullOrEmpty(error)) return SftpFailure.Other;
+            if (Has(error, "unable to authenticate") || Has(error, "no supported methods remain"))
+                return SftpFailure.KeyRefused;
+            if (Has(error, "i/o timeout") || Has(error, "connection refused") || Has(error, "no such host")
+                || Has(error, "network is unreachable") || Has(error, "actively refused"))
+                return SftpFailure.Unreachable;
+            if (Has(error, "key mismatch") || Has(error, "knownhosts")
+                || (Has(error, "host key") && (Has(error, "changed") || Has(error, "mismatch"))))
+                return SftpFailure.HostKeyChanged;
+            return SftpFailure.Other;
+        }
+
+        private static bool Has(string s, string part) => s.Contains(part, StringComparison.OrdinalIgnoreCase);
+
+        // null when valid.
+        public static string? EndpointError(string host, string portText)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return "Enter the server's address.";
+            if (!int.TryParse(portText?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var port)
+                || port < 1 || port > 65535)
+                return "Port must be a number from 1 to 65535.";
+            return null;
+        }
+    }
+}
