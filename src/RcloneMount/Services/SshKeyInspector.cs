@@ -85,17 +85,21 @@ namespace RcloneMount.Services
                 sb.Append(l);
             }
             int len = sb.Length / 4 * 4; // decode whole quartets only: the read may cut the body
-            byte[] raw;
-            try { raw = Convert.FromBase64String(sb.ToString(0, len)); }
-            catch (FormatException) { return NotAKey; }
-
-            var magic = Encoding.ASCII.GetBytes("openssh-key-v1\0");
-            if (raw.Length < magic.Length + 4 || !raw.AsSpan(0, magic.Length).SequenceEqual(magic)) return NotAKey;
-            int o = magic.Length;
-            long n = (raw[o] << 24) | (raw[o + 1] << 16) | (raw[o + 2] << 8) | raw[o + 3];
-            if (n > 64 || o + 4 + n > raw.Length) return NotAKey;
-            var cipher = Encoding.ASCII.GetString(raw, o + 4, (int)n);
-            return new(SshKeyKind.Private, cipher != "none", "");
+            try
+            {
+                var raw = Convert.FromBase64String(sb.ToString(0, len));
+                var magic = Encoding.ASCII.GetBytes("openssh-key-v1\0");
+                if (raw.Length < magic.Length + 4 || !raw.AsSpan(0, magic.Length).SequenceEqual(magic)) return NotAKey;
+                int o = magic.Length;
+                uint n = ((uint)raw[o] << 24) | ((uint)raw[o + 1] << 16) | ((uint)raw[o + 2] << 8) | raw[o + 3];
+                if (n > 64 || o + 4 + n > raw.Length) return NotAKey;
+                var cipher = Encoding.ASCII.GetString(raw, o + 4, (int)n);
+                return new(SshKeyKind.Private, cipher != "none", "");
+            }
+            catch (Exception e) when (e is FormatException or ArgumentException)
+            {
+                return NotAKey; // a corrupt body never crashes the wizard
+            }
         }
 
         // The sibling .pub file if there is one, else ask ssh-keygen (only works for unencrypted keys).
@@ -134,16 +138,16 @@ namespace RcloneMount.Services
                 var outTask = p.StandardOutput.ReadToEndAsync();
                 if (!p.WaitForExit(5000))
                 {
-                    try { p.Kill(true); } catch { /* already gone */ }
+                    try { p.Kill(true); p.WaitForExit(); } catch { /* already gone */ }
                     return null;
                 }
                 if (p.ExitCode != 0) return null;
                 var line = outTask.Result.Split('\n')[0].Trim();
                 return line.Length > 0 ? line : null;
             }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+            catch (Exception)
             {
-                return null; // no ssh-keygen on this PC
+                return null; // no ssh-keygen on this PC, or the run failed
             }
         }
     }

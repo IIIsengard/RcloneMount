@@ -130,13 +130,25 @@ public class SshKeyInspectorTests
         Assert.Equal(SshKeyKind.PublicKey, pub.Kind);
     }
 
+    // Blank lines fill the 16 KB window; a key after them is invisible only if the read is capped.
     [Fact]
     public void Inspect_ReadsOnlyFirst16KB()
     {
-        var sw = Stopwatch.StartNew();
-        var r = InspectBytes(Encoding.ASCII.GetBytes(new string('A', 1024 * 1024)));
+        var r = InspectText(new string('\n', 17000) + OpenSsh("none"));
         Assert.Equal(SshKeyKind.NotAKey, r.Kind);
-        Assert.True(sw.ElapsedMilliseconds < 2000);
+    }
+
+    [Theory]
+    [InlineData(0xFF, 0xFF, 0xFF, 0xFF)]
+    [InlineData(0x80, 0x00, 0x00, 0x00)]
+    public void Inspect_OpenSshWithCorruptCipherLength_IsNotAKey_AndDoesNotThrow(byte b0, byte b1, byte b2, byte b3)
+    {
+        var ms = new MemoryStream();
+        ms.Write(Encoding.ASCII.GetBytes("openssh-key-v1\0"));
+        ms.Write([b0, b1, b2, b3]);
+        ms.Write(new byte[40]);
+        var r = InspectText("-----BEGIN OPENSSH PRIVATE KEY-----\n" + Convert.ToBase64String(ms.ToArray()) + "\n-----END OPENSSH PRIVATE KEY-----\n");
+        Assert.Equal(SshKeyKind.NotAKey, r.Kind);
     }
 
     [Fact]
