@@ -1,0 +1,143 @@
+using RcloneMount.Services;
+
+namespace RcloneMount.Tests;
+
+public class ConnectSessionTests
+{
+    private static readonly IReadOnlyDictionary<string, string> Values = new Dictionary<string, string> { ["host"] = "h" };
+
+    private sealed class FakeBackend : IConnectBackend
+    {
+        public List<string> Calls { get; } = new();
+        public bool TestSucceeds { get; set; } = true;
+        public bool DeleteThrows { get; set; }
+        public Func<CancellationToken, Task>? OnTest { get; set; }
+
+        public Task CreateAsync(string name, string type, IReadOnlyDictionary<string, string> values)
+        { Calls.Add("create:" + name); return Task.CompletedTask; }
+
+        public Task UpdateAsync(string name, IReadOnlyDictionary<string, string> values)
+        { Calls.Add("update:" + name); return Task.CompletedTask; }
+
+        public Task DeleteAsync(string name)
+        {
+            Calls.Add("delete:" + name);
+            return DeleteThrows ? Task.FromException(new IOException("locked")) : Task.CompletedTask;
+        }
+
+        public async Task<RcloneConfigService.TestConnectionResult> TestAsync(string name, CancellationToken ct)
+        {
+            Calls.Add("test:" + name);
+            if (OnTest != null) await OnTest(ct);
+            return new RcloneConfigService.TestConnectionResult(TestSucceeds, TimeSpan.Zero, "about", null, null, null,
+                TestSucceeds ? null : "denied");
+        }
+    }
+
+    [Fact]
+    public async Task FirstSignIn_CreatesThenTests()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        var r = await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        Assert.True(r.Success);
+        Assert.Equal(new[] { "create:srv", "test:srv" }, b.Calls);
+        Assert.Equal("srv", s.CreatedName);
+    }
+
+    [Fact]
+    public async Task SecondSignInSameName_UpdatesNotCreates()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        b.Calls.Clear();
+        await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        Assert.Equal(new[] { "update:srv", "test:srv" }, b.Calls);
+        Assert.Equal("srv", s.CreatedName);
+    }
+
+    [Fact]
+    public async Task SecondSignInNewName_DeletesOldCreatesNew()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        await s.SignInAsync("old", "sftp", Values, CancellationToken.None);
+        b.Calls.Clear();
+        await s.SignInAsync("new", "sftp", Values, CancellationToken.None);
+        Assert.Equal(new[] { "delete:old", "create:new", "test:new" }, b.Calls);
+        Assert.Equal("new", s.CreatedName);
+    }
+
+    [Fact]
+    public async Task FailedTest_KeepsAccountForRetry_ButRollbackDeletesIt()
+    {
+        var b = new FakeBackend { TestSucceeds = false };
+        var s = new ConnectSession(b);
+        var r = await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        Assert.False(r.Success);
+        Assert.Equal("srv", s.CreatedName);
+        await s.RollbackAsync();
+        Assert.Equal("delete:srv", b.Calls[^1]);
+        Assert.Null(s.CreatedName);
+    }
+
+    [Fact]
+    public async Task Rollback_DeletesOnlyWhatTheSessionCreated_AndOnlyOnce()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        await s.RollbackAsync();
+        Assert.Empty(b.Calls);
+
+        await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        await s.RollbackAsync();
+        await s.RollbackAsync();
+        Assert.Equal(1, b.Calls.Count(c => c == "delete:srv"));
+
+        var b2 = new FakeBackend();
+        var s2 = new ConnectSession(b2);
+        await s2.SignInAsync("kept", "sftp", Values, CancellationToken.None);
+        s2.Keep();
+        Assert.Null(s2.CreatedName);
+        await s2.RollbackAsync();
+        Assert.DoesNotContain("delete:kept", b2.Calls);
+    }
+
+    [Fact]
+    public async Task CancelDuringTest_ThrowsOperationCanceled_AndRollbackStillWorks()
+    {
+        using var cts = new CancellationTokenSource();
+        var b = new FakeBackend
+        {
+            OnTest = async ct => { cts.Cancel(); await Task.Delay(Timeout.Infinite, ct); }
+        };
+        var s = new ConnectSession(b);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.SignInAsync("srv", "sftp", Values, cts.Token));
+        Assert.Equal("srv", s.CreatedName);
+        await s.RollbackAsync();
+        Assert.Equal("delete:srv", b.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task RollbackWhenDeleteThrows_DoesNotThrow()
+    {
+        var b = new FakeBackend { DeleteThrows = true };
+        var s = new ConnectSession(b);
+        await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        await s.RollbackAsync();
+        Assert.Equal("srv", s.CreatedName);
+    }
+
+    [Fact]
+    public async Task SignInNewName_WhenOldDeleteThrows_Propagates_AndKeepsOldName()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        await s.SignInAsync("old", "sftp", Values, CancellationToken.None);
+        b.DeleteThrows = true;
+        await Assert.ThrowsAsync<IOException>(() => s.SignInAsync("new", "sftp", Values, CancellationToken.None));
+        Assert.Equal("old", s.CreatedName);
+        Assert.DoesNotContain("create:new", b.Calls);
+    }
+}
