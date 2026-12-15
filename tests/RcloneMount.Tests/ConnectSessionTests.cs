@@ -13,11 +13,19 @@ public class ConnectSessionTests
         public bool DeleteThrows { get; set; }
         public Func<CancellationToken, Task>? OnTest { get; set; }
 
-        public Task CreateAsync(string name, string type, IReadOnlyDictionary<string, string> values)
-        { Calls.Add("create:" + name); return Task.CompletedTask; }
+        public HashSet<string> Taken { get; } = new();
+        public Task? CreateGate { get; set; }
+        public string? LastType { get; private set; }
+        public IReadOnlyDictionary<string, string>? LastValues { get; private set; }
 
-        public Task UpdateAsync(string name, IReadOnlyDictionary<string, string> values)
-        { Calls.Add("update:" + name); return Task.CompletedTask; }
+        public async Task CreateAsync(string name, string type, IReadOnlyDictionary<string, string> values)
+        {
+            Calls.Add("create:" + name);
+            LastType = type;
+            LastValues = values;
+            if (CreateGate != null) await CreateGate;
+            if (Taken.Contains(name)) throw new InvalidOperationException("taken");
+        }
 
         public Task DeleteAsync(string name)
         {
@@ -43,17 +51,19 @@ public class ConnectSessionTests
         Assert.True(r.Success);
         Assert.Equal(new[] { "create:srv", "test:srv" }, b.Calls);
         Assert.Equal("srv", s.CreatedName);
+        Assert.Equal("sftp", b.LastType);
+        Assert.Same(Values, b.LastValues);
     }
 
     [Fact]
-    public async Task SecondSignInSameName_UpdatesNotCreates()
+    public async Task SecondSignInSameName_DeletesThenRecreates()
     {
         var b = new FakeBackend();
         var s = new ConnectSession(b);
         await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
         b.Calls.Clear();
         await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
-        Assert.Equal(new[] { "update:srv", "test:srv" }, b.Calls);
+        Assert.Equal(new[] { "delete:srv", "create:srv", "test:srv" }, b.Calls);
         Assert.Equal("srv", s.CreatedName);
     }
 
@@ -139,5 +149,57 @@ public class ConnectSessionTests
         await Assert.ThrowsAsync<IOException>(() => s.SignInAsync("new", "sftp", Values, CancellationToken.None));
         Assert.Equal("old", s.CreatedName);
         Assert.DoesNotContain("create:new", b.Calls);
+    }
+
+    [Fact]
+    public async Task CreateThrowsForTakenName_LeavesCreatedNameNull_AndRollbackDeletesNothing()
+    {
+        var b = new FakeBackend();
+        b.Taken.Add("mine");
+        var s = new ConnectSession(b);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => s.SignInAsync("mine", "sftp", Values, CancellationToken.None));
+        Assert.Null(s.CreatedName);
+        await s.RollbackAsync();
+        Assert.DoesNotContain("delete:mine", b.Calls);
+    }
+
+    [Fact]
+    public async Task RecreateWhenCreateThrows_ForgetsTheDeletedAccount()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        await s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        b.Taken.Add("srv");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => s.SignInAsync("srv", "sftp", Values, CancellationToken.None));
+        Assert.Null(s.CreatedName);
+    }
+
+    [Fact]
+    public async Task RollbackDuringCreate_WaitsThenDeletesTheNewAccount()
+    {
+        var gate = new TaskCompletionSource();
+        var b = new FakeBackend { CreateGate = gate.Task };
+        var s = new ConnectSession(b);
+        var signIn = s.SignInAsync("srv", "sftp", Values, CancellationToken.None);
+        var rollback = s.RollbackAsync();
+        Assert.False(rollback.IsCompleted);
+        gate.SetResult();
+        await rollback;
+        await signIn;
+        Assert.Equal("delete:srv", b.Calls.Single(c => c.StartsWith("delete:")));
+        Assert.Null(s.CreatedName);
+    }
+
+    [Fact]
+    public async Task SignInWhileAnotherIsRunning_Throws()
+    {
+        var gate = new TaskCompletionSource();
+        var b = new FakeBackend { CreateGate = gate.Task };
+        var s = new ConnectSession(b);
+        var first = s.SignInAsync("a", "sftp", Values, CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => s.SignInAsync("b", "sftp", Values, CancellationToken.None));
+        gate.SetResult();
+        await first;
+        Assert.DoesNotContain("create:b", b.Calls);
     }
 }
