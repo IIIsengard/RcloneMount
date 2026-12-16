@@ -30,6 +30,10 @@ namespace RcloneMount.Services
         // different remotes. Silently ignored by backends that can't do it, so it's
         // safe to leave on when the user opts in.
         public bool ServerSideAcrossConfigs { get; init; }
+        // Copy / sync / move only. The job's choice; the check before each run turns it into HardDeleteArgs.
+        public bool HardDelete { get; init; }
+        // The flags that delete for good on this run's services. Replaced before every run, never saved.
+        public IReadOnlyList<string> HardDeleteArgs { get; init; } = Array.Empty<string>();
         // Bandwidth cap in rclone's own format (e.g. "10M", "500K", or a schedule
         // like "08:00,512 12:00,10M 23:00,off"). Empty = uncapped.
         public string BwLimit { get; init; } = "";
@@ -236,6 +240,9 @@ namespace RcloneMount.Services
                     psi.ArgumentList.Add("--dry-run");
                 if (spec.ServerSideAcrossConfigs && !string.Equals(spec.SourceRemote, spec.DestRemote, StringComparison.Ordinal))
                     psi.ArgumentList.Add("--server-side-across-configs");
+                // Transfers only: these flags break bisync's history. Before ExtraArgs, so a typed flag wins.
+                foreach (var arg in spec.HardDeleteArgs)
+                    psi.ArgumentList.Add(arg);
             }
             if (!string.IsNullOrWhiteSpace(spec.BwLimit))
             {

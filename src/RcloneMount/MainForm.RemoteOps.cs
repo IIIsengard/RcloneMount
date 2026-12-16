@@ -716,7 +716,7 @@ namespace RcloneMount
 
         // True when --config points rclone at a file other than the one the app reads, so the app's list says
         // nothing about it. --password-command alone opens that same file.
-        private static bool UsesOtherConfig(IEnumerable<string> flags, bool askAgain = true)
+        internal static bool UsesOtherConfig(IEnumerable<string> flags, bool askAgain = true)
         {
             if (RcloneRemote.ConfigFlag(flags) is not { } file) return false;
             try
@@ -729,6 +729,14 @@ namespace RcloneMount
                 return true; // no usable path, e.g. "--config="
             }
         }
+
+        // Where permanent delete is concerned the app's list says nothing about a run with another --config, or
+        // with any --config while rclone has not said where its own is. Asked on each keystroke in the
+        // transfer window, so it never starts rclone: the unknown path is judged first, and ends it there.
+        // A run asks for the path before it gets here (Refusal).
+        internal static bool UsesUncheckableConfig(IReadOnlyCollection<string> flags) =>
+            (RcloneRemote.ConfigFlag(flags) is not null && SettingsService.RcloneConfigPathUnknown)
+                || UsesOtherConfig(flags, askAgain: false);
 
         private static IEnumerable<string> FlagsOf(TransferJob job) => RcloneMountService.SplitFlags(job.ExtraFlags ?? "");
 
@@ -768,11 +776,40 @@ namespace RcloneMount
             return null;
         }
 
+        // Sets the run's permanent delete flags from the list just read. Always replaces them: a retried run
+        // still holds the last ones, and its remotes may have changed since.
+        private void ApplyHardDelete(JobRun run, IReadOnlyList<RcloneRemote> read)
+        {
+            var spec = run.Spec;
+            if (!spec.HardDelete) return;
+            var sides = HardDeletePolicy.Sides(spec.Operation, spec.SourceRemote, spec.DestRemote, read, spec.ExtraArgs,
+                UsesUncheckableConfig(spec.ExtraArgs));
+            var args = HardDeletePolicy.Args(sides);
+            run.Spec = spec with { HardDeleteArgs = args };
+            // Per service, not per side: one part of a union can get a flag while another cannot.
+            // A flag covers its type on the whole run, and a part of unknown type may be of that type.
+            var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown)
+                .Select(s => (Name: $"{s.Remote} ({s.Type ?? "type could not be determined"})",
+                    MayDelete: s.Type is null && args.Count > 0))
+                .Distinct().ToList();
+            if (missed.Count == 0) return;
+            var fates = missed.GroupBy(m => m.MayDelete, m => m.Name).Select(g =>
+                (Names: string.Join(", ", g), Fate: g.Key ? "may still be deleted for good" : "are deleted the normal way")).ToList();
+            var files = fates.Count > 1 ? string.Join("; ", fates.Select(f => $"files on {f.Names} {f.Fate}"))
+                : $"files on {(missed.Count == 1 ? "that service" : "those services")} {fates[0].Fate}";
+            activityLog.Warn($"'{run.DisplayName}': permanent delete not applied to "
+                + $"{string.Join(", ", missed.Select(m => m.Name))}; {files}.");
+        }
+
         // Called by the queue just before rclone starts, so a change made since the last Refresh is caught.
         // Throwing fails the run. Nothing is asked: an encrypted config needs its stored password.
         private async Task CheckRunRemotesAsync(JobRun run)
         {
-            if (Refusal(run.Spec, Array.Empty<RcloneRemote>()) is null) return; // nothing to look up
+            if (Refusal(run.Spec, Array.Empty<RcloneRemote>()) is null) // nothing to look up
+            {
+                ApplyHardDelete(run, Array.Empty<RcloneRemote>());
+                return;
+            }
 
             (string Reason, bool ViaWrapper)? refusal = null;
             var namesChanged = false;
@@ -788,13 +825,21 @@ namespace RcloneMount
             catch (Exception ex)
             {
                 // Its own password command or --config may open what the app cannot: rclone decides.
-                if (RcloneRemote.BringsConfigAccess(run.Spec.ExtraArgs)) return;
+                if (RcloneRemote.BringsConfigAccess(run.Spec.ExtraArgs))
+                {
+                    ApplyHardDelete(run, Array.Empty<RcloneRemote>());
+                    return;
+                }
                 throw new InvalidOperationException("Not run: the accounts could not be checked. "
                     + (RcloneConfigPassword.IsPasswordError(ex.Message) ? RcloneConfigPassword.RefreshHint : ex.Message), ex);
             }
             if (namesChanged) RebuildRail();
 
-            if (refusal is not { } no) return;
+            if (refusal is not { } no)
+            {
+                ApplyHardDelete(run, read);
+                return;
+            }
             var reason = read.Count == 0
                 ? "Not run: rclone's configuration has no accounts. Check that rclone uses the right config file."
                 : no.Reason;

@@ -38,6 +38,14 @@ namespace RcloneMount.UI
         private readonly CheckBox chkServerSide;
         private readonly CheckBox chkOneWay;
         private readonly CheckBox chkSizeOnly;
+        private readonly CheckBox chkHardDelete;
+        private readonly Label lblHardDelete;
+        // The sides the run deletes on, and those the box's flags reach. Set by UpdateHardDelete.
+        private IReadOnlyList<DeleteSide> deleteSides = Array.Empty<DeleteSide>(), appliedSides = Array.Empty<DeleteSide>();
+        // Both set by tests: the real confirmation box is modal.
+        private Func<string, DialogResult>? confirm = null;
+        private Func<IWin32Window, string, string, MessageBoxButtons, MessageBoxIcon, MessageBoxDefaultButton, DialogResult>
+            showBox = MessageBox.Show;
         private readonly Label lblConflict;
         private readonly ThemedDropDown cbConflict;
         private readonly CheckBox chkCheckAccess;
@@ -221,6 +229,9 @@ namespace RcloneMount.UI
             chkServerSide = new CheckBox { Text = "Try server-side transfer across accounts (--server-side-across-configs)", AutoSize = true, Margin = CheckMargin, Checked = existingJob?.ServerSideAcrossConfigs ?? false };
             chkOneWay   = new CheckBox { Text = "One-way (ignore files present only on destination)", AutoSize = true, Margin = CheckMargin, Checked = existingJob?.OneWay ?? false, Visible = false };
             chkSizeOnly = new CheckBox { Text = "Size only (skip hashing — faster, less strict)", AutoSize = true, Margin = CheckMargin, Checked = existingJob?.SizeOnly ?? false, Visible = false };
+            chkHardDelete = new CheckBox { Text = "Delete permanently (skip the recycle bin)", AutoSize = true, Margin = CheckMargin, Checked = existingJob?.HardDelete ?? false };
+            // Under the box, indented to its text; it wraps (ApplyMetrics), so a long note is never cut off.
+            lblHardDelete = new Label { AutoSize = true, UseMnemonic = false };
 
             lblConflict = new Label { Text = "Conflict resolve:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0), Visible = false };
             cbConflict = new ThemedDropDown { Anchor = AnchorStyles.Left, Margin = Padding.Empty, AccessibleName = "Conflict resolve", Visible = false };
@@ -246,7 +257,7 @@ namespace RcloneMount.UI
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown, WrapContents = false,
                 Anchor = AnchorStyles.Left, Margin = Padding.Empty,
             };
-            optionsBox.Controls.AddRange(new Control[] { chkDryRun, chkServerSide, chkOneWay, chkSizeOnly, chkCheckAccess, bisyncRow });
+            optionsBox.Controls.AddRange(new Control[] { chkDryRun, chkServerSide, chkHardDelete, lblHardDelete, chkOneWay, chkSizeOnly, chkCheckAccess, bisyncRow });
 
             lblBwLabel = new Label { Text = "Bandwidth limit:", AutoSize = true };
             txtBwLimit = new TextBox
@@ -338,12 +349,15 @@ namespace RcloneMount.UI
             cbOp.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
             cbSourceRemote.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
             cbDestRemote.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
+            txtExtraFlags.TextChanged += (_, _) => UpdateHardDelete();
+            chkHardDelete.CheckedChanged += (_, _) => UpdateHardDelete(); // the note says what the tick may reach
             built = true;
             ApplyMetrics();
             SyncOptionVisibility();
             ShowSchedule(); // after Apply: it sets the hint colours
 
-            if (existingJob is not null) savedInputs = InputSnapshot();
+            // A saved permanent delete that cannot be offered is unticked above: that is an unsaved change.
+            if (existingJob is not null && chkHardDelete.Checked == existingJob.HardDelete) savedInputs = InputSnapshot();
         }
 
         private const AnchorStyles Stretch = AnchorStyles.Left | AnchorStyles.Right;
@@ -433,6 +447,9 @@ namespace RcloneMount.UI
 
             var wrapAt = Px(528);
             lblMissingRemote.MaximumSize = lblScheduleSummary.MaximumSize = lblScheduleNote.MaximumSize = new Size(wrapAt, 0);
+            // Indented to the box's text, and no wider than the field column at the base width.
+            lblHardDelete.Margin = new Padding(Px(18), 0, 0, Px(4));
+            lblHardDelete.MaximumSize = new Size(Px(360), 0);
             lblScheduleNote.Font = new Font(Font.FontFamily, Math.Max(6f, Font.Size - 1f));
             flowDays.MaximumSize = new Size(Px(380), 0);
             daysSlot.Height = flowDays.GetPreferredSize(new Size(Px(380), 0)).Height + 8; // room for the day boxes, so choosing does not move the buttons
@@ -444,6 +461,7 @@ namespace RcloneMount.UI
         {
             lblFiltersSummary.ForeColor = Theme.TextSecondary;
             lblBwHint.ForeColor = Theme.TextSecondary;
+            lblHardDelete.ForeColor = Theme.TextSecondary;
         }
 
         private static string RemoteItem(RcloneRemote r) => $"{r.Name} ({ProviderVisuals.FriendlyType(r.Type)})";
@@ -459,19 +477,30 @@ namespace RcloneMount.UI
         // The app renamed a remote while this window is open: the selections stay, their name changes.
         internal void RenameRemote(string oldName, string newName)
         {
-            remotes = RcloneRemote.Renamed(remotes, oldName, newName);
+            // Wrappers follow too, in copies: the objects are shared with the main window.
+            remotes = RcloneRemote.Renamed(remotes, oldName, newName).Select(r => new RcloneRemote
+            {
+                Name = r.Name,
+                Type = r.Type,
+                Parameters = r.Parameters.ToDictionary(p => p.Key,
+                    p => RcloneConfigService.RepointValue(r.Type, p.Key, p.Value, oldName, newName)),
+            }).ToArray();
             for (var i = 0; i < remotes.Count; i++)
                 cbSourceRemote.Items[i + 1] = cbDestRemote.Items[i + 1] = RemoteItem(remotes[i]);
             cbSourceRemote.Invalidate();
             cbDestRemote.Invalidate();
+            UpdateHardDelete();
         }
 
         // The app deleted a remote while this window is open: that side must be picked again.
         internal void ForgetRemote(string name)
         {
             var matched = InputSnapshot().Equals(savedInputs);
+            var hardDelete = chkHardDelete.Checked;
             var source = ResolveRemoteName(cbSourceRemote);
             var dest = ResolveRemoteName(cbDestRemote);
+            // Asked while the list still has it: also true when a selected remote only wraps it.
+            var used = RcloneConfigService.WithDependents(remotes, name).Any(n => n == source || n == dest);
             if (source == name) source = seedSourceName = RcloneRemote.MarkDeleted(name);
             if (dest == name) dest = seedDestName = RcloneRemote.MarkDeleted(name);
             remotes = remotes.Where(r => r.Name != name).ToArray();
@@ -483,7 +512,12 @@ namespace RcloneMount.UI
                 drop.SelectedIndex = selected is null ? -1 : IndexOfRemote(selected);
             }
             SyncOptionVisibility();
-            if (matched) savedInputs = InputSnapshot(); // list positions moved, the choices did not
+            // A tick must not pass to whatever replaces a deleted remote. Otherwise it stays: the drop-downs are
+            // refilled one at a time, and the half-filled state may have dropped it.
+            chkHardDelete.Checked = hardDelete && !used && chkHardDelete.Enabled;
+            // List positions moved, the choices did not, unless the tick went: that is an unsaved change. A snapshot
+            // with old positions is dropped, or undoing other edits could match it with another remote picked.
+            savedInputs = matched && chkHardDelete.Checked == hardDelete ? InputSnapshot() : null;
         }
 
         // -1 (nothing selected) for a name that is not in the list: never substitute another remote.
@@ -521,7 +555,7 @@ namespace RcloneMount.UI
         // Every input that changes what rclone does. Name, schedule and the resync button do not.
         private object InputSnapshot() => (
             (cbOp.SelectedIndex, cbSourceRemote.SelectedIndex, txtSourcePath.Text, cbDestRemote.SelectedIndex, txtDestPath.Text),
-            (chkDryRun.Checked, chkServerSide.Checked, chkOneWay.Checked, chkSizeOnly.Checked),
+            (chkDryRun.Checked, chkServerSide.Checked, chkOneWay.Checked, chkSizeOnly.Checked, chkHardDelete.Checked),
             (cbConflict.SelectedIndex, chkCheckAccess.Checked, txtMaxDelete.Text, txtBwLimit.Text, txtExtraFlags.Text),
             (filters.PatternsText, filters.MinSize, filters.MaxSize, filters.MinAge, filters.MaxAge));
 
@@ -685,6 +719,107 @@ namespace RcloneMount.UI
             btnInitialise.Visible = isBisync;
             bisyncRow.Visible = isBisync;
             ShowMissingRemotes();
+            UpdateHardDelete();
+        }
+
+        private TransferOperation SelectedOp => cbOp.SelectedIndex switch
+        {
+            1 => TransferOperation.Sync,
+            2 => TransferOperation.Move,
+            3 => TransferOperation.Check,
+            4 => TransferOperation.CryptCheck,
+            5 => TransferOperation.Bisync,
+            _ => TransferOperation.Copy,
+        };
+
+        // The sides a run deletes on, and those of them that the box's flags reach. The main window asks the
+        // same for "Run for real".
+        internal static (IReadOnlyList<DeleteSide> Sides, IReadOnlyList<DeleteSide> Applied) DeleteSides(TransferOperation op,
+            string source, string dest, IReadOnlyCollection<RcloneRemote> remotes, IReadOnlyCollection<string> flags)
+        {
+            var sides = HardDeletePolicy.Sides(op, source, dest, remotes, flags, MainForm.UsesUncheckableConfig(flags));
+            return (sides, sides.Where(s => s.Support == DeleteSupport.Option && !HardDeletePolicy.TurnedOff(s.Type!, flags)).ToList());
+        }
+
+        // Offers permanent delete only where a run would really apply it, and says what each deleting side does.
+        private void UpdateHardDelete()
+        {
+            if (!built) return; // still building: the constructor calls it once everything is placed
+            var op = SelectedOp;
+            var source = ResolveRemoteName(cbSourceRemote);
+            var dest = ResolveRemoteName(cbDestRemote);
+            var flags = ExtraFlags.ToList();
+            var uncheckable = MainForm.UsesUncheckableConfig(flags);
+            // A side with nothing picked must not pass for local disk: no type can be determined for a deleted mark.
+            var notPicked = RcloneRemote.MarkDeleted("");
+            var (sides, applied) = DeleteSides(op, source ?? notPicked, dest ?? notPicked, remotes, flags);
+
+            static string SideName(DeleteSide s) => s.IsSource ? "source" : "destination";
+            static string Service(DeleteSide s) => ProviderVisuals.FriendlyType(s.Type);
+            var notes = new List<string>();
+            if (applied.Count > 0)
+            {
+                // "Mega, Google Drive at the source and the destination": services that share their sides are named together.
+                var places = applied.GroupBy(Service, SideName)
+                    .GroupBy(service => string.Join(" and the ", service.Distinct()), service => service.Key)
+                    .Select(g => $"{string.Join(", ", g)} at the {g.Key}");
+                notes.Add($"Applies to {string.Join("; ", places)}.");
+            }
+            bool Picked(DeleteSide s) => (s.IsSource ? source : dest) is not null;
+            if (uncheckable && sides.Any(s => s.Support == DeleteSupport.Unknown && Picked(s)))
+                notes.Add("The --config in Extra rclone flags cannot be checked here.");
+            // Unknown parts first: their warning is the one that matters most.
+            foreach (var side in sides.Except(applied).OrderByDescending(s => s.Support == DeleteSupport.Unknown))
+                notes.Add(side.Support switch
+                {
+                    DeleteSupport.AlreadyPermanent => $"{Service(side)} already deletes permanently.",
+                    DeleteSupport.None => $"{Service(side)} has no permanent delete in rclone.",
+                    DeleteSupport.Option => $"{Service(side)}: Extra rclone flags turn permanent delete off.",
+                    _ when !Picked(side) => $"Pick a {SideName(side)} account to see whether this applies.",
+                    // A flag covers its type on the whole run, and this part may be of that type.
+                    _ => $"The type of \"{side.Remote}\" could not be determined"
+                        + (applied.Count > 0 && chkHardDelete.Checked ? ": its files may also be deleted for good." : "."),
+                });
+
+            (deleteSides, appliedSides) = (sides, applied);
+            chkHardDelete.Visible = lblHardDelete.Visible = HardDeletePolicy.Applies(op);
+            if (applied.Count == 0) chkHardDelete.Checked = false;
+            chkHardDelete.Enabled = applied.Count > 0;
+            // The standard style draws disabled text on a dark surface nearly as bright as enabled.
+            chkHardDelete.FlatStyle = Theme.IsDark && !chkHardDelete.Enabled ? FlatStyle.Flat : FlatStyle.Standard;
+            lblHardDelete.Text = chkHardDelete.AccessibleDescription = string.Join(" ", notes.Distinct());
+            LayoutBottom(); // the note's height follows its text
+        }
+
+        // What a run with permanent delete does to the files it deletes; "" when no flag goes into it. A flag may
+        // also reach a part of unknown type.
+        internal static string PermanentWarning(IReadOnlyList<DeleteSide> sides, IReadOnlyList<DeleteSide> applied,
+            string sourceSpec, string destSpec)
+        {
+            if (applied.Count == 0) return "";
+            List<string> Places(Func<DeleteSide, bool> which) =>
+                sides.Where(which).Select(s => s.IsSource ? sourceSpec : destSpec).Distinct().ToList();
+            var gone = Places(s => s.Support == DeleteSupport.AlreadyPermanent || applied.Contains(s));
+            var maybe = Places(s => s.Support == DeleteSupport.Unknown).Except(gone).ToList(); // the stronger sentence covers a shared place
+            return $"Files deleted at {string.Join(" and ", gone)} cannot be recovered."
+                + (maybe.Count == 0 ? "" : $" Files at {string.Join(" and ", maybe)} may also be deleted for good.");
+        }
+
+        private string PermanentWarning(string sourceSpec, string destSpec) =>
+            chkHardDelete.Checked ? PermanentWarning(deleteSides, appliedSides, sourceSpec, destSpec) : "";
+
+        // Every Yes/No box here, each guarding a delete, so Enter answers No. The app can rename or delete a
+        // remote, even one only wrapped by a selected one, or close this window, while a box is up: a Yes about
+        // what is no longer shown counts as No.
+        private bool Confirm(string message, string title)
+        {
+            // The list is replaced by every rename and delete.
+            (object, string?, string?, bool) Shown() =>
+                (remotes, ResolveRemoteName(cbSourceRemote), ResolveRemoteName(cbDestRemote), chkHardDelete.Checked);
+            var shown = Shown();
+            var answer = confirm?.Invoke(message) ?? showBox(this, message, title,
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            return answer == DialogResult.Yes && !IsDisposed && shown == Shown();
         }
 
         // Build the JobSpec from the current form state, hand it to the queue,
@@ -717,26 +852,15 @@ namespace RcloneMount.UI
                 MessageBox.Show(this, "Enter a local destination path.", "Transfer", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            var op = cbOp.SelectedIndex switch
-            {
-                1 => TransferOperation.Sync,
-                2 => TransferOperation.Move,
-                3 => TransferOperation.Check,
-                4 => TransferOperation.CryptCheck,
-                5 => TransferOperation.Bisync,
-                _ => TransferOperation.Copy,
-            };
+            var op = SelectedOp;
             var isCheck = op is TransferOperation.Check or TransferOperation.CryptCheck;
             var isBisync = op is TransferOperation.Bisync;
             resync = resync && isBisync;
 
             var srcDisplay = FormatSpec(sourceRemote, sourcePath);
             var dstDisplay = FormatSpec(destRemote, txtDestPath.Text ?? "");
-            if (!chkDryRun.Checked && RunWarning(op, resync, srcDisplay, dstDisplay) is { } warn)
-            {
-                var ok = MessageBox.Show(this, warn.Message, warn.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (ok != DialogResult.Yes) return;
-            }
+            if (!chkDryRun.Checked && RunWarning(op, resync, srcDisplay, dstDisplay, PermanentWarning(srcDisplay, dstDisplay)) is { } warn
+                && !Confirm(warn.Message, warn.Title)) return;
 
             var (extraArgs, _) = filters.EmitArgs();
             extraArgs.AddRange(RcloneMountService.SplitFlags(txtExtraFlags.Text ?? ""));
@@ -760,6 +884,7 @@ namespace RcloneMount.UI
                 CheckAccess = isBisync && chkCheckAccess.Checked,
                 MaxDeletePct = isBisync ? maxDeletePct : 0,
                 Resync = resync,
+                HardDelete = HardDeletePolicy.Applies(op) && chkHardDelete.Checked,
                 BwLimit = txtBwLimit.Text ?? "",
                 ExtraArgs = extraArgs,
             };
@@ -794,15 +919,6 @@ namespace RcloneMount.UI
                 MessageBox.Show(this, "Pick a destination account first.", "Save job", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            var op = cbOp.SelectedIndex switch
-            {
-                1 => "Sync",
-                2 => "Move",
-                3 => "Check",
-                4 => "CryptCheck",
-                5 => "Bisync",
-                _ => "Copy",
-            };
             int.TryParse((txtMaxDelete.Text ?? "").Trim(), out var maxDeletePct);
             var conflict = cbConflict.SelectedIndex >= 0 && cbConflict.SelectedIndex < 5
                 ? new[] { "none", "newer", "older", "larger", "smaller" }[cbConflict.SelectedIndex]
@@ -811,7 +927,7 @@ namespace RcloneMount.UI
             {
                 Id = editingJobId ?? Guid.NewGuid().ToString("N"),
                 Name = name,
-                Operation = op,
+                Operation = SelectedOp.ToString(),
                 SourceRemote = saveSourceRemote,
                 SourcePath = txtSourcePath.Text ?? "",
                 DestRemote = saveDestRemote,
@@ -831,7 +947,12 @@ namespace RcloneMount.UI
                 FilterMaxSize = filters.MaxSize,
                 FilterMinAge = filters.MinAge,
                 FilterMaxAge = filters.MaxAge,
+                HardDelete = HardDeletePolicy.Applies(SelectedOp) && chkHardDelete.Checked,
             };
+            // Scheduled runs ask nothing, so saving one is the moment to ask.
+            if (job.HardDelete && job.Schedule.Length > 0 && !Confirm(
+                PermanentWarning(FormatSpec(job.SourceRemote, job.SourcePath), FormatSpec(job.DestRemote, job.DestPath))
+                + "\n\nScheduled runs do not ask again.\n\nContinue?", "Destructive operation")) return;
             saveCallback(job);
             editingJobId = job.Id; // a second Save updates this job, and Start reports back to it
             savedInputs = InputSnapshot();
@@ -856,19 +977,25 @@ namespace RcloneMount.UI
             return remotes[remoteIndex].Name;
         }
 
-        // What to ask before a real run that can delete files; null when it cannot.
-        internal static (string Title, string Message)? RunWarning(TransferOperation op, bool resync, string source, string dest) => op switch
+        // What to ask before a real run that can delete files; null when it cannot. `permanent` is
+        // PermanentWarning's sentence for a run with permanent delete: it joins Sync's and Move's, and Copy asks it alone.
+        internal static (string Title, string Message)? RunWarning(TransferOperation op, bool resync, string source, string dest,
+            string permanent = "")
         {
-            TransferOperation.Sync => ("Destructive operation",
-                $"Sync will DELETE files at {dest} that don't exist at the source.\n\nContinue?"),
-            TransferOperation.Move => ("Destructive operation",
-                $"Move will DELETE files from the source ({source}) after copying.\n\nContinue?"),
-            TransferOperation.Bisync when resync => ("Initialise bisync pair",
-                $"Initialise will run bisync with --resync between:\n\n  {source}\n  {dest}\n\n" +
-                "This may DELETE files on either side depending on rclone's resync policy. " +
-                "Normally only needed the first time you bisync a pair, or after a broken state.\n\nContinue?"),
-            _ => null,
-        };
+            if (op == TransferOperation.Bisync && resync)
+                return ("Initialise bisync pair",
+                    $"Initialise will run bisync with --resync between:\n\n  {source}\n  {dest}\n\n" +
+                    "This may DELETE files on either side depending on rclone's resync policy. " +
+                    "Normally only needed the first time you bisync a pair, or after a broken state.\n\nContinue?");
+            var deletes = op switch
+            {
+                TransferOperation.Sync => $"Sync will DELETE files at {dest} that don't exist at the source.",
+                TransferOperation.Move => $"Move will DELETE files from the source ({source}) after copying.",
+                _ => "",
+            };
+            var text = string.Join("\n\n", new[] { deletes, permanent }.Where(t => t.Length > 0));
+            return text.Length == 0 ? null : ("Destructive operation", text + "\n\nContinue?");
+        }
 
         private static string FormatSpec(string remoteName, string path)
         {

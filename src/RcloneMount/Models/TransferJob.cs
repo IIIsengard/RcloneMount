@@ -24,6 +24,8 @@ namespace RcloneMount.Models
 
         public bool DryRun { get; set; }
         public bool ServerSideAcrossConfigs { get; set; }
+        // Copy / sync / move only: delete for good, skipping the service's recycle bin.
+        public bool HardDelete { get; set; }
 
         // Check / cryptcheck only. Persisted alongside the transfer flags so a
         // saved check job re-runs with the same coverage / speed trade-off.

@@ -153,8 +153,33 @@ namespace RcloneMount.Services
             return quoted ? raw[1..^1].Replace("\"\"", "\"") : raw;
         }
 
-        // The first remote that `remote` reaches through wrapper settings and `read` lacks; null when none.
+        private static string? WrapperKey(string? type) => type switch
+        {
+            "alias" or "archive" or "cache" or "chunker" or "compress" or "crypt" or "hasher" => "remote",
+            "combine" or "union" => "upstreams",
+            _ => null,
+        };
+
+        // The type of the remote `name`, and the specs it wraps: null when its backend wraps nothing,
+        // empty when a flag replaces the setting or the list has no item.
         // rclone takes such a setting from a flag, RCLONE_CONFIG_<NAME>_<KEY>, RCLONE_<TYPE>_<KEY>, then the config.
+        private static (string? Type, string[]? Specs) Wrapped(string name, IReadOnlyCollection<RcloneRemote> read,
+            IReadOnlyCollection<string> flags)
+        {
+            var configured = read.FirstOrDefault(r => r.Name == name);
+            var type = RcloneRemote.FromEnvironment(name)?.Type ?? configured?.Type;
+            var key = WrapperKey(type);
+            if (key is null) return (type, null);
+            if (flags.Any(f => f.Split('=')[0] == $"--{type}-{key}")) return (type, Array.Empty<string>());
+            var value = RcloneRemote.EnvironmentSetting($"RCLONE_CONFIG_{name}_{key}")
+                ?? RcloneRemote.EnvironmentSetting($"RCLONE_{type}_{key}")
+                ?? configured?.Parameters.GetValueOrDefault(key) ?? "";
+            return (type, key == "remote" ? new[] { value }
+                : Regex.Matches(value, ListItem).Select(m => Unquote(m.Value, out _))
+                    .Select(item => type == "combine" ? item[(item.IndexOf('=') + 1)..] : item).ToArray());
+        }
+
+        // The first remote that `remote` reaches through wrapper settings and `read` lacks; null when none.
         // shortcut: ":backend,remote=x:" and "name,remote=x:" overrides are not followed, add if jobs use them.
         internal static string? MissingBehind(string remote, IReadOnlyCollection<RcloneRemote> read,
             IReadOnlyCollection<string> flags, HashSet<string>? seen = null)
@@ -162,22 +187,7 @@ namespace RcloneMount.Services
             if (string.IsNullOrEmpty(remote) || remote[0] == ':' || RcloneRemote.DeletedName(remote) is not null) return null;
             var name = remote.Split(',')[0];
             if (!(seen ??= new HashSet<string>(StringComparer.Ordinal)).Add(name)) return null; // wrappers in a loop
-            var configured = read.FirstOrDefault(r => r.Name == name);
-            var type = RcloneRemote.FromEnvironment(name)?.Type ?? configured?.Type;
-            var key = type switch
-            {
-                "alias" or "archive" or "cache" or "chunker" or "compress" or "crypt" or "hasher" => "remote",
-                "combine" or "union" => "upstreams",
-                _ => null,
-            };
-            if (key is null || flags.Any(f => f.Split('=')[0] == $"--{type}-{key}")) return null;
-            var value = RcloneRemote.EnvironmentSetting($"RCLONE_CONFIG_{name}_{key}")
-                ?? RcloneRemote.EnvironmentSetting($"RCLONE_{type}_{key}")
-                ?? configured?.Parameters.GetValueOrDefault(key) ?? "";
-            var specs = key == "remote" ? new[] { value }
-                : Regex.Matches(value, ListItem).Select(m => Unquote(m.Value, out _))
-                    .Select(item => type == "combine" ? item[(item.IndexOf('=') + 1)..] : item).ToArray();
-            foreach (var spec in specs)
+            foreach (var spec in Wrapped(name, read, flags).Specs ?? Array.Empty<string>())
             {
                 var colon = spec.IndexOf(':');
                 if (colon <= 0) continue; // a local path, or ":backend:"
@@ -187,6 +197,45 @@ namespace RcloneMount.Services
                 if (MissingBehind(target, read, flags, seen) is { } further) return further;
             }
             return null;
+        }
+
+        // The distinct backend types `remote` ("", "name", "name,option=x" or ":backend:") ends in, through
+        // wrappers. A null entry is a branch that cannot be determined: it must never choose a delete flag.
+        internal static IReadOnlyList<string?> LeafTypes(string remote, IReadOnlyCollection<RcloneRemote> read,
+            IReadOnlyCollection<string> flags) =>
+            Leaves(remote, read, flags, new HashSet<string>(StringComparer.Ordinal)).Distinct().ToList();
+
+        // `above` holds the wrappers on the way here, to stop a loop.
+        private static IEnumerable<string?> Leaves(string remote, IReadOnlyCollection<RcloneRemote> read,
+            IReadOnlyCollection<string> flags, HashSet<string> above)
+        {
+            var local = new string?[] { "local" };
+            var unknown = new string?[] { null };
+            if (string.IsNullOrEmpty(remote)) return local;
+            var parts = remote.Split(',');
+            var name = parts[0];
+            if (name.StartsWith(':'))
+            {
+                var backend = name[1..].Split(':')[0];
+                return backend.Length == 0 || WrapperKey(backend) is not null ? unknown : new string?[] { backend };
+            }
+            if (RcloneRemote.DriveLetterError(name) is not null) return local;
+            // Inline settings can replace the type or what is wrapped; a quoted one can hide either.
+            if (parts.Skip(1).Any(p => p.IndexOfAny(new[] { '"', '\'' }) >= 0 || p.Split('=')[0] is "type" or "remote" or "upstreams"))
+                return unknown;
+            var (type, specs) = Wrapped(name, read, flags);
+            if (specs is null) return string.IsNullOrEmpty(type) ? unknown : new[] { type };
+            if (specs.Length == 0 || !above.Add(name)) return unknown;
+            var leaves = specs.SelectMany(spec =>
+            {
+                if (spec.Length == 0) return unknown;
+                if (spec[0] == ':') return Leaves(spec, read, flags, above);
+                var colon = spec.IndexOf(':');
+                return colon < 0 || spec[..colon].Split(',')[0].IndexOfAny(new[] { '/', '\\' }) >= 0
+                    ? local : Leaves(spec[..colon], read, flags, above);
+            }).ToList();
+            above.Remove(name);
+            return leaves;
         }
 
         // "name:path", or "name,option=x:path" with settings overridden inline. Anything else is a local path.

@@ -156,6 +156,40 @@ public class TransferDialogLayoutTests
         }
     });
 
+    // The permanent delete note can run to several lines: it wraps under its box, inside the window, and the
+    // rows below move down for it.
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(1.5f)]
+    [InlineData(2f)]
+    public void ALongPermanentDeleteNote_WrapsUnderItsBox(float scale) => Sta(() =>
+    {
+        var remotes = new[]
+        {
+            new RcloneRemote { Name = "un", Type = "union", Parameters = { ["upstreams"] = "mg: db: ut: sf:" } },
+            new RcloneRemote { Name = "mg", Type = "mega" }, new RcloneRemote { Name = "db", Type = "dropbox" },
+            new RcloneRemote { Name = "ut", Type = "" }, new RcloneRemote { Name = "sf", Type = "sftp" },
+        };
+        var job = new TransferJob { Id = "a", Name = "n", Operation = "Move", SourceRemote = "un", SourcePath = "s", DestRemote = "un", DestPath = "d", HardDelete = true };
+        using var d = new TransferDialog(remotes, (_, _, _) => { }, "un", "", saveCallback: _ => { }, existingJob: job);
+        if (scale != 1f) d.Font = new Font(d.Font.FontFamily, d.Font.Size * scale);
+        d.StartPosition = FormStartPosition.Manual;
+        d.Location = new Point(-4000, -4000);
+        d.Show();
+        Settle();
+        Rectangle R(string field) => DialogGeometry.Abs(Of<Control>(d, field), d);
+        var note = Of<Label>(d, "lblHardDelete");
+
+        Assert.True(Of<CheckBox>(d, "chkHardDelete").Checked);
+        Assert.True(note.Text.Length > 150, note.Text);
+        Assert.True(R("lblHardDelete").Height >= 3 * d.Font.Height, $"{R("lblHardDelete").Height} at {scale}"); // wrapped
+        Assert.True(R("lblHardDelete").Height >= note.PreferredSize.Height, "the note is cut off");
+        Assert.True(R("lblHardDelete").Left > R("chkHardDelete").Left && R("lblHardDelete").Top >= R("chkHardDelete").Bottom);
+        Assert.True(R("lblHardDelete").Right <= d.ClientSize.Width);
+        Assert.True(R("lblHardDelete").Bottom <= R("txtBwLimit").Top);
+        Snap(d, $"Dialog-{Theme.Mode}-long-note-{scale}.png");
+    });
+
     // Pictures for a look by eye; only when DIALOG_RENDER_OUT names a folder.
     [Fact]
     public void Render() => Sta(() =>
