@@ -89,6 +89,49 @@ public class SftpAccountTests
     public void Classify_MapsMessageToFailure(string? error, SftpFailure expected) =>
         Assert.Equal(expected, SftpAccount.Classify(error));
 
+    // rclone 1.76.1's real stderr against `rclone serve sftp`, one case per failure. A new account pins the host key,
+    // so a NOTICE always comes first; the error is the CRITICAL line, shown without its time stamp.
+    private const string PinNotice = "2026/12/16 16:57:18 NOTICE: bad: pin_host_key is set with no pinned host_keys yet; accepting the next server key on first use\n";
+    private const string Accepted = "2026/12/16 16:57:18 NOTICE: sftp://tester@127.0.0.1:59075/: Accepted ssh-ed25519 host key SHA256:4KXtAITCKNg5W11jQzQPMyndG5JUuheWMiwB2Y1RedI for 127.0.0.1:59075 on first use\n";
+    private const string NewFs = "Failed to create file system for \"bad:\": NewFs: couldn't connect SSH: ";
+
+    public static TheoryData<string, string, SftpFailure> RealFailures => new()
+    {
+        { PinNotice + Accepted + "2026/12/16 16:57:18 CRITICAL: " + NewFs + "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password], no supported methods remain\n",
+            NewFs + "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none password], no supported methods remain", SftpFailure.KeyRefused },
+        { PinNotice + Accepted + "2026/12/16 16:57:25 CRITICAL: " + NewFs + "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain\n",
+            NewFs + "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey], no supported methods remain", SftpFailure.KeyRefused },
+        { PinNotice + "2026/12/16 16:58:01 CRITICAL: " + NewFs + "dial tcp 127.0.0.1:59112: connectex: No connection could be made because the target machine actively refused it.\n",
+            NewFs + "dial tcp 127.0.0.1:59112: connectex: No connection could be made because the target machine actively refused it.", SftpFailure.Unreachable },
+        { PinNotice + "2026/12/16 17:03:14 CRITICAL: " + NewFs + "dial tcp: lookup nohost.invalid: no such host\n",
+            NewFs + "dial tcp: lookup nohost.invalid: no such host", SftpFailure.Unreachable },
+        { PinNotice + "2026/12/16 17:03:18 CRITICAL: Failed to create file system for \"bad:\": failed to parse private key file: x509: decryption password incorrect\n",
+            "Failed to create file system for \"bad:\": failed to parse private key file: x509: decryption password incorrect", SftpFailure.Other },
+        // A pinned account whose server now has another key of the same type.
+        { "2026/12/16 16:57:13 CRITICAL: Failed to create file system for \"pwbox:\": NewFs: couldn't connect SSH: ssh: handshake failed: sftp: host key mismatch for 127.0.0.1:59075: server offered ssh-ed25519 key with fingerprint SHA256:dh7KksHoP6ZYRjPXfOOC8024UsTbaVSjSLnVj/fnAZU; pinned fingerprints for this algorithm: SHA256:4KXtAITCKNg5W11jQzQPMyndG5JUuheWMiwB2Y1RedI -- if the server key has changed legitimately, clear host_keys and re-run with --sftp-pin-host-key\n",
+            "Failed to create file system for \"pwbox:\": NewFs: couldn't connect SSH: ssh: handshake failed: sftp: host key mismatch for 127.0.0.1:59075: server offered ssh-ed25519 key with fingerprint SHA256:dh7KksHoP6ZYRjPXfOOC8024UsTbaVSjSLnVj/fnAZU; pinned fingerprints for this algorithm: SHA256:4KXtAITCKNg5W11jQzQPMyndG5JUuheWMiwB2Y1RedI -- if the server key has changed legitimately, clear host_keys and re-run with --sftp-pin-host-key", SftpFailure.HostKeyChanged },
+        // A pinned ed25519 account whose server now offers only RSA keys.
+        { "2026/12/16 16:57:15 CRITICAL: Failed to create file system for \"pwbox:\": NewFs: couldn't connect SSH: ssh: handshake failed: ssh: no common algorithm for host key; we offered: [\"ssh-ed25519\"], peer offered: [\"rsa-sha2-256\" \"rsa-sha2-512\" \"ssh-rsa\"]\n",
+            "Failed to create file system for \"pwbox:\": NewFs: couldn't connect SSH: ssh: handshake failed: ssh: no common algorithm for host key; we offered: [\"ssh-ed25519\"], peer offered: [\"rsa-sha2-256\" \"rsa-sha2-512\" \"ssh-rsa\"]", SftpFailure.HostKeyChanged },
+        // No error line: never the NOTICE when another line is there, and no time stamp either way.
+        { PinNotice + "Error: unknown flag: --nope\nUsage:\n", "Error: unknown flag: --nope", SftpFailure.Other },
+        { PinNotice + "2026/12/16 17:03:36 NOTICE: Failed to lsd with 2 errors: last error was: directory not found\n",
+            "Failed to lsd with 2 errors: last error was: directory not found", SftpFailure.Other },
+    };
+
+    [Theory]
+    [MemberData(nameof(RealFailures))]
+    public async Task TestConnection_ShowsTheRealErrorLine_AndClassifiesIt(string stderr, string shown, SftpFailure failure)
+    {
+        var exe = UiTextTests.FakeRclone("", stderr);
+
+        var result = await new RcloneConfigService(exe).TestConnectionAsync("bad", TimeSpan.FromSeconds(30));
+
+        Assert.False(result.Success);
+        Assert.Equal(shown, result.ErrorMessage);
+        Assert.Equal(failure, SftpAccount.Classify(result.ErrorMessage));
+    }
+
     [Theory]
     [InlineData("", "22")]
     [InlineData("   ", "22")]

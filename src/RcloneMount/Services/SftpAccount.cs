@@ -40,7 +40,8 @@ namespace RcloneMount.Services
                 || Has(error, "timed out") || Has(error, "no route to host") || Has(error, "connection reset"))
                 return SftpFailure.Unreachable;
             // Not "knownhosts" alone: rclone also says it for a key never seen and for a missing file.
-            if (Has(error, "key mismatch")
+            // "no common algorithm for host key": the server no longer offers the type of key that was pinned.
+            if (Has(error, "key mismatch") || Has(error, "no common algorithm for host key")
                 || (Has(error, "host key") && (Has(error, "changed") || Has(error, "mismatch") || Has(error, "does not match"))))
                 return SftpFailure.HostKeyChanged;
             return SftpFailure.Other;

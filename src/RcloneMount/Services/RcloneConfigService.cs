@@ -596,8 +596,8 @@ namespace RcloneMount.Services
 
             // Neither worked — surface the more informative of the two stderrs.
             // Prefer lsd's stderr; about's failure is more often "not supported" noise.
-            var msg = FirstMeaningfulLine(stderr2)
-                   ?? FirstMeaningfulLine(stderr)
+            var msg = ErrorLine(stderr2)
+                   ?? ErrorLine(stderr)
                    ?? $"rclone exited {exit2}";
             return new TestConnectionResult(false, sw2.Elapsed, "lsd", null, null, null, msg);
         }
@@ -605,24 +605,21 @@ namespace RcloneMount.Services
         private static string FormatTimeout(TimeSpan t) =>
             t.TotalSeconds >= 1 ? $"{t.TotalSeconds:0}s" : $"{t.TotalMilliseconds:0}ms";
 
-        private static string? FirstMeaningfulLine(string s)
+        // rclone's "2026/12/16 16:57:18 CRITICAL: " (or "ERROR : ", "NOTICE: ") in front of a log line.
+        private static readonly Regex LogStamp = new(@"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d(?:\.\d+)? (?<level>[A-Z]+) *: ?", RegexOptions.CultureInvariant);
+
+        // The line that says what went wrong, without its stamp. Not the first line: a new account's pinned
+        // host key always starts with a NOTICE. The last CRITICAL or ERROR line, else the first line that is
+        // not a NOTICE, else the last line.
+        private static string? ErrorLine(string s)
         {
-            if (string.IsNullOrWhiteSpace(s)) return null;
-            foreach (var raw in s.Split('\n'))
-            {
-                var line = raw.Trim();
-                if (line.Length == 0) continue;
-                // rclone prefixes info/debug lines with a timestamp+level tag; strip it
-                // so the message is what the user actually sees.
-                var colon = line.IndexOf(':');
-                if (colon > 0 && line.Length > colon + 2)
-                {
-                    var tail = line.Substring(colon + 1).TrimStart();
-                    if (tail.Length > 0) return tail;
-                }
-                return line;
-            }
-            return null;
+            var lines = s.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0)
+                .Select(l => LogStamp.Match(l) is { Success: true } m ? (Level: m.Groups["level"].Value, Text: l[m.Length..]) : (Level: "", Text: l))
+                .Where(l => l.Text.Length > 0).ToList();
+            if (lines.Count == 0) return null;
+            return lines.LastOrDefault(l => l.Level is "CRITICAL" or "ERROR").Text
+                ?? lines.FirstOrDefault(l => l.Level != "NOTICE").Text
+                ?? lines[^1].Text;
         }
 
         private async Task<(string Stdout, string Stderr, int ExitCode)> RunCancellableAsync(CancellationToken ct, params string[] args)
