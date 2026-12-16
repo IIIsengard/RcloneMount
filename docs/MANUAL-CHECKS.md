@@ -326,3 +326,67 @@ Result: ____
 **W2. Status line.** Steps: make one connected drive stop answering.
 Expected: the bottom line counts it as not connected, the same as the Drives page.
 Result: ____
+
+## 14. Connect wizard
+"Add account" opens a window with five steps. You need an SSH server you may safely write to and delete from, an SSH key file for it, and its password if it allows one.
+WARNING: these checks upload and delete real files. Use a test folder on the server and a copy of some files on this PC. Never point a sync at a folder you care about.
+
+**N1. Key the server refuses.** Steps: Accounts > Add account > "A server over SSH (SFTP)" > Next. Enter the address, port and user name. Choose "SSH key file" and pick a key the server does not accept, one with its `.pub` file beside it. Press "Test sign-in". Press "Copy" and paste into Notepad.
+Expected: "The server refused this key. Add the public key below to ~/.ssh/authorized_keys on the server, then test again." The public key is shown under it. "Copy" changes to "Copied" and Notepad shows the same line. Next stays off. Add that line to the server and test again: "Connected in … ms" and Next turns on.
+Result: ____
+
+**N2. Wrong key file.** Steps: on the sign-in step, use Browse… to pick the `.pub` file, then a PuTTY `.ppk` file, then any text file. Do not press Test.
+Expected, under the box, in this order: ``This is the public half. Pick the file without `.pub`.`` then "rclone cannot read PuTTY keys. In PuTTYgen use Conversions > Export OpenSSH key." then "This does not look like an SSH private key." Next stays off each time.
+Result: ____
+
+**N3. Password sign-in.** Steps: choose "Password", enter it, press Enter.
+Expected: Enter tests the sign-in and does not go to the next step. "Connected in … ms", and Next turns on. With a wrong password: "The server refused this user name or password. Check them, then test again."
+Result: ____
+
+**N4. Encrypted key.** Steps: pick a key that has a passphrase. Press "Test sign-in" with the passphrase box empty, then enter it and test.
+Expected: a "Key passphrase" box appears when the key is picked. Empty: "Enter the key's passphrase." With the right one: "Connected in … ms".
+Result: ____
+
+**N5. Cancel takes the account back.** Steps: note the name in "Name this account". Test until "Connected", then press Cancel. Do it again and close with the X, and once with Esc.
+Expected: the window closes and the Accounts page has no account of that name. No red message at the bottom saying it could not be removed.
+Result: ____
+
+**N6. Cancel while the test is running.** Steps: enter the address `192.0.2.1` (nothing answers there), any user and key, press "Test sign-in", and press Cancel while it says "Testing sign-in…".
+Expected: the window closes without waiting long, and no account `192.0.2.1` is on the Accounts page, also after Refresh. If you let the test run instead, it says "Cannot reach 192.0.2.1 on port 22. Check the address, the port and your connection."
+Result: ____
+
+**N7. A name that is taken is never overwritten.** Steps: (a) fill in the sign-in, type the name of an existing account in "Name this account" and press "Test sign-in". (b) Close the window. Open "Terminal" (Accounts page), then open Add account, and only then type `rclone config create clash local` in the terminal. In the window, fill in the sign-in, name it `clash`, press "Test sign-in", then Cancel.
+Expected: (a) "An account named '…' already exists." (b) "Sign-in failed: An account named "clash" already exists." After each, the old account is unchanged (for (b), `rclone config show clash` still says `type = local`). Remove `clash` afterwards.
+Result: ____
+
+**N8. Host key is remembered.** Steps: add a new account with the wizard and finish it. In "Terminal" run `rclone config show NAME` (the account's name). Then select the account and press "Test connection".
+Expected: the output has `pin_host_key = true` and a `host_keys =` line with the server's key. The second connection works ("Connected in …") and the `host_keys` line is the same. Do not paste the output anywhere: it can hold your password.
+Result: ____
+
+**N9. No sync into the home folder.** Steps: on "Pick the server folder" press "Browse the server…", then "Use this folder" without selecting one. On the next step choose "Keep a folder on the server in sync with this PC".
+Expected: the box says "Home folder". The sync choice shows in red "Pick a folder on the server. Syncing into the home folder can delete other files there." Next is off. "Open as a drive" and "Copy a folder to the server once" are still allowed.
+Result: ____
+
+**N10. Sync shows what it deletes.** Steps: put a file in a test folder on the server that is not in your folder on this PC. Run the wizard: pick that server folder, choose sync, pick your folder, press Next. Press Enter.
+Expected: "Checking what will change…", then in red "1 file on the server will be deleted" and a warning starting "Sync will DELETE files at". The button says "Upload … files, delete 1" (or "Delete 1 file"). Enter does nothing; only a click starts it. Press Cancel: the file is still on the server, and no job was saved. Run it again and click the button: the Jobs page has "Upload to NAME", it runs, and the file is gone.
+Result: ____
+
+**N11. Sync that only removes an empty folder.** Steps: after a sync so both sides match, make an empty folder inside the server folder (`rclone mkdir NAME:test/empty` in "Terminal", with your names). Run the wizard again with sync to the same folders.
+Expected: in red "1 folder on the server will be deleted", the button says "Delete 1 folder", and Enter does nothing. The warning below it still speaks of deleting files. If some file is reported as an upload although nothing changed, note it.
+Result: ____
+
+**N12. Finish as a drive.** Steps: choose "Open as a drive", pick a free letter, Next, press "Connect drive X:".
+Expected: the window closes, the drive appears in File Explorer showing the folder you picked, and the Drives page says "Connected". It is not set to start with Windows.
+Result: ____
+
+**N13. Folder picker on this PC.** Steps: choose copy or sync, type a folder that does not exist and press Next. Then press "Browse…" next to "Folder on this PC" and pick a folder; open it again and press Cancel.
+Expected: "This folder does not exist on this PC." and the step does not change. The Windows folder window is titled "Choose the folder on this PC". The picked folder fills the box and the message goes. Cancel in the Windows window changes nothing. When it opens again it starts in the folder in the box.
+Result: ____
+
+**N14. Browser sign-in service.** Steps: choose "Cloud storage (Google Drive, Mega, and so on)" > Next, pick a service that signs in through the browser (such as Google Drive), name it, create it, answer Yes and sign in. Then repeat and answer No.
+Expected: Yes: the window opens again at "Step 3 of 5", "Pick the server folder", with Back off and no "Use the full form"; Browse lists the service's folders. No: the window does not open again, and the account is on the Accounts page. Cancel in the reopened window keeps the account.
+Result: ____
+
+**N15. 150 % display scale.** Steps: set Windows display scale to 150 %, start the app again, and go through all five steps, including the FTP note on step 1, the refused-key view (N1) and a review with deletes (N10).
+Expected: the window fits on the screen, no text or button is cut off or overlaps, and Back, Next and Cancel are always visible.
+Result: ____
