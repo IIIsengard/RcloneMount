@@ -87,12 +87,14 @@ namespace RcloneMount.UI
         private CancellationTokenSource? testCts;
         private bool testing;
         private Task? closing;
-        private bool closingStarted, canClose;
+        private bool closingStarted, canClose, released;
 
         public WizardOutcome Outcome { get; private set; } = WizardOutcome.Cancelled;
         public ConnectWizardState State { get; } = new();
         // The account this window made and still holds; after a cancel, set only if deleting it failed.
         public string? CreatedAccount { get; private set; }
+        // The user left for the full form with FTP chosen: it can start on FTP.
+        public bool FtpChosen => Outcome == WizardOutcome.UseFullForm && rdoFtp.Checked;
 
         public ConnectWizardForm(IConnectBackend backend, IEnumerable<string> takenNames,
             Func<string, string, CancellationToken, Task<IReadOnlyList<string>>> listFolders,
@@ -212,7 +214,17 @@ namespace RcloneMount.UI
             btnNext.Enabled = !busy && State.CanLeave(current, takenNames);
             btnBack.Enabled = !busy && current > startStep;
             btnCancel.Enabled = lnkFullForm.Enabled = !closingStarted;
-            signInGrid.Enabled = !busy;
+            foreach (var page in pages.Values) page.Enabled = !busy;
+            // Until the login is tested, Enter tests it and Test is the filled button.
+            var test = current == WizardStep.SignIn && !State.LoginTested;
+            AcceptButton = test ? btnTest : btnNext;
+            if (btnTest.Primary != test)
+            {
+                btnTest.Primary = test;
+                btnNext.Primary = !test;
+                btnTest.Invalidate();
+                btnNext.Invalidate();
+            }
         }
 
         // ---- step 1: what kind of server ----
@@ -343,16 +355,23 @@ namespace RcloneMount.UI
             lblPasswordCaption.Visible = txtPassword.Visible = !key;
         }
 
-        // The host's first label ("portal3" for portal3.example.com), or the whole address for an IP; never a taken name.
+        // The host's first label ("portal3" for portal3.example.com), or the whole address for an IP. Never a name
+        // NameError refuses: a taken label gets a number ("portal3 2"); one the rules refuse (a single letter, too long)
+        // becomes "server", "server 2" and so on.
         private string SuggestName(string host)
         {
             host = host.Trim();
+            if (host.Length == 0) return "";
             var label = IPAddress.TryParse(host, out _) ? host.Replace(':', '-') : host.Split('.')[0];
             label = new string(label.Where(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.').ToArray());
-            if (label.Length == 0) return "";
-            var name = label;
-            for (var n = 2; takenNames.Contains(name, StringComparer.OrdinalIgnoreCase); n++) name = $"{label}-{n}";
-            return name;
+            bool Usable(string name) => new ConnectWizardState { Account = name }.NameError(takenNames) is null;
+            var numberable = takenNames.Contains(label, StringComparer.OrdinalIgnoreCase) && label.Length <= 60; // "label 99" still fits
+            var stem = Usable(label) || numberable ? label : "server";
+            for (var n = 1; ; n++)
+            {
+                var name = n == 1 ? stem : $"{stem} {n}";
+                if (Usable(name)) return name; // ends: only finitely many names are taken
+            }
         }
 
         private void BrowseKey()
@@ -493,20 +512,30 @@ namespace RcloneMount.UI
             Outcome = outcome;
             UpdateButtons();
             testCts?.Cancel(); // first: the rollback waits for a running sign-in
+            // Out of the WM_CLOSE that may have started this: a Close() inside it is undone by its e.Cancel.
+            await Task.Yield();
             if (outcome != WizardOutcome.Finished) await session.RollbackAsync();
             CreatedAccount = session.CreatedName; // still set only if the delete failed
+            if (released || IsDisposed) return;
             canClose = true;
             DialogResult = outcome == WizardOutcome.Cancelled ? DialogResult.Cancel : DialogResult.OK;
             Close();
         }
 
         // The title bar's close and Alt+F4 take the account back first, then close again.
+        // Windows shutting down or the app exiting is never held up: the rollback is only tried.
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (!canClose)
             {
-                e.Cancel = true;
                 CloseWith(WizardOutcome.Cancelled);
+                if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing or CloseReason.ApplicationExitCall)
+                {
+                    released = true;
+                    // The caller can name what may be left behind; a sign-in still running may be making it.
+                    CreatedAccount = session.CreatedName ?? (testing ? State.Account.Trim() : null);
+                }
+                else e.Cancel = true;
             }
             base.OnFormClosing(e);
         }

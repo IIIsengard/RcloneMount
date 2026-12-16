@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using RcloneMount.Services;
@@ -29,11 +30,14 @@ public class ConnectWizardFormTests
         public string? LastType { get; private set; }
         public IReadOnlyDictionary<string, string>? LastValues { get; private set; }
 
-        public Task CreateAsync(string name, string type, IReadOnlyDictionary<string, string> values)
+        public TaskCompletionSource? CreateGate { get; set; }
+
+        public async Task CreateAsync(string name, string type, IReadOnlyDictionary<string, string> values)
         {
             Calls.Add("create:" + name);
             (LastType, LastValues) = (type, values);
-            return CreateThrows ? Task.FromException(new InvalidOperationException("config is locked")) : Task.CompletedTask;
+            if (CreateGate != null) await CreateGate.Task;
+            if (CreateThrows) throw new InvalidOperationException("config is locked");
         }
 
         public TaskCompletionSource? DeleteGate { get; set; }
@@ -144,9 +148,11 @@ public class ConnectWizardFormTests
         Settle();
     }
 
-    private static void PressEscape(Form f)
+    private static void PressEscape(Form f) => PressKey(f, Keys.Escape);
+
+    private static void PressKey(Form f, Keys key)
     {
-        typeof(Form).GetMethod("ProcessDialogKey", Private)!.Invoke(f, new object[] { Keys.Escape });
+        typeof(Form).GetMethod("ProcessDialogKey", Private)!.Invoke(f, new object[] { key });
         Settle();
     }
 
@@ -233,6 +239,23 @@ public class ConnectWizardFormTests
         Click(f, "btnNext"); // FTP is set up in the full form
         Wait(f, "closing");
         Assert.Equal(WizardOutcome.UseFullForm, f.Outcome);
+        Assert.True(f.FtpChosen); // so the full form can start on FTP
+
+        var ftpLink = Open(new FakeBackend());
+        Of<RadioButton>(ftpLink, "rdoFtp").Checked = true;
+        ClickLink(ftpLink); // the link with FTP chosen means the same
+        Assert.True(ftpLink.FtpChosen);
+
+        var sftpLink = Open(new FakeBackend());
+        ClickLink(sftpLink);
+        Assert.Equal(WizardOutcome.UseFullForm, sftpLink.Outcome);
+        Assert.False(sftpLink.FtpChosen);
+
+        var cancelled = Open(new FakeBackend());
+        Of<RadioButton>(cancelled, "rdoFtp").Checked = true;
+        Click(cancelled, "btnCancel");
+        Wait(cancelled, "closing");
+        Assert.False(cancelled.FtpChosen);
     });
 
     // ---- step 2: sign in ----
@@ -272,17 +295,60 @@ public class ConnectWizardFormTests
     [Fact]
     public void TheSuggestedName_FollowsTheHost_UntilTheUserTypesOne_AndAvoidsTakenNames() => Sta(() =>
     {
-        using var f = Open(new FakeBackend(), taken: new[] { "Portal3" });
+        using var f = Open(new FakeBackend(), taken: new[] { "Portal3", "portal3 2" });
         ToSignIn(f);
         var name = Box(f, "txtName");
 
         Box(f, "txtHost").Text = "portal3.example.com";
-        Assert.Equal("portal3-2", name.Text);
+        Assert.Equal("portal3 3", name.Text);
         Box(f, "txtHost").Text = "10.0.0.9";
         Assert.Equal("10.0.0.9", name.Text);
         name.Text = "work";
         Box(f, "txtHost").Text = "other.example.com";
         Assert.Equal("work", name.Text);
+        name.Text = ""; // cleared: it follows the host again
+        Box(f, "txtHost").Text = "web.example.com";
+        Assert.Equal("web", name.Text);
+    });
+
+    // A single letter reads as a drive on Windows, and a name has at most 64 characters.
+    [Theory]
+    [InlineData("q.example.com", "", "server")]
+    [InlineData("q.example.com", "server|SERVER 2", "server 3")]
+    [InlineData("a234567890123456789012345678901234567890123456789012345678901234567890", "", "server")]
+    [InlineData("   ", "", "")]
+    public void TheSuggestedName_IsNeverOneTheRulesRefuse(string host, string taken, string expected) => Sta(() =>
+    {
+        var takenNames = taken.Split('|', StringSplitOptions.RemoveEmptyEntries);
+        using var f = Open(new FakeBackend(), taken: takenNames);
+        ToSignIn(f);
+        Box(f, "txtHost").Text = host;
+
+        Assert.Equal(expected, Box(f, "txtName").Text);
+        if (expected.Length > 0) Assert.Null(new ConnectWizardState { Account = expected }.NameError(takenNames));
+    });
+
+    [Fact]
+    public void Enter_TestsTheLogin_UntilItIsTested_ThenGoesNext() => Sta(() =>
+    {
+        var b = new FakeBackend();
+        using var f = Open(b);
+        Assert.Same(Btn(f, "btnNext"), f.AcceptButton);
+        ToSignIn(f);
+        FillPassword(f);
+
+        Assert.Same(Btn(f, "btnTest"), f.AcceptButton);
+        Assert.True(Of<GlyphButton>(f, "btnTest").Primary);
+        Assert.False(Of<GlyphButton>(f, "btnNext").Primary);
+        PressKey(f, Keys.Enter);
+        Wait(f, "signIn");
+        Assert.Equal(new[] { "create:portal3", "test:portal3" }, b.Calls);
+
+        Assert.Same(Btn(f, "btnNext"), f.AcceptButton);
+        Assert.True(Of<GlyphButton>(f, "btnNext").Primary);
+        Assert.False(Of<GlyphButton>(f, "btnTest").Primary);
+        Box(f, "txtUser").Text = "alice";
+        Assert.Same(Btn(f, "btnTest"), f.AcceptButton); // changed: test again
     });
 
     [Fact]
@@ -640,6 +706,125 @@ public class ConnectWizardFormTests
         Assert.Empty(b.Calls);
         Assert.Null(f.CreatedAccount);
         Assert.Equal(WizardOutcome.Cancelled, f.Outcome);
+    });
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    // As the app opens it: modal. One click on X, one Esc or one Cancel closes it, with or without an account to take back.
+    [Theory]
+    [InlineData("x", false)]
+    [InlineData("escape", false)]
+    [InlineData("cancel", false)]
+    [InlineData("x", true)]
+    [InlineData("escape", true)]
+    public void UnderShowDialog_OneCloseIsEnough(string how, bool tested) => Sta(() =>
+    {
+        const int WM_SYSCOMMAND = 0x0112, SC_CLOSE = 0xF060;
+        var b = new FakeBackend();
+        using var f = new ConnectWizardForm(b, Array.Empty<string>(),
+            (_, _, _) => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()),
+            (_, _) => Task.FromResult(new WizardPreviewResult(0, 0)), new[] { "X:" })
+        { StartPosition = FormStartPosition.Manual, Location = new Point(-4000, -4000) };
+        var attempts = 0;
+        var stuck = false;
+        using var once = new System.Windows.Forms.Timer { Interval = 50 };
+        once.Tick += (_, _) =>
+        {
+            once.Stop();
+            attempts++;
+            if (how == "x") SendMessage(f.Handle, WM_SYSCOMMAND, SC_CLOSE, IntPtr.Zero);
+            else if (how == "escape") typeof(Form).GetMethod("ProcessDialogKey", Private)!.Invoke(f, new object[] { Keys.Escape });
+            else Btn(f, "btnCancel").PerformClick();
+        };
+        using var watchdog = new System.Windows.Forms.Timer { Interval = 3000 };
+        watchdog.Tick += (_, _) => { watchdog.Stop(); stuck = true; f.Dispose(); };
+        f.Shown += (_, _) =>
+        {
+            if (tested)
+            {
+                Btn(f, "btnNext").PerformClick();
+                FillPassword(f);
+                Btn(f, "btnTest").PerformClick(); // the fake answers at once
+            }
+            once.Start();
+            watchdog.Start();
+        };
+
+        var result = f.ShowDialog();
+
+        Assert.False(stuck, "still open after one close");
+        Assert.Equal(1, attempts);
+        Assert.Equal(DialogResult.Cancel, result);
+        Assert.Equal(WizardOutcome.Cancelled, f.Outcome);
+        Assert.Equal(tested ? new[] { "create:portal3", "test:portal3", "delete:portal3" } : Array.Empty<string>(), b.Calls);
+    });
+
+    // Windows shutting down or the app exiting is never held up; the caller learns what may be left behind.
+    [Theory]
+    [InlineData(CloseReason.ApplicationExitCall)]
+    [InlineData(CloseReason.WindowsShutDown)]
+    [InlineData(CloseReason.TaskManagerClosing)]
+    public void AppExitOrShutdown_IsNotRefused_AndNamesTheAccountStillThere(CloseReason reason) => Sta(() =>
+    {
+        var b = new FakeBackend();
+        using var f = Open(b);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        b.DeleteGate = new(); // the delete does not finish before the app is gone
+
+        var e = new FormClosingEventArgs(reason, false);
+        typeof(ConnectWizardForm).GetMethod("OnFormClosing", Private)!.Invoke(f, new object[] { e });
+
+        Assert.False(e.Cancel);
+        Assert.Equal(WizardOutcome.Cancelled, f.Outcome);
+        Assert.Equal("portal3", f.CreatedAccount);
+        Settle();
+        Assert.Equal("delete:portal3", b.Calls[^1]); // still tried
+        b.DeleteGate.SetResult();
+        Wait(f, "closing");
+        Assert.Null(f.CreatedAccount); // the delete got through after all
+    });
+
+    [Fact]
+    public void AppExitWhileTheAccountIsBeingMade_NamesIt() => Sta(() =>
+    {
+        var b = new FakeBackend { CreateGate = new() };
+        using var f = Open(b);
+        ToSignIn(f);
+        FillPassword(f);
+        Click(f, "btnTest"); // rclone is still writing the account
+
+        var e = new FormClosingEventArgs(CloseReason.ApplicationExitCall, false);
+        typeof(ConnectWizardForm).GetMethod("OnFormClosing", Private)!.Invoke(f, new object[] { e });
+
+        Assert.False(e.Cancel);
+        Assert.Equal("portal3", f.CreatedAccount);
+        b.CreateGate.SetResult();
+        Wait(f, "closing");
+        Assert.Equal("delete:portal3", b.Calls[^1]); // the rollback waited for it, then took it back
+        Assert.Null(f.CreatedAccount);
+    });
+
+    [Fact]
+    public void WhileClosing_ThePageIsOff_NotOnlyTheButtons() => Sta(() =>
+    {
+        var b = new FakeBackend();
+        var f = Open(b);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        Click(f, "btnBack");
+        b.DeleteGate = new();
+
+        Btn(f, "btnCancel").PerformClick();
+        Settle();
+        Assert.False(Of<RadioButton>(f, "rdoCloud").Enabled); // no choice can be changed while the account goes
+        Assert.False(Of<LinkLabel>(f, "lnkFullForm").Enabled);
+        b.DeleteGate.SetResult();
+        Wait(f, "closing");
+        Assert.True(f.IsDisposed);
     });
 
     // ---- layout ----

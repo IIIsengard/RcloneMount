@@ -53,11 +53,12 @@ namespace RcloneMount.UI
 
         public bool CanLeave(WizardStep step, IEnumerable<string> takenNames) => step switch
         {
-            WizardStep.SignIn => NameError(takenNames) is null
+            // LoginTested first: it is false while the user types, so the key file is not read on every key.
+            WizardStep.SignIn => LoginTested
+                && NameError(takenNames) is null
                 && SftpAccount.EndpointError(Host, PortText) is null
                 && !string.IsNullOrWhiteSpace(User)
-                && SecretOk()
-                && LoginTested,
+                && SecretOk(),
             WizardStep.Folder => ServerFolder is not null,
             WizardStep.Goal => Goal is { } g && FolderError is null
                 && (g == WizardGoal.Drive ? !string.IsNullOrEmpty(DriveLetter) : Directory.Exists(LocalFolder)),
