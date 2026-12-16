@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Windows.Forms;
 
@@ -16,6 +17,8 @@ namespace RcloneMount.UI
         private readonly GlyphButton btnBrowseLocal = new() { Text = "Browse…", AccessibleName = "Browse for the folder on this PC", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(6, 0, 0, 0) };
         private readonly TableLayoutPanel localRow = Row();
         private readonly Label lblGoalError = Line(visible: false);
+        // The native folder dialog cannot be driven from a test, so a test answers it here.
+        private Func<FolderBrowserDialog, IWin32Window, DialogResult> showFolderDialog = (dialog, owner) => dialog.ShowDialog(owner);
 
         private Control BuildGoalStep()
         {
@@ -56,10 +59,15 @@ namespace RcloneMount.UI
             lblLocalFolderCaption.Visible = localRow.Visible = !drive;
             var error = drive
                 ? (cbDriveLetter.Items.Count == 0 ? "No drive letter is free. Disconnect a drive first." : null)
-                : State.FolderError ?? (State.LocalFolder.Length > 0 ? State.LocalFolderError : null);
+                : State.FolderError ?? (State.LocalFolder.Length > 0 ? State.LocalPathError : null);
+            ShowGoalError(error);
+            UpdateButtons();
+        }
+
+        private void ShowGoalError(string? error)
+        {
             lblGoalError.Text = error ?? "";
             lblGoalError.Visible = error is not null;
-            UpdateButtons();
         }
 
         private void BrowseLocal()
@@ -70,7 +78,9 @@ namespace RcloneMount.UI
                 UseDescriptionForTitle = true,
                 InitialDirectory = Directory.Exists(State.LocalFolder) ? State.LocalFolder : "",
             };
-            if (dlg.ShowDialog(this) == DialogResult.OK) txtLocalFolder.Text = dlg.SelectedPath;
+            if (showFolderDialog(dlg, this) != DialogResult.OK || closingStarted) return;
+            txtLocalFolder.Text = dlg.SelectedPath;
+            if (State.FolderError is null && State.LocalFolderError is { } error) ShowGoalError(error);
         }
     }
 }

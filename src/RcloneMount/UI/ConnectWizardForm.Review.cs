@@ -24,7 +24,7 @@ namespace RcloneMount.UI
         // The dry run now running, and the upload it checked.
         private Task? previewRun;
         private CancellationTokenSource? previewCts;
-        private bool previewing, reviewReady;
+        private bool previewing, reviewReady, previewDeletes;
         private JobSpec? previewed;
 
         // Set by Finish: an upload to start and save as a job, or a drive to add. All null after a cancel.
@@ -46,7 +46,7 @@ namespace RcloneMount.UI
         private void StartReview()
         {
             StopPreview();
-            reviewReady = false;
+            reviewReady = previewDeletes = false;
             previewed = null;
             lblDeleteNotice.Visible = lblSyncWarning.Visible = false;
             ShowPreview("", Theme.TextSecondary);
@@ -99,6 +99,7 @@ namespace RcloneMount.UI
                 lblSyncWarning.Visible = deletes > 0 && goal == WizardGoal.KeepInSync;
                 ShowPreview(found.Total == 0 ? "Nothing to upload: the server already has these files." : "", Theme.TextSecondary);
                 previewed = spec;
+                previewDeletes = deletes > 0;
                 reviewReady = true;
             }
             catch (Exception ex)

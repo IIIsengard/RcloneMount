@@ -153,6 +153,12 @@ namespace RcloneMount.UI
             if (source == txtKeyFile)
                 keyCheck = KeyPath().Length == 0 ? null : SshKeyInspector.Inspect(KeyPath());
 
+            // A folder picked on one server is not a folder on another one, or for another user. A password changes neither.
+            if (State.Host != txtHost.Text || State.PortText != txtPort.Text || State.User != txtUser.Text || State.Account != txtName.Text)
+            {
+                State.ServerFolder = null;
+                txtServerFolder.Text = "";
+            }
             State.Account = txtName.Text;
             State.Host = txtHost.Text;
             State.PortText = txtPort.Text;

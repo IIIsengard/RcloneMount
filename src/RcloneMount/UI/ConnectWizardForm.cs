@@ -171,6 +171,7 @@ namespace RcloneMount.UI
             if (current == WizardStep.Kind && rdoCloud.Checked) CloseWith(WizardOutcome.UseOtherProvider);
             else if (current == WizardStep.Kind && rdoFtp.Checked) CloseWith(WizardOutcome.UseFullForm); // FTP is set up there
             else if (current == WizardStep.Review) { if (reviewReady) Finish(); }
+            else if (current == WizardStep.Goal && State.Goal != WizardGoal.Drive && State.LocalFolderError is { } missing) ShowGoalError(missing);
             else ShowStep(current + 1);
         }
 
@@ -190,7 +191,8 @@ namespace RcloneMount.UI
             foreach (var page in pages.Values) page.Enabled = !busy;
             // Until the login is tested, Enter tests it and Test is the filled button.
             var test = current == WizardStep.SignIn && !State.LoginTested;
-            AcceptButton = test ? btnTest : btnNext;
+            // A review that deletes files takes a click on the button: a stray Enter does not finish it.
+            AcceptButton = test ? btnTest : current == WizardStep.Review && previewDeletes ? null : btnNext;
             if (btnTest.Primary != test)
             {
                 btnTest.Primary = test;

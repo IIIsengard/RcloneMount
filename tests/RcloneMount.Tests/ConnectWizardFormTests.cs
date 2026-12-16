@@ -102,10 +102,14 @@ public class ConnectWizardFormTests
             return Task.FromResult<IReadOnlyList<string>>(path.Length == 0 ? Folders : Array.Empty<string>());
         }
 
+        // Dry runs that do not stop when cancelled: each answers only when the test says so.
+        public Queue<TaskCompletionSource<WizardPreviewResult>> Deaf { get; } = new();
+
         public async Task<WizardPreviewResult> Preview(JobSpec spec, CancellationToken ct)
         {
             Previewed.Add(spec);
             Tokens.Add(ct);
+            if (Deaf.TryDequeue(out var held)) return await held.Task;
             if (PreviewGate != null) await PreviewGate.Task.WaitAsync(ct);
             if (PreviewError != null) throw PreviewError;
             return Result;
@@ -972,7 +976,10 @@ public class ConnectWizardFormTests
             Assert.False(Btn(f, "btnNext").Enabled);
             Assert.False(error.Visible); // nothing typed yet: nothing to complain about
             folder.Text = Path.Combine(local.Root, "gone");
-            Assert.False(Btn(f, "btnNext").Enabled);
+            Assert.True(Btn(f, "btnNext").Enabled); // the disk is not asked on each key: a dead network path would stall
+            Assert.False(error.Visible);
+            Click(f, "btnNext");
+            Assert.Equal("Step 4 of 5", Step(f));
             Assert.True(error.Visible);
             Assert.Equal("This folder does not exist on this PC.", error.Text);
             Assert.Equal(Theme.Critical, error.ForeColor);
@@ -1283,6 +1290,157 @@ public class ConnectWizardFormTests
         Assert.True(f.IsDisposed);
     });
 
+    [Fact]
+    public void AStalePreview_ThatIgnoresTheCancel_AndAnswersLast_ChangesNothing() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var (old, current) = (new TaskCompletionSource<WizardPreviewResult>(), new TaskCompletionSource<WizardPreviewResult>());
+        var server = new Server();
+        server.Deaf.Enqueue(old);
+        server.Deaf.Enqueue(current);
+        using var f = AtGoal(server);
+        ToReview(f, "rdoSync", local.Root);
+        var oldRun = Of<Task?>(f, "previewRun");
+        Click(f, "btnBack");
+        ToReview(f, "rdoCopy");
+
+        current.SetResult(new(2, 0));
+        WaitPreview(f);
+        Assert.Equal("Upload 2 files", Btn(f, "btnNext").Text);
+
+        old.SetResult(new(9, 3));
+        Finish(oldRun);
+        Settle();
+        Assert.Equal("Upload 2 files", Btn(f, "btnNext").Text);
+        Assert.False(Lbl(f, "lblDeleteNotice").Visible);
+        Assert.False(Lbl(f, "lblSyncWarning").Visible);
+
+        Click(f, "btnNext");
+        Wait(f, "closing");
+        Assert.Equal(TransferOperation.Copy, f.ResultJob!.Operation);
+    });
+
+    [Fact]
+    public void AStalePreview_ThatAnswersFirst_LeavesTheNewerOneRunning_AndStoppable() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var (old, current) = (new TaskCompletionSource<WizardPreviewResult>(), new TaskCompletionSource<WizardPreviewResult>());
+        var server = new Server();
+        server.Deaf.Enqueue(old);
+        server.Deaf.Enqueue(current);
+        using var f = AtGoal(server);
+        ToReview(f, "rdoSync", local.Root);
+        var oldRun = Of<Task?>(f, "previewRun");
+        Click(f, "btnBack");
+        ToReview(f, "rdoCopy");
+
+        old.SetResult(new(9, 3));
+        Finish(oldRun);
+        Settle();
+        Assert.Equal("Checking what will change…", Lbl(f, "lblPreview").Text);
+        Assert.Equal("Next", Btn(f, "btnNext").Text);
+        Assert.False(Btn(f, "btnNext").Enabled);
+
+        Click(f, "btnBack");
+        Assert.True(server.Tokens[1].IsCancellationRequested);
+        current.SetResult(new(2, 0));
+        WaitPreview(f);
+    });
+
+    [Fact]
+    public void Review_WithDeletes_EnterDoesNotFinish_OnlyTheButtonDoes() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var server = new Server { Result = new(7, 2) };
+        using var f = AtGoal(server);
+        ToReview(f, "rdoSync", local.Root);
+        WaitPreview(f);
+
+        Assert.Null(f.AcceptButton);
+        Box(f, "txtJobName").Focus();
+        Settle();
+        PressKey(f, Keys.Enter);
+        Assert.Null(Of<Task?>(f, "closing"));
+        Assert.Equal("Step 5 of 5", Step(f));
+
+        Click(f, "btnBack");
+        Assert.Same(f.AcceptButton, Btn(f, "btnNext"));
+        server.Result = new(3, 0); // nothing deleted: Enter finishes as on every other step
+        ToReview(f, "rdoSync");
+        WaitPreview(f);
+        Assert.Same(f.AcceptButton, Btn(f, "btnNext"));
+
+        Click(f, "btnBack");
+        server.Result = new(7, 2);
+        ToReview(f, "rdoSync");
+        WaitPreview(f);
+        Click(f, "btnNext");
+        Wait(f, "closing");
+        Assert.Equal(WizardOutcome.Finished, f.Outcome);
+    });
+
+    [Theory]
+    [InlineData("txtHost", "other.example.com")]
+    [InlineData("txtPort", "2222")]
+    [InlineData("txtUser", "alice")]
+    [InlineData("txtName", "another")]
+    public void AFolderPickedOnOneServer_IsForgottenWhenTheSignInPointsElsewhere(string field, string value) => Sta(() =>
+    {
+        using var f = Open(new FakeBackend());
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        Click(f, "btnNext");
+        PickServerFolder(f, "public_html");
+        Click(f, "btnBack");
+
+        Box(f, "txtPassword").Text = "other"; // the same place: the folder stays
+        Assert.Equal("public_html", f.State.ServerFolder);
+        Assert.Equal("public_html", Box(f, "txtServerFolder").Text);
+
+        Box(f, field).Text = value;
+        Assert.Null(f.State.ServerFolder);
+        Assert.Equal("", Box(f, "txtServerFolder").Text);
+    });
+
+    private static void AnswerFolderDialog(ConnectWizardForm f, Func<FolderBrowserDialog, IWin32Window, DialogResult> answer) =>
+        typeof(ConnectWizardForm).GetField("showFolderDialog", Private)!.SetValue(f, answer);
+
+    [Fact]
+    public void BrowseLocal_ChecksThatThePickedFolderExists() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server());
+        Of<RadioButton>(f, "rdoCopy").Checked = true;
+        AnswerFolderDialog(f, (dialog, _) =>
+        {
+            dialog.SelectedPath = Path.Combine(local.Root, "gone"); // removed while the dialog was open
+            return DialogResult.OK;
+        });
+        Click(f, "btnBrowseLocal");
+
+        Assert.Equal("This folder does not exist on this PC.", Lbl(f, "lblGoalError").Text);
+        Assert.True(Lbl(f, "lblGoalError").Visible);
+    });
+
+    [Fact]
+    public void BrowseLocal_AnsweredAfterTheWizardStartedClosing_ChangesNothing() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server());
+        Of<RadioButton>(f, "rdoCopy").Checked = true;
+        AnswerFolderDialog(f, (dialog, _) =>
+        {
+            Btn(f, "btnCancel").PerformClick();
+            dialog.SelectedPath = local.Root;
+            return DialogResult.OK;
+        });
+        Btn(f, "btnBrowseLocal").PerformClick();
+
+        Assert.Equal("", Box(f, "txtLocalFolder").Text);
+        Wait(f, "closing");
+    });
+
     // ---- layout ----
 
     private static IEnumerable<Control> Leaves(Control root) =>
@@ -1366,6 +1524,8 @@ public class ConnectWizardFormTests
         AssertFits(later, $"goal-drive-{scale}");
         Of<RadioButton>(later, "rdoCopy").Checked = true;
         Box(later, "txtLocalFolder").Text = Path.Combine(keys.Root, "gone");
+        Click(later, "btnNext"); // the folder is looked for now, and the error shows
+        Assert.True(Of<Label>(later, "lblGoalError").Visible);
         AssertFits(later, $"goal-missing-{scale}");
         ToReview(later, "rdoCopy", keys.Root);
         WaitPreview(later);

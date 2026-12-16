@@ -64,12 +64,16 @@ namespace RcloneMount.UI
             return depth <= 0 && depth == lowest;
         }
 
-        // null when the folder on this PC can be uploaded from. A relative path would be read against the app's folder.
-        public string? LocalFolderError =>
+        // The path's shape only, so it can run on each key. A relative path would be read against the app's folder.
+        public string? LocalPathError =>
             string.IsNullOrWhiteSpace(LocalFolder) ? "Choose the folder on this PC."
             : !Path.IsPathFullyQualified(LocalFolder) ? "Enter the folder's full path, or use Browse."
-            : !Directory.Exists(LocalFolder) ? "This folder does not exist on this PC."
             : null;
+
+        // null when the folder on this PC can be uploaded from. It asks the disk, and an unreachable network path takes
+        // seconds to answer: call it when the user commits (Next, Browse), not while typing.
+        public string? LocalFolderError =>
+            LocalPathError ?? (Directory.Exists(LocalFolder) ? null : "This folder does not exist on this PC.");
 
         public bool CanLeave(WizardStep step, IEnumerable<string> takenNames) => step switch
         {
@@ -81,7 +85,7 @@ namespace RcloneMount.UI
                 && SecretOk(),
             WizardStep.Folder => ServerFolder is not null,
             WizardStep.Goal => Goal is { } g && FolderError is null
-                && (g == WizardGoal.Drive ? !string.IsNullOrEmpty(DriveLetter) : LocalFolderError is null),
+                && (g == WizardGoal.Drive ? !string.IsNullOrEmpty(DriveLetter) : LocalPathError is null),
             _ => true,
         };
 

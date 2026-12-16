@@ -215,7 +215,8 @@ public class ConnectWizardStateTests : IDisposable
 
         s.Goal = WizardGoal.CopyOnce; s.ServerFolder = "/up";
         s.LocalFolder = Path.Combine(dir, "missing");
-        Assert.False(s.CanLeave(WizardStep.Goal, None));
+        Assert.True(s.CanLeave(WizardStep.Goal, None)); // the path's shape only: this runs on each key
+        Assert.Equal("This folder does not exist on this PC.", s.LocalFolderError); // asked when Next is pressed
         s.LocalFolder = dir;
         Assert.True(s.CanLeave(WizardStep.Goal, None));
 
