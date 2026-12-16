@@ -515,7 +515,14 @@ namespace RcloneMount
             if (run is not { CanRunForReal: true }) return;
             var s = run.Spec;
             var deletes = run.Activity.PlannedDeletes;
-            var warn = TransferDialog.RunWarning(s.Operation, s.Resync, s.SourceSpec, s.DestSpec)
+            var permanent = "";
+            if (s.HardDelete)
+            {
+                // From the list as it is now: the run works its flags out again just before it starts.
+                var (sides, applied) = TransferDialog.DeleteSides(s.Operation, s.SourceRemote, s.DestRemote, remotes, s.ExtraArgs);
+                permanent = TransferDialog.PermanentWarning(sides, applied, s.SourceSpec, s.DestSpec);
+            }
+            var warn = TransferDialog.RunWarning(s.Operation, s.Resync, s.SourceSpec, s.DestSpec, permanent)
                 ?? (deletes > 0 ? ("Destructive operation", "This run will DELETE files.\n\nContinue?") : ((string, string)?)null);
             if (warn is var (title, question))
             {
@@ -657,7 +664,7 @@ namespace RcloneMount
             jobs[idx] = incoming;
         }
 
-        private static TransferOperation ParseOp(string s) => s switch
+        internal static TransferOperation ParseOp(string s) => s switch
         {
             "Sync" => TransferOperation.Sync,
             "Move" => TransferOperation.Move,

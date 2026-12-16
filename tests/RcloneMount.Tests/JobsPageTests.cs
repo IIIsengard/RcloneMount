@@ -193,6 +193,7 @@ public class JobsPageTests
     {
         var job = Job("a", "backup", "daily 02:00", "Failed (exit 1)");
         job.InFlight = true;
+        job.HardDelete = true; // chosen, and asked about, when the job was saved
         var form = Page(job);
         using var menu = (ContextMenuStrip)typeof(MainForm).GetMethod("BuildJobMenu", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(form, new object[] { Rows(form).Single() })!;
@@ -202,7 +203,7 @@ public class JobsPageTests
 
         var jobs = (List<TransferJob>)Get(form, "jobs")!;
         var copy = Assert.Single(jobs, j => j.Id != "a");
-        Assert.Equal(("backup copy", "daily 02:00", "d"), (copy.Name, copy.Schedule, copy.DestPath));
+        Assert.Equal(("backup copy", "daily 02:00", "d", true), (copy.Name, copy.Schedule, copy.DestPath, copy.HardDelete));
         Assert.Equal((null, null, false), (copy.LastRunUtc, copy.LastResultKind, copy.InFlight));
         Assert.True(copy.LastScheduledFireUtc > DateTime.UtcNow.AddMinutes(-1));
         Assert.Equal(2, Rows(form).Length);

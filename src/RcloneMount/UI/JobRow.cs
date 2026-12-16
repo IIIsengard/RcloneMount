@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 using RcloneMount.Models;
+using RcloneMount.Services;
 
 namespace RcloneMount.UI
 {
@@ -80,7 +81,9 @@ namespace RcloneMount.UI
 
         internal static string Route(TransferJob job) =>
             $"{QueueRow.Place(job.SourceRemote, job.SourcePath)}  →  {QueueRow.Place(job.DestRemote, job.DestPath)}"
-            + (job.DryRun ? "  · dry-run" : "");
+            + (job.DryRun ? "  · dry-run" : "")
+            // As its runs read it: BuildSpecFromSaved.
+            + (job.HardDelete && HardDeletePolicy.Applies(MainForm.ParseOp(job.Operation)) ? "  · permanent delete" : "");
 
         private void Raise(JobAction action)
         {

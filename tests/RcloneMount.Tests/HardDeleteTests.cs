@@ -802,4 +802,64 @@ public class HardDeleteTests
         Assert.False(window.Box.Enabled);
         Assert.False(window.Box.Checked);
     });
+
+    // "Run for real" on a dry run's card is a real start: it asks what Start would have asked.
+    [Theory]
+    [InlineData(TransferOperation.Copy, true, "mega", "Files deleted at mg:b cannot be recovered.")]
+    [InlineData(TransferOperation.Sync, true, "mega", "Sync will DELETE files at mg:b that don't exist at the source.\n\nFiles deleted at mg:b cannot be recovered.")]
+    [InlineData(TransferOperation.Copy, false, "mega", null)]
+    [InlineData(TransferOperation.Copy, true, "dropbox", null)] // nothing takes the flag: the run deletes the normal way
+    public void RunForReal_OfAPermanentDeleteRun_SaysFilesCannotBeRecovered(TransferOperation op, bool hard, string type,
+        string? question) => Sta(() =>
+    {
+        var form = Shell();
+        var queue = new JobQueueService(new RcloneJobService("unused.exe")) { MaxConcurrent = 0 };
+        Set(form, "jobQueue", queue);
+        Set(form, "remotes", new[] { Remote("mg", type) });
+        var preview = queue.Enqueue(new JobSpec
+        {
+            Operation = op, SourcePath = @"C:\src", DestRemote = "mg", DestPath = "b", DryRun = true, HardDelete = hard,
+        }, "photos", "job1");
+        preview.State = JobRunState.Completed;
+        preview.FinishedUtc = DateTime.UtcNow;
+        var asked = new List<string>();
+        Set(form, "confirmRunForReal", new Func<string, DialogResult>(m => { asked.Add(m); return DialogResult.No; }));
+
+        Call(form, "RunPreviewForReal", preview.Id);
+
+        if (question is null)
+        {
+            Assert.Empty(asked);
+            Assert.Equal(2, queue.Snapshot().Count); // nothing to ask: the run went
+            return;
+        }
+        Assert.Contains(question + "\n\nContinue?", Assert.Single(asked));
+        Assert.Single(queue.Snapshot()); // No: nothing queued
+    });
+
+    // Enter must never confirm a delete, in the app's own question box either.
+    [Theory]
+    [InlineData(true, DialogResult.No)]
+    [InlineData(false, DialogResult.Yes)]
+    public void ConfirmDialog_EnterAnswersNo_ToADelete(bool destructive, DialogResult enter) => Sta(() =>
+    {
+        using var box = (Form)typeof(ConfirmDialog).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
+            .Invoke(new object[] { "Run for real", "Continue?", "Run", "Cancel", destructive });
+
+        Assert.Equal(enter, ((Button)box.AcceptButton!).DialogResult);
+        Assert.Same(box.AcceptButton, box.ActiveControl); // a focused button would answer Enter itself
+    });
+
+    [Theory]
+    [InlineData("Sync", true, true)]
+    [InlineData("Move", true, true)]
+    [InlineData("Sync", false, false)]
+    [InlineData("Bisync", true, false)] // never applied to bisync
+    [InlineData("Check", true, false)]
+    public void JobRow_SaysPermanentDelete(string op, bool hard, bool shown)
+    {
+        var route = JobRow.Route(new TransferJob { Operation = op, SourcePath = @"C:\a", DestRemote = "mg", DestPath = "d", HardDelete = hard });
+
+        Assert.Equal(shown, route.EndsWith("  · permanent delete", StringComparison.Ordinal));
+    }
 }
