@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using RcloneMount.Models;
@@ -307,45 +309,141 @@ namespace RcloneMount
 
         private async void BtnAddRemote_Click(object? sender, EventArgs e)
         {
+            try { await AddAccountAsync(); }
+            catch (Exception ex) { HandleUnexpectedError("Add account", ex); }
+        }
+
+        // Set by tests: the real wizard is modal.
+        private Func<ConnectWizardForm, DialogResult>? showWizard = null;
+
+        // The connect wizard, then what it ended with. From the Folder step for an account the full form just made.
+        private async Task AddAccountAsync(WizardStep startStep = WizardStep.Kind, string? existingAccount = null)
+        {
             if (configService is null)
             {
                 MessageBox.Show("Locate rclone.exe first.", "rclone missing", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
+            var config = configService;
+            var jobs = jobService;
+            WizardOutcome outcome;
+            bool ftp;
+            string? leftBehind;
+            JobSpec? run;
+            TransferJob? saved;
+            Mount? mount;
+            using (var wizard = new ConnectWizardForm(
+                new RcloneConnectBackend(config, ChangeRemoteAsync),
+                remotes.Select(r => r.Name),
+                (name, path, ct) => config.ListFoldersAsync(name, path, Array.Empty<string>(), ct, remotes.Select(r => r.Type)),
+                (spec, ct) => PreviewUploadAsync(jobs, spec, ct),
+                FreeDriveLetters(),
+                startStep, existingAccount))
+            {
+                (showWizard ?? (w => w.ShowDialog(this)))(wizard);
+                (outcome, ftp, leftBehind) = (wizard.Outcome, wizard.FtpChosen, wizard.CreatedAccount);
+                (run, saved, mount) = (wizard.ResultJob, wizard.ResultSavedJob, wizard.ResultMount);
+            }
+
+            // Before any wait: when the app is exiting, nothing after one may run.
+            if (outcome == WizardOutcome.Cancelled && leftBehind is not null)
+                SetStatusError($"Could not confirm that the account \"{leftBehind}\" was removed. If the Accounts page still shows it, remove it there.");
+            await RefreshRemotesAsync(); // every outcome: an account was made, kept or taken back
+            switch (outcome)
+            {
+                case WizardOutcome.UseFullForm:
+                    await AddAccountWithFullFormAsync(ftp ? "ftp" : null);
+                    break;
+                case WizardOutcome.UseOtherProvider:
+                    if (await AddAccountWithFullFormAsync() is { } made)
+                        await AddAccountAsync(WizardStep.Folder, made);
+                    break;
+                case WizardOutcome.Finished when mount is not null:
+                    mounts.Add(mount);
+                    RefreshMountList();
+                    await SaveSettingsAsync();
+                    SetStatus($"Added drive {mount.RemoteName} → {mount.DriveLetter}.");
+                    if (mountService is not null) await MountAsync(mount); // the button said "Connect drive"
+                    break;
+                case WizardOutcome.Finished when run is not null && saved is not null:
+                    UpsertJob(saved);
+                    jobQueue?.Enqueue(run, saved.Name, saved.Id);
+                    break;
+            }
+        }
+
+        // The wizard's dry run. Counts come only from a run that went to its end: a cancel throws, and so does
+        // a failure, with rclone's reason. A stopped run can still exit 0 with only some of the files counted.
+        internal static async Task<WizardPreviewResult> PreviewUploadAsync(RcloneJobService? jobs, JobSpec spec, CancellationToken ct)
+        {
+            if (!spec.DryRun) throw new ArgumentException("A preview is a dry run.", nameof(spec));
+            if (jobs is null) throw new InvalidOperationException("Locate rclone.exe first.");
+            var result = await jobs.RunAsync(spec, new Progress<JobProgress>(), ct);
+            ct.ThrowIfCancellationRequested();
+            if (result.ExitCode != 0)
+            {
+                var lines = result.StderrTail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(l => Regex.Replace(l, @"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+", "")).ToArray(); // rclone's time stamp
+                var why = lines.LastOrDefault(l => l.StartsWith("ERROR") || l.StartsWith("CRITICAL") || l.StartsWith("Failed to")) ?? lines.LastOrDefault();
+                throw new InvalidOperationException(why ?? $"rclone stopped with exit code {result.ExitCode}.");
+            }
+            return WizardPreview.FromDryRun(result.DryRunActions);
+        }
+
+        // The letters a new drive can take ("X:"), by the add-drive form's rule: none Windows or another drive has.
+        private IEnumerable<string> FreeDriveLetters()
+        {
+            var used = BuildUsedDriveLetters(excludeMountId: null);
+            for (var c = 'D'; c <= 'Z'; c++)
+                if (!used.Contains(c)) yield return c + ":";
+        }
+
+        // The provider picker and the account form. Returns the account it made, or null.
+        // `providerName`: open that provider's form without the picker.
+        private async Task<string?> AddAccountWithFullFormAsync(string? providerName = null)
+        {
             SetStatus("Loading providers...");
             var providers = await LoadProvidersAsync(showErrors: false);
             if (providers is null)
             {
                 MessageBox.Show("Could not load provider list. Falling back to CLI.",
                     "Providers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                configService.LaunchTerminal("config");
-                return;
+                configService?.LaunchTerminal("config");
+                return null;
             }
             SetStatus($"Loaded {providers.Count} providers.");
 
-            using var picker = new ChooseProviderForm(providers);
-            if (picker.ShowDialog(this) != DialogResult.OK || picker.Selected is null)
-                return;
+            var provider = providers.FirstOrDefault(p => p.Name == providerName);
+            Dictionary<string, string>? preset = null;
+            if (provider is null)
+            {
+                using var picker = new ChooseProviderForm(providers);
+                if (picker.ShowDialog(this) != DialogResult.OK || picker.Selected is null)
+                    return null;
+                (provider, preset) = (picker.Selected, picker.SelectedPresetParameters);
+            }
 
             var takenNames = remotes.Select(r => r.Name);
-            using var editor = new EditRemoteForm(picker.Selected, existing: picker.SelectedPresetParameters, existingName: null, takenNames);
+            using var editor = new EditRemoteForm(provider, existing: preset, existingName: null, takenNames);
             if (editor.ShowDialog(this) != DialogResult.OK)
-                return;
+                return null;
 
             try
             {
                 SetStatus($"Creating account {editor.RemoteName}...");
-                await CreateRemoteAsync(editor.RemoteName, picker.Selected.Name, editor.ResultValues);
+                await CreateRemoteAsync(editor.RemoteName, provider.Name, editor.ResultValues);
                 await RefreshRemotesAsync();
                 SetStatus($"Created account {editor.RemoteName}.");
                 if (editor.RequiresOAuth)
-                    await RunOAuthAsync(picker.Selected.Name, editor.RemoteName, editor.ResultValues);
+                    await RunOAuthAsync(provider.Name, editor.RemoteName, editor.ResultValues);
+                return editor.RemoteName;
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Create failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 SetStatusError("Create failed.", ex);
+                return null;
             }
         }
 
