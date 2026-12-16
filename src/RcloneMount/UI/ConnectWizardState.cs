@@ -76,9 +76,16 @@ namespace RcloneMount.UI
         public void Invalidate() => LoginTested = false;
     }
 
+    // What a dry run would do: every action, and how many of them delete.
+    public sealed record WizardPreviewResult(int Total, int Deletes);
+
     // The wording of the review step's button and warning, from the dry-run counts.
     public static class WizardPreview
     {
+        public static WizardPreviewResult FromDryRun(IReadOnlyList<DryRunAction>? actions) =>
+            actions is null ? new(0, 0)
+                : new(actions.Count, actions.Count(a => string.Equals(a.Verb, "delete", StringComparison.OrdinalIgnoreCase)));
+
         public static string ButtonText(WizardGoal goal, int uploads, int deletes, string driveLetter)
         {
             if (goal == WizardGoal.Drive) return $"Connect drive {driveLetter}";

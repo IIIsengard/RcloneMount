@@ -1,3 +1,4 @@
+using RcloneMount.Services;
 using RcloneMount.UI;
 
 namespace RcloneMount.Tests;
@@ -41,6 +42,22 @@ public class ConnectWizardStateTests : IDisposable
         Assert.Null(WizardPreview.DeleteNotice(0));
         Assert.Equal("1 file on the server will be deleted", WizardPreview.DeleteNotice(1));
         Assert.Equal("2 files on the server will be deleted", WizardPreview.DeleteNotice(2));
+    }
+
+    [Fact]
+    public void FromDryRun_CountsEveryAction_AndTheDeletesAmongThem()
+    {
+        Assert.Equal(new WizardPreviewResult(0, 0), WizardPreview.FromDryRun(null));
+        Assert.Equal(new WizardPreviewResult(0, 0), WizardPreview.FromDryRun(Array.Empty<DryRunAction>()));
+        Assert.Equal(new WizardPreviewResult(1, 0), WizardPreview.FromDryRun(new[] { new DryRunAction("copy", "a.html", "") }));
+        Assert.Equal(new WizardPreviewResult(4, 2), WizardPreview.FromDryRun(new[]
+        {
+            new DryRunAction("copy", "a.html", "1 KiB"),
+            new DryRunAction("delete", "old.html", ""),
+            new DryRunAction("Delete", "older.html", ""), // any case
+            new DryRunAction("update modification time", "b.css", ""),
+        }));
+        Assert.Equal(new WizardPreviewResult(1, 0), WizardPreview.FromDryRun(new[] { new DryRunAction("deleted", "x", "") })); // whole word only
     }
 
     [Theory]

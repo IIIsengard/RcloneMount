@@ -26,7 +26,7 @@ namespace RcloneMount.UI
         private readonly string[] takenNames;
         // Kept for the folder, goal and review steps.
         private readonly Func<string, string, CancellationToken, Task<IReadOnlyList<string>>> listFolders;
-        private readonly Func<JobSpec, CancellationToken, Task<RunActivity>> preview;
+        private readonly Func<JobSpec, CancellationToken, Task<WizardPreviewResult>> preview;
         private readonly string[] freeDriveLetters;
         private readonly WizardStep startStep;
         private readonly string? existingAccount; // made before this window opened: never deleted here
@@ -96,7 +96,7 @@ namespace RcloneMount.UI
 
         public ConnectWizardForm(IConnectBackend backend, IEnumerable<string> takenNames,
             Func<string, string, CancellationToken, Task<IReadOnlyList<string>>> listFolders,
-            Func<JobSpec, CancellationToken, Task<RunActivity>> preview,
+            Func<JobSpec, CancellationToken, Task<WizardPreviewResult>> preview,
             IEnumerable<string> freeDriveLetters,
             WizardStep startStep = WizardStep.Kind, string? existingAccount = null)
         {

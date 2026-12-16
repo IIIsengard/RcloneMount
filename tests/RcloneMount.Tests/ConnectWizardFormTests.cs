@@ -86,7 +86,7 @@ public class ConnectWizardFormTests
     {
         var f = new ConnectWizardForm(backend, taken ?? Array.Empty<string>(),
             (_, _, _) => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()),
-            (_, _) => Task.FromResult(new RunActivity()), new[] { "X:" }, start, existing);
+            (_, _) => Task.FromResult(new WizardPreviewResult(0, 0)), new[] { "X:" }, start, existing);
         if (scale != 1f) f.Font = new Font(f.Font.FontFamily, f.Font.Size * scale);
         f.StartPosition = FormStartPosition.Manual; // Visible is only true on a shown window
         f.Location = new Point(-4000, -4000);
