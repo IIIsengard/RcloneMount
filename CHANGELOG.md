@@ -17,6 +17,11 @@ changes (e.g. `settings.json` shape changes that need a migration).
   (rclone 1.75 or later; with an older rclone the wizard says it is not).
   Before a copy or sync runs, you see how many files it will upload and delete. Cancel removes an
   account the wizard made. FTP and cloud services still use the full form.
+- **Permanent delete, per job.** A Copy, Sync or Move job can delete for good instead of moving
+  files to the service's recycle bin (MEGA, Google Drive, OneDrive, Backblaze B2 and a few more).
+  It is off unless you tick it. The job window says which accounts it applies to and which already
+  delete for good or cannot. Before a real run, and when you save it with a schedule, you are asked
+  first, and Enter answers No. Such jobs say "permanent delete" on the Jobs page.
 
 ### Changed
 - **Accounts page.** Each account says its state in words in the list. Its page shows its drives

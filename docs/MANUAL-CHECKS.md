@@ -390,3 +390,23 @@ Result: ____
 **N15. 150 % display scale.** Steps: set Windows display scale to 150 %, start the app again, and go through all five steps, including the FTP note on step 1, the refused-key view (N1) and a review with deletes (N10).
 Expected: the window fits on the screen, no text or button is cut off or overlaps, and Back, Next and Cancel are always visible.
 Result: ____
+
+## 15. Permanent delete
+You need a MEGA or Google Drive account with a test folder you may delete from. The tests cannot prove the flags against those services.
+WARNING: files deleted with the box ticked cannot be brought back. Use only a test folder with copies of files.
+
+**H1. The bin is skipped.** Steps: put `a.txt` and `b.txt` in a local folder and copy both to the test folder. Delete `b.txt` locally. Make a Sync job from the local folder to the test folder, tick "Delete permanently (skip the recycle bin)", untick Dry-run, press Start and answer Yes. Then open the service's bin (MEGA Rubbish bin, Google Drive Trash) in the browser.
+Expected: the box says "Applies to Mega at the destination." (or Google Drive). The question names the test folder and says the files "cannot be recovered". `b.txt` is gone from the test folder and is not in the bin.
+Result: ____
+
+**H2. Unticked, the bin is used.** Steps: repeat H1 with `c.txt` and the box unticked.
+Expected: no "cannot be recovered" line in the question. `c.txt` is in the bin.
+Result: ____
+
+**H3. Where it is not offered.** Steps: in the job window pick each of these as the destination: a Dropbox account, an SFTP account, (Local disk). Then pick Check, Cryptcheck and Bisync as the operation.
+Expected: for Dropbox, SFTP and Local disk the box is off and greyed, with "Dropbox has no permanent delete in rclone." or "... already deletes permanently." under it. For Check, Cryptcheck and Bisync the box and its note are hidden. Nothing is ticked by itself when you go back to the MEGA account.
+Result: ____
+
+**H4. Schedule, list and Run for real.** Steps: tick the box, set Runs to Every day, press Save. Look at the job on the Jobs page. Then tick Dry-run, Start, and on the finished preview card press "Run for real", then press Enter.
+Expected: Save asks first, ends with "Scheduled runs do not ask again.", and Enter answers No. The job card reads "... · permanent delete". "Run for real" asks again with "cannot be recovered", and Enter cancels it.
+Result: ____
