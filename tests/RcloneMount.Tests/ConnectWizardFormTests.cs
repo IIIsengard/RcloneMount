@@ -735,6 +735,20 @@ public class ConnectWizardFormTests
         Assert.Equal("portal3", f.CreatedAccount); // still made: Cancel takes it back
     });
 
+    // A screen reader hears a result without moving to it.
+    [Fact]
+    public void Results_AreAnnounced() => Sta(() =>
+    {
+        using var f = Open(new FakeBackend());
+        Assert.All(new[] { "lblResult", "lblPreview", "lblDeleteNotice" },
+            l => Assert.Equal(System.Windows.Forms.Automation.AutomationLiveSetting.Polite, Of<Label>(f, l).LiveSetting));
+
+        ToSignIn(f);
+        Click(f, "btnTest");
+        Click(f, "btnTest"); // the same words again are read out again
+        Assert.Equal("Enter the server's address.", Result(f));
+    });
+
     [Fact]
     public void PasswordBoxes_AreMasked() => Sta(() =>
     {

@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 using RcloneMount.Models;
 using RcloneMount.Services;
 
@@ -34,6 +35,8 @@ namespace RcloneMount.UI
 
         private Control BuildReviewStep()
         {
+            // Read out when the dry run ends: the result shows away from the focus.
+            lblPreview.LiveSetting = lblDeleteNotice.LiveSetting = AutomationLiveSetting.Polite;
             var grid = Grid();
             grid.Margin = new Padding(0, 8, 0, 0);
             AddRow(grid, lblJobNameCaption, txtJobName);
@@ -94,8 +97,8 @@ namespace RcloneMount.UI
                 var folders = Math.Max(0, found.FolderDeletes);
                 var removes = deletes + folders > 0;
                 btnNext.Text = WizardPreview.ButtonText(goal, Math.Max(0, found.Total - deletes - folders), deletes, "", folders);
+                lblDeleteNotice.Visible = removes; // shown first: a hidden label is not read out
                 lblDeleteNotice.Text = WizardPreview.DeleteNotice(deletes, folders) ?? "";
-                lblDeleteNotice.Visible = removes;
                 // The job window's sync warning, said here before anything is deleted.
                 lblSyncWarning.Text = $"Sync will DELETE {(deletes == 0 ? "folders" : "files")} at {spec.DestSpec} that don't exist at the source.";
                 lblSyncWarning.Visible = removes && goal == WizardGoal.KeepInSync;
@@ -131,8 +134,8 @@ namespace RcloneMount.UI
         private void ShowPreview(string text, Color colour)
         {
             lblPreview.ForeColor = colour;
+            lblPreview.Visible = text.Length > 0; // shown first: a hidden label is not read out
             lblPreview.Text = text;
-            lblPreview.Visible = text.Length > 0;
         }
 
         private void Finish()

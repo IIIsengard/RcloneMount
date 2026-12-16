@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using System.Windows.Forms.Automation;
 using RcloneMount.Services;
 
 namespace RcloneMount.UI
@@ -51,7 +52,7 @@ namespace RcloneMount.UI
         private readonly TextBox txtPassword = Field("Password", secret: true);
         private readonly TextBox txtName = Field("Name this account");
         private readonly GlyphButton btnTest = new() { Text = "Test sign-in", Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 0, 4) };
-        private readonly Label lblResult = new() { AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 4, 0, 4) };
+        private readonly Label lblResult = new() { AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 4, 0, 4), LiveSetting = AutomationLiveSetting.Polite };
         private readonly TableLayoutPanel keyBox = Row();
         private readonly TextBox txtPublicKey = new()
         {
@@ -353,6 +354,8 @@ namespace RcloneMount.UI
         private void ShowResult(string text, Color colour)
         {
             lblResult.ForeColor = colour;
+            // The same words again (Test pressed twice) change no text, so nothing would be read out.
+            if (text.Length > 0 && lblResult.Text == text) lblResult.AccessibilityObject.RaiseLiveRegionChanged();
             lblResult.Text = text;
         }
     }
