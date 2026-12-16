@@ -404,7 +404,7 @@ Expected: no "cannot be recovered" line in the question. `c.txt` is in the bin.
 Result: ____
 
 **H3. Where it is not offered.** Steps: in the job window pick each of these as the destination: a Dropbox account, an SFTP account, (Local disk). Then pick Check, Cryptcheck and Bisync as the operation.
-Expected: for Dropbox, SFTP and Local disk the box is off and greyed, with "Dropbox has no permanent delete in rclone." or "... already deletes permanently." under it. For Check, Cryptcheck and Bisync the box and its note are hidden. Nothing is ticked by itself when you go back to the MEGA account.
+Expected: for Dropbox, SFTP and Local disk the box is off and greyed, with "rclone has no permanent delete option for Dropbox; it deletes the way Dropbox normally does." or "... already deletes permanently." under it. For Check, Cryptcheck and Bisync the box and its note are hidden. Nothing is ticked by itself when you go back to the MEGA account.
 Result: ____
 
 **H4. Schedule, list and Run for real.** Steps: tick the box, set Runs to Every day, press Save. Look at the job on the Jobs page. Then tick Dry-run, Start, and on the finished preview card press "Run for real", then press Enter.

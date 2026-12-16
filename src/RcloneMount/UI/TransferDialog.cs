@@ -773,7 +773,8 @@ namespace RcloneMount.UI
                 notes.Add(side.Support switch
                 {
                     DeleteSupport.AlreadyPermanent => $"{Service(side)} already deletes permanently.",
-                    DeleteSupport.None => $"{Service(side)} has no permanent delete in rclone.",
+                    // Not "cannot delete for good": FTP, SMB, S3 and WebDAV usually do already.
+                    DeleteSupport.None => $"rclone has no permanent delete option for {Service(side)}; it deletes the way {Service(side)} normally does.",
                     DeleteSupport.Option => $"{Service(side)}: Extra rclone flags turn permanent delete off.",
                     _ when !Picked(side) => $"Pick a {SideName(side)} account to see whether this applies.",
                     // A flag covers its type on the whole run, and this part may be of that type.

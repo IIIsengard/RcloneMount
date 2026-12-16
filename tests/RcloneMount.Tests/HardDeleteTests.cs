@@ -418,7 +418,7 @@ public class HardDeleteTests
     });
 
     [Theory]
-    [InlineData(Db, "", "Dropbox has no permanent delete in rclone.")]
+    [InlineData(Db, "", "rclone has no permanent delete option for Dropbox; it deletes the way Dropbox normally does.")]
     [InlineData(Sf, "", "SSH/SFTP already deletes permanently.")]
     [InlineData(Local, "", "Local disk already deletes permanently.")]
     [InlineData(Mg, "--config other.conf", "The type of \"mg\" could not be determined.")]
@@ -450,7 +450,7 @@ public class HardDeleteTests
 
         Assert.True(window.Box.Enabled);
         Assert.True(window.Box.Checked);
-        Assert.Equal("Applies to Mega at the source. Dropbox has no permanent delete in rclone.", window.Note);
+        Assert.Equal("Applies to Mega at the source. rclone has no permanent delete option for Dropbox; it deletes the way Dropbox normally does.", window.Note);
     });
 
     // A part that cannot be determined may be the type the run's flag is for. Only a ticked box puts a
@@ -466,11 +466,11 @@ public class HardDeleteTests
         {
             Assert.True(window.Box.Enabled);
             Assert.StartsWith("Applies to Mega at the destination.", window.Note);
-            Assert.Contains("Dropbox has no permanent delete in rclone.", window.Note);
+            Assert.Contains("rclone has no permanent delete option for Dropbox; it deletes the way Dropbox normally does.", window.Note);
             Assert.Contains(on ? "The type of \"un\" could not be determined: its files may also be deleted for good."
                 : "The type of \"un\" could not be determined.", window.Note);
             Assert.Equal(on, window.Note.Contains("for good"));
-            Assert.DoesNotContain("normal", window.Note);
+            Assert.DoesNotContain("the normal way", window.Note);
             Assert.Equal(window.Note, window.Box.AccessibleDescription);
         }
 
