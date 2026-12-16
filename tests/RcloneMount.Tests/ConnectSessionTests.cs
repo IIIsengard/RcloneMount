@@ -11,6 +11,8 @@ public class ConnectSessionTests
         public List<string> Calls { get; } = new();
         public bool TestSucceeds { get; set; } = true;
         public bool DeleteThrows { get; set; }
+        public bool UpdateThrows { get; set; }
+        public IReadOnlyDictionary<string, string>? LastUpdate { get; private set; }
         public Func<CancellationToken, Task>? OnTest { get; set; }
 
         public HashSet<string> Taken { get; } = new();
@@ -31,6 +33,13 @@ public class ConnectSessionTests
         {
             Calls.Add("delete:" + name);
             return DeleteThrows ? Task.FromException(new IOException("locked")) : Task.CompletedTask;
+        }
+
+        public Task UpdateAsync(string name, IReadOnlyDictionary<string, string> values)
+        {
+            Calls.Add("update:" + name);
+            LastUpdate = values;
+            return UpdateThrows ? Task.FromException(new IOException("locked")) : Task.CompletedTask;
         }
 
         public async Task<RcloneConfigService.TestConnectionResult> TestAsync(string name, CancellationToken ct)
@@ -201,5 +210,39 @@ public class ConnectSessionTests
         gate.SetResult();
         await first;
         Assert.DoesNotContain("create:b", b.Calls);
+    }
+
+    // pin_host_key is for one login: left on, rclone takes any new key type the server offers later.
+    private static readonly IReadOnlyDictionary<string, string> Pinned = new Dictionary<string, string> { ["host"] = "h", ["pin_host_key"] = "true" };
+
+    [Fact]
+    public async Task APassedTest_TurnsThePinOff_AndKeepsTheRest()
+    {
+        var b = new FakeBackend();
+        var s = new ConnectSession(b);
+        var r = await s.SignInAsync("srv", "sftp", Pinned, CancellationToken.None);
+        Assert.True(r.Success);
+        Assert.Equal(new[] { "create:srv", "test:srv", "update:srv" }, b.Calls);
+        Assert.Equal(new Dictionary<string, string> { ["pin_host_key"] = "false" }, b.LastUpdate); // host_keys is not touched
+    }
+
+    [Fact]
+    public async Task AFailedTest_LeavesThePinOn()
+    {
+        var b = new FakeBackend { TestSucceeds = false };
+        var s = new ConnectSession(b);
+        await s.SignInAsync("srv", "sftp", Pinned, CancellationToken.None);
+        Assert.DoesNotContain("update:srv", b.Calls);
+    }
+
+    [Fact]
+    public async Task WhenThePinCannotBeTurnedOff_TheTestDoesNotPass_AndRollbackStillDeletes()
+    {
+        var b = new FakeBackend { UpdateThrows = true };
+        var s = new ConnectSession(b);
+        await Assert.ThrowsAsync<IOException>(() => s.SignInAsync("srv", "sftp", Pinned, CancellationToken.None));
+        Assert.Equal("srv", s.CreatedName);
+        await s.RollbackAsync();
+        Assert.Equal("delete:srv", b.Calls[^1]);
     }
 }

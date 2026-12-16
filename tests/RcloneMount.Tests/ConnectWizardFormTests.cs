@@ -42,6 +42,16 @@ public class ConnectWizardFormTests
 
         public TaskCompletionSource? DeleteGate { get; set; }
 
+        // Kept apart from Calls: the session tests check the order.
+        public List<(string Name, IReadOnlyDictionary<string, string> Values)> Updates { get; } = new();
+        public bool UpdateThrows { get; set; }
+
+        public Task UpdateAsync(string name, IReadOnlyDictionary<string, string> values)
+        {
+            Updates.Add((name, values));
+            return UpdateThrows ? Task.FromException(new InvalidOperationException("config is locked")) : Task.CompletedTask;
+        }
+
         public Task DeleteAsync(string name)
         {
             Calls.Add("delete:" + name);
@@ -315,6 +325,9 @@ public class ConnectWizardFormTests
         Assert.Equal("22", b.LastValues["port"]);
         Assert.Equal("pw", b.LastValues["pass"]);
         Assert.Equal("true", b.LastValues["pin_host_key"]);
+        var (updated, values) = Assert.Single(b.Updates); // the pin is for this first login only
+        Assert.Equal("portal3", updated);
+        Assert.Equal("false", Assert.Single(values).Value);
         Assert.Equal("portal3", f.CreatedAccount);
 
         Box(f, "txtHost").Text = "portal4.example.com";
@@ -653,6 +666,21 @@ public class ConnectWizardFormTests
         Assert.False(f.State.LoginTested);
         Assert.False(Btn(f, "btnNext").Enabled);
         Assert.Same(Btn(f, "btnTest"), f.AcceptButton);
+    });
+
+    [Fact]
+    public void WhenThePinCannotBeTurnedOff_TheLoginIsNotTested() => Sta(() =>
+    {
+        var b = new FakeBackend { UpdateThrows = true };
+        using var f = Open(b);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+
+        Assert.False(f.State.LoginTested);
+        Assert.False(Btn(f, "btnNext").Enabled);
+        Assert.Equal("Sign-in failed: config is locked", Result(f));
+        Assert.Equal("portal3", f.CreatedAccount); // still made: Cancel takes it back
     });
 
     [Fact]

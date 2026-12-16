@@ -9,7 +9,7 @@ namespace RcloneMount.Services
     // Settings for a new SFTP account, and what a failed login means.
     public static class SftpAccount
     {
-        // New accounts always pin the host key. A key wins over a password.
+        // New accounts pin the host key at their first login; ConnectSession turns the pin off after it. A key wins over a password.
         public static Dictionary<string, string> Values(string host, int port, string user,
             string? keyFile, string? keyPassphrase, string? password)
         {

@@ -148,6 +148,29 @@ public class ConnectWizardIntegrationTests
         Assert.DoesNotContain("config create", app.Calls);
     });
 
+    // Turning the one-login pin off is an account change like the others: rclone's update, inside the guard.
+    [Fact]
+    public async Task TheBackendsUpdate_RunsConfigUpdate_InsideTheChangeGuard()
+    {
+        var dir = Directory.CreateTempSubdirectory("rm-fake-update-").FullName;
+        try
+        {
+            var exe = Path.Combine(dir, "rclone.cmd");
+            File.WriteAllText(exe, "@echo off\r\necho %*>>\"%~dp0calls.log\"\r\nexit /b 0\r\n");
+            var guarded = 0;
+            var backend = new RcloneConnectBackend(new RcloneConfigService(exe), async write => { guarded++; await write(); });
+
+            await backend.UpdateAsync("srv", new Dictionary<string, string> { ["pin_host_key"] = "false" });
+
+            Assert.Equal(1, guarded);
+            Assert.Contains("config update srv pin_host_key=false --non-interactive", File.ReadAllText(Path.Combine(dir, "calls.log")));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Fact]
     public void AddAccount_Button_IsWiredToTheWizard() => Sta(() =>
     {

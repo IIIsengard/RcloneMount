@@ -5,12 +5,14 @@ using System.Threading.Tasks;
 
 namespace RcloneMount.Services
 {
-    // What the wizard needs from rclone: make, delete and test one account.
+    // What the wizard needs from rclone: make, delete, change and test one account.
     public interface IConnectBackend
     {
         // Must throw if an account with this name already exists: it never overwrites one.
         Task CreateAsync(string name, string type, IReadOnlyDictionary<string, string> values);
         Task DeleteAsync(string name);
+        // Sets only the settings given; the others stay.
+        Task UpdateAsync(string name, IReadOnlyDictionary<string, string> values);
         Task<RcloneConfigService.TestConnectionResult> TestAsync(string name, CancellationToken ct);
     }
 
@@ -45,7 +47,12 @@ namespace RcloneMount.Services
             await backend.CreateAsync(name, type, values);
             CreatedName = name;
             // A failed test is returned, not thrown: the account stays so the user can fix and retry.
-            return await backend.TestAsync(name, ct);
+            var result = await backend.TestAsync(name, ct);
+            // pin_host_key is for the first login only: while it is on, rclone also takes any new key type the
+            // server offers later. The key it pinned stays in host_keys. If this throws, the test does not count.
+            if (result.Success && values.TryGetValue("pin_host_key", out var pin) && pin == "true")
+                await backend.UpdateAsync(name, new Dictionary<string, string> { ["pin_host_key"] = "false" });
+            return result;
         }
 
         // Never throws. Waits for a running sign-in first, so an account made after Cancel is not orphaned.
@@ -89,6 +96,9 @@ namespace RcloneMount.Services
             });
 
         public Task DeleteAsync(string name) => Change(() => service.DeleteRemoteAsync(name));
+
+        public Task UpdateAsync(string name, IReadOnlyDictionary<string, string> values) =>
+            Change(() => service.UpdateRemoteAsync(name, values, obscurePasswords: true));
 
         public async Task<RcloneConfigService.TestConnectionResult> TestAsync(string name, CancellationToken ct)
         {

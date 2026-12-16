@@ -360,7 +360,7 @@ Expected: (a) "An account named '…' already exists." (b) "Sign-in failed: An a
 Result: ____
 
 **N8. Host key is remembered.** Steps: add a new account with the wizard and finish it. In "Terminal" run `rclone config show NAME` (the account's name). Then select the account and press "Test connection".
-Expected: the output has `pin_host_key = true` and a `host_keys =` line with the server's key. The second connection works ("Connected in …") and the `host_keys` line is the same. Do not paste the output anywhere: it can hold your password.
+Expected: the output has `pin_host_key = false` (the pin is for the first login only) and a `host_keys =` line with the server's key. The second connection works ("Connected in …") and the `host_keys` line is the same. Do not paste the output anywhere: it can hold your password.
 Result: ____
 
 **N9. No sync into the home folder.** Steps: on "Pick the server folder" press "Browse the server…", then "Use this folder" without selecting one. On the next step choose "Keep a folder on the server in sync with this PC".
