@@ -1424,6 +1424,45 @@ public class ConnectWizardFormTests
     });
 
     [Fact]
+    public void TheMissingFolderMessage_GoesOnceItIsNoLongerTrue() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server());
+        var error = Lbl(f, "lblGoalError");
+        var later = Path.Combine(local.Root, "made later");
+        Of<RadioButton>(f, "rdoCopy").Checked = true;
+        Box(f, "txtLocalFolder").Text = later;
+        Settle();
+        Click(f, "btnNext");
+        Assert.True(error.Visible);
+
+        // Made, then Next and Back: the message went with the step.
+        Directory.CreateDirectory(later);
+        Click(f, "btnNext");
+        Assert.Equal("Step 5 of 5", Step(f));
+        WaitPreview(f);
+        Click(f, "btnBack");
+        Assert.Equal("Step 4 of 5", Step(f));
+        Assert.False(error.Visible);
+
+        // Made, then picked with Browse as the same path already typed.
+        var again = Path.Combine(local.Root, "made later too");
+        Box(f, "txtLocalFolder").Text = again;
+        Settle();
+        Click(f, "btnNext");
+        Assert.True(error.Visible);
+        Directory.CreateDirectory(again);
+        AnswerFolderDialog(f, (dialog, _) =>
+        {
+            dialog.SelectedPath = again;
+            return DialogResult.OK;
+        });
+        Click(f, "btnBrowseLocal");
+        Assert.False(error.Visible);
+        Assert.True(Btn(f, "btnNext").Enabled);
+    });
+
+    [Fact]
     public void BrowseLocal_AnsweredAfterTheWizardStartedClosing_ChangesNothing() => Sta(() =>
     {
         using var local = new KeyDir();

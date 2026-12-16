@@ -80,7 +80,7 @@ namespace RcloneMount.UI
             };
             if (showFolderDialog(dlg, this) != DialogResult.OK || closingStarted) return;
             txtLocalFolder.Text = dlg.SelectedPath;
-            if (State.FolderError is null && State.LocalFolderError is { } error) ShowGoalError(error);
+            if (State.FolderError is null) ShowGoalError(State.LocalFolderError); // also clears one the same path left
         }
     }
 }

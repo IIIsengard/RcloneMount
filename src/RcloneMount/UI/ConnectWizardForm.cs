@@ -172,7 +172,11 @@ namespace RcloneMount.UI
             else if (current == WizardStep.Kind && rdoFtp.Checked) CloseWith(WizardOutcome.UseFullForm); // FTP is set up there
             else if (current == WizardStep.Review) { if (reviewReady) Finish(); }
             else if (current == WizardStep.Goal && State.Goal != WizardGoal.Drive && State.LocalFolderError is { } missing) ShowGoalError(missing);
-            else ShowStep(current + 1);
+            else
+            {
+                if (current == WizardStep.Goal) ShowGoalError(null); // CanLeave passed: a missing-folder message is stale
+                ShowStep(current + 1);
+            }
         }
 
         private void Back()
