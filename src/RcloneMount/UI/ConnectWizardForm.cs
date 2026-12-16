@@ -132,7 +132,8 @@ namespace RcloneMount.UI
             Controls.Add(header);
             Controls.Add(footer);
 
-            DialogTheme.ApplyPanel(this);
+            DialogTheme.Apply(this);
+            BackColor = Theme.SurfaceRaised; // the form dialogs' raised surface
             ApplyColours();
             built = true;
             ApplyMetrics();
