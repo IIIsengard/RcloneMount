@@ -345,7 +345,7 @@ namespace RcloneMount
                 (name, path, ct) => config.ListFoldersAsync(name, path, Array.Empty<string>(), ct, remotes.Select(r => r.Type)),
                 (spec, ct) => PreviewUploadAsync(runner, spec, ct),
                 FreeDriveLetters(),
-                startStep, existingAccount))
+                startStep, existingAccount, rcloneInfo?.Version))
             {
                 (showWizard ?? (w => w.ShowDialog(this)))(wizard);
                 (outcome, ftp, leftBehind) = (wizard.Outcome, wizard.FtpChosen, wizard.CreatedAccount);

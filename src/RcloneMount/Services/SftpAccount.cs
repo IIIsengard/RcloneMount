@@ -48,6 +48,10 @@ namespace RcloneMount.Services
 
         private static bool Has(string s, string part) => s.Contains(part, StringComparison.OrdinalIgnoreCase);
 
+        // rclone before 1.75 stores pin_host_key but pins nothing. False for a version that cannot be read.
+        public static bool IgnoresHostKeyPin(string? rcloneVersion) =>
+            UpdateChecker.Compare(UpdateChecker.NormalizeVersion(rcloneVersion ?? ""), "1.75") < 0;
+
         // null when valid.
         public static string? EndpointError(string host, string portText)
         {

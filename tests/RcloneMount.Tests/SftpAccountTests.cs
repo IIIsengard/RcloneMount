@@ -112,4 +112,16 @@ public class SftpAccountTests
     [InlineData("65535")]
     public void EndpointError_Valid_IsNull(string port) =>
         Assert.Null(SftpAccount.EndpointError(" example.com ", port));
+
+    // rclone before 1.75 stores pin_host_key but ignores it. An unknown version is not warned about.
+    [Theory]
+    [InlineData("rclone v1.74.2", true)]
+    [InlineData("rclone v1.60.0-beta.6789", true)]
+    [InlineData("rclone v1.75.0", false)]
+    [InlineData("v1.76.1", false)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("garbage", false)]
+    public void IgnoresHostKeyPin_OnlyForAKnownRcloneBefore175(string? version, bool expected) =>
+        Assert.Equal(expected, SftpAccount.IgnoresHostKeyPin(version));
 }

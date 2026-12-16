@@ -105,6 +105,7 @@ public class ConnectWizardIntegrationTests
         var app = NewApp();
         Set(app.Form, "remotes", new[] { new RcloneRemote { Name = "old", Type = "sftp" } });
         app.Mounts.Add(new Mount { RemoteName = "old", DriveLetter = "Q:" });
+        Set(app.Form, "rcloneInfo", new RcloneInfo("rclone.exe", "rclone v1.74.2"));
         var writesDuringChange = -1;
         app.Answer(w =>
         {
@@ -112,6 +113,7 @@ public class ConnectWizardIntegrationTests
             Assert.Equal(WizardStep.Kind, Of<WizardStep>(w, "startStep"));
             Assert.Null(Of<string?>(w, "existingAccount"));
             Assert.Equal(new[] { "old" }, Of<string[]>(w, "takenNames"));
+            Assert.True(Of<bool>(w, "pinIgnored")); // the app's rclone version reaches the wizard
 
             // Free letters as the add-drive form offers them: none Windows or another drive has.
             var letters = Of<string[]>(w, "freeDriveLetters");

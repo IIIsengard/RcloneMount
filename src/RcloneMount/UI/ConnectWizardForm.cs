@@ -25,6 +25,7 @@ namespace RcloneMount.UI
         private readonly string[] freeDriveLetters;
         private readonly WizardStep startStep;
         private readonly string? existingAccount; // made before this window opened: never deleted here
+        private readonly bool pinIgnored; // rclone before 1.75: the server's identity is not remembered
 
         private readonly Dictionary<WizardStep, Control> pages = new();
         private WizardStep current;
@@ -56,7 +57,7 @@ namespace RcloneMount.UI
             Func<string, string, CancellationToken, Task<IReadOnlyList<string>>> listFolders,
             Func<JobSpec, CancellationToken, Task<WizardPreviewResult>> preview,
             IEnumerable<string> freeDriveLetters,
-            WizardStep startStep = WizardStep.Kind, string? existingAccount = null)
+            WizardStep startStep = WizardStep.Kind, string? existingAccount = null, string? rcloneVersion = null)
         {
             session = new ConnectSession(backend);
             this.takenNames = takenNames.ToArray();
@@ -65,6 +66,7 @@ namespace RcloneMount.UI
             this.freeDriveLetters = freeDriveLetters.ToArray();
             this.startStep = startStep;
             this.existingAccount = existingAccount;
+            pinIgnored = SftpAccount.IgnoresHostKeyPin(rcloneVersion);
             if (existingAccount is not null) State.Account = existingAccount;
             lnkFullForm.Visible = existingAccount is null; // the full form would start a second account
 
@@ -302,7 +304,7 @@ namespace RcloneMount.UI
         {
             lblStep.ForeColor = Theme.TextSecondary;
             foreach (var hint in hints) hint.ForeColor = Theme.TextSecondary;
-            lblFtpNote.BackColor = Theme.WarnTint;
+            lblFtpNote.BackColor = lblOldRclone.BackColor = Theme.WarnTint;
             lblKeyMessage.ForeColor = Theme.Critical;
             lblGoalError.ForeColor = lblDeleteNotice.ForeColor = Theme.Critical;
             lnkFullForm.LinkColor = lnkFullForm.VisitedLinkColor = Theme.AccentHover;
@@ -346,7 +348,8 @@ namespace RcloneMount.UI
             lblFtpNote.MaximumSize = new Size(content - indent, 0);
             var captions = signInGrid.Controls.OfType<Label>().Where(l => signInGrid.GetColumn(l) == 0);
             var fieldWidth = content - captions.Max(l => l.PreferredWidth + l.Margin.Horizontal);
-            lblKeyMessage.MaximumSize = lblResult.MaximumSize = new Size(fieldWidth, 0);
+            lblKeyMessage.MaximumSize = lblResult.MaximumSize = lblOldRclone.MaximumSize = new Size(fieldWidth, 0);
+            lblOldRclone.Padding = lblFtpNote.Padding;
             foreach (var line in new[] { lblFolderNote, lblGoalError, lblSummary, lblPreview, lblDeleteNotice, lblSyncWarning })
                 line.MaximumSize = new Size(content, 0);
         }

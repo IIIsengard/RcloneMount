@@ -28,6 +28,12 @@ namespace RcloneMount.UI
         private readonly List<Label> hints = new(); // grey, wrapping lines under the choices
 
         // Step 2: sign in.
+        private readonly Label lblOldRclone = new()
+        {
+            AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 4, 0, 8),
+            Text = "This rclone is older than 1.75, so it does not remember the server's identity. "
+                + "A different server at this address would not be noticed. To fix this, update rclone on the Settings page.",
+        };
         private readonly TableLayoutPanel signInGrid = new() { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2 };
         private readonly TextBox txtHost = Field("Server address");
         private readonly TextBox txtPort = new() { AccessibleName = "Port", Text = "22", Anchor = AnchorStyles.Left, Margin = CellMargin };
@@ -107,6 +113,8 @@ namespace RcloneMount.UI
             keyBox.Visible = false;
             btnTest.AutoSize = btnBrowseKey.AutoSize = btnCopyKey.AutoSize = true;
 
+            lblOldRclone.Visible = pinIgnored; // said, never a block
+            AddRow(null, lblOldRclone);
             AddRow(Caption("Server address"), txtHost);
             AddRow(Caption("Port"), txtPort);
             AddRow(Caption("User name"), txtUser);

@@ -129,11 +129,11 @@ public class ConnectWizardFormTests
     }
 
     private static ConnectWizardForm Open(FakeBackend backend, string[]? taken = null, WizardStep start = WizardStep.Kind,
-        string? existing = null, float scale = 1f, Server? server = null, string[]? letters = null)
+        string? existing = null, float scale = 1f, Server? server = null, string[]? letters = null, string? rclone = null)
     {
         server ??= new Server();
         var f = new ConnectWizardForm(backend, taken ?? Array.Empty<string>(), server.List, server.Preview,
-            letters ?? new[] { "X:" }, start, existing);
+            letters ?? new[] { "X:" }, start, existing, rclone);
         if (scale != 1f) f.Font = new Font(f.Font.FontFamily, f.Font.Size * scale);
         f.StartPosition = FormStartPosition.Manual; // Visible is only true on a shown window
         f.Location = new Point(-4000, -4000);
@@ -618,6 +618,25 @@ public class ConnectWizardFormTests
         Box(f, "txtPort").Text = "2222";
         TestSignIn(f);
         Assert.Equal("Connected in 42 ms", Result(f));
+    });
+
+    // rclone before 1.75 ignores pin_host_key: said plainly, never a block.
+    [Theory]
+    [InlineData("rclone v1.74.2", true)]
+    [InlineData("rclone v1.75.0", false)]
+    [InlineData(null, false)]
+    public void AnOldRclone_SaysTheServersIdentityIsNotRemembered(string? version, bool warned) => Sta(() =>
+    {
+        using var f = Open(new FakeBackend(), rclone: version);
+        ToSignIn(f);
+        FillPassword(f);
+
+        var note = Of<Label>(f, "lblOldRclone");
+        Assert.Equal(warned, note.Visible);
+        Assert.Equal("This rclone is older than 1.75, so it does not remember the server's identity. "
+            + "A different server at this address would not be noticed. To fix this, update rclone on the Settings page.", note.Text);
+        TestSignIn(f);
+        Assert.True(Btn(f, "btnNext").Enabled);
     });
 
     [Fact]
