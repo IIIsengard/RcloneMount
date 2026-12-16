@@ -52,6 +52,7 @@ namespace RcloneMount.UI
             reviewReady = previewDeletes = false;
             previewed = null;
             lblDeleteNotice.Visible = lblSyncWarning.Visible = false;
+            lblDeleteNotice.Text = ""; // the same counts again must still change it, or it is not read out
             ShowPreview("", Theme.TextSecondary);
             var goal = State.Goal ?? WizardGoal.Drive;
             lblJobNameCaption.Visible = txtJobName.Visible = goal != WizardGoal.Drive;

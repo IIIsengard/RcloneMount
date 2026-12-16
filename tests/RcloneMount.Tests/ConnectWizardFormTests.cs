@@ -1189,6 +1189,27 @@ public class ConnectWizardFormTests
         }
     });
 
+    // Back, then Next with the same counts: the notice is set anew, so a screen reader reads it out again.
+    [Fact]
+    public void Review_AgainWithTheSameDeletes_SetsTheNoticeAnew() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server { Result = new(7, 2) });
+        ToReview(f, "rdoSync", local.Root);
+        WaitPreview(f);
+        var notice = Lbl(f, "lblDeleteNotice");
+        Assert.Equal("2 files on the server will be deleted", notice.Text);
+        var texts = new List<string>();
+        notice.TextChanged += (_, _) => texts.Add(notice.Text);
+
+        Click(f, "btnBack");
+        Click(f, "btnNext");
+        WaitPreview(f);
+
+        Assert.Equal(new[] { "", "2 files on the server will be deleted" }, texts);
+        Assert.True(notice.Visible);
+    });
+
     [Fact]
     public void Review_NothingToDo_SaysSaveJob() => Sta(() =>
     {
