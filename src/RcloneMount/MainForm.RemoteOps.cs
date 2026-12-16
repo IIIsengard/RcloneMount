@@ -307,10 +307,16 @@ namespace RcloneMount
         private bool IsOAuthType(string? type) =>
             !string.IsNullOrEmpty(type) && oauthProviderTypes.Contains(type);
 
+        // Set while an add runs, from the click until its last wait, so a second click opens no second wizard.
+        private bool addingAccount;
+
         private async void BtnAddRemote_Click(object? sender, EventArgs e)
         {
+            if (addingAccount) return;
+            addingAccount = true;
             try { await AddAccountAsync(); }
             catch (Exception ex) { HandleUnexpectedError("Add account", ex); }
+            finally { addingAccount = false; }
         }
 
         // Set by tests: the real wizard is modal.
@@ -326,7 +332,7 @@ namespace RcloneMount
             }
 
             var config = configService;
-            var jobs = jobService;
+            var runner = jobService;
             WizardOutcome outcome;
             bool ftp;
             string? leftBehind;
@@ -337,7 +343,7 @@ namespace RcloneMount
                 new RcloneConnectBackend(config, ChangeRemoteAsync),
                 remotes.Select(r => r.Name),
                 (name, path, ct) => config.ListFoldersAsync(name, path, Array.Empty<string>(), ct, remotes.Select(r => r.Type)),
-                (spec, ct) => PreviewUploadAsync(jobs, spec, ct),
+                (spec, ct) => PreviewUploadAsync(runner, spec, ct),
                 FreeDriveLetters(),
                 startStep, existingAccount))
             {
@@ -346,8 +352,9 @@ namespace RcloneMount
                 (run, saved, mount) = (wizard.ResultJob, wizard.ResultSavedJob, wizard.ResultMount);
             }
 
-            // Before any wait: when the app is exiting, nothing after one may run.
-            if (outcome == WizardOutcome.Cancelled && leftBehind is not null)
+            // Every close but Finished takes the account back. Said before any wait: when the app is exiting,
+            // nothing after one may run.
+            if (leftBehind is not null)
                 SetStatusError($"Could not confirm that the account \"{leftBehind}\" was removed. If the Accounts page still shows it, remove it there.");
             await RefreshRemotesAsync(); // every outcome: an account was made, kept or taken back
             switch (outcome)
@@ -375,17 +382,19 @@ namespace RcloneMount
 
         // The wizard's dry run. Counts come only from a run that went to its end: a cancel throws, and so does
         // a failure, with rclone's reason. A stopped run can still exit 0 with only some of the files counted.
-        internal static async Task<WizardPreviewResult> PreviewUploadAsync(RcloneJobService? jobs, JobSpec spec, CancellationToken ct)
+        internal static async Task<WizardPreviewResult> PreviewUploadAsync(RcloneJobService? runner, JobSpec spec, CancellationToken ct)
         {
             if (!spec.DryRun) throw new ArgumentException("A preview is a dry run.", nameof(spec));
-            if (jobs is null) throw new InvalidOperationException("Locate rclone.exe first.");
-            var result = await jobs.RunAsync(spec, new Progress<JobProgress>(), ct);
+            if (runner is null) throw new InvalidOperationException("Locate rclone.exe first.");
+            var result = await runner.RunAsync(spec, new Progress<JobProgress>(), ct);
             ct.ThrowIfCancellationRequested();
             if (result.ExitCode != 0)
             {
                 var lines = result.StderrTail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Select(l => Regex.Replace(l, @"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+", "")).ToArray(); // rclone's time stamp
-                var why = lines.LastOrDefault(l => l.StartsWith("ERROR") || l.StartsWith("CRITICAL") || l.StartsWith("Failed to")) ?? lines.LastOrDefault();
+                // Only a line that reads as an error: the last lines are often the stats ("Transferred: …").
+                var why = lines.LastOrDefault(l => l.StartsWith("ERROR", StringComparison.Ordinal)
+                    || l.StartsWith("CRITICAL", StringComparison.Ordinal) || l.StartsWith("Failed to", StringComparison.Ordinal));
                 throw new InvalidOperationException(why ?? $"rclone stopped with exit code {result.ExitCode}.");
             }
             return WizardPreview.FromDryRun(result.DryRunActions);
@@ -399,7 +408,8 @@ namespace RcloneMount
                 if (!used.Contains(c)) yield return c + ":";
         }
 
-        // The provider picker and the account form. Returns the account it made, or null.
+        // The provider picker and the account form. Returns the account it made and can use, or null. One still
+        // waiting for its browser sign-in gives null: its folders cannot be listed yet.
         // `providerName`: open that provider's form without the picker.
         private async Task<string?> AddAccountWithFullFormAsync(string? providerName = null)
         {
@@ -435,8 +445,8 @@ namespace RcloneMount
                 await CreateRemoteAsync(editor.RemoteName, provider.Name, editor.ResultValues);
                 await RefreshRemotesAsync();
                 SetStatus($"Created account {editor.RemoteName}.");
-                if (editor.RequiresOAuth)
-                    await RunOAuthAsync(provider.Name, editor.RemoteName, editor.ResultValues);
+                if (editor.RequiresOAuth && !await RunOAuthAsync(provider.Name, editor.RemoteName, editor.ResultValues))
+                    return null;
                 return editor.RemoteName;
             }
             catch (Exception ex)
@@ -1037,9 +1047,10 @@ namespace RcloneMount
         // sign in now?" confirmation). Explicit Reconnect clicks skip that redundant
         // question. hadRunningMount seeds the success-message nudge to unmount + remount
         // so the new token is actually picked up.
-        private async Task RunOAuthAsync(string providerType, string remoteName, IReadOnlyDictionary<string, string>? authConfig, bool promptFirst = true, bool hadRunningMount = false)
+        // True once the token is saved: the account is signed in.
+        private async Task<bool> RunOAuthAsync(string providerType, string remoteName, IReadOnlyDictionary<string, string>? authConfig, bool promptFirst = true, bool hadRunningMount = false)
         {
-            if (configService is null) return;
+            if (configService is null) return false;
 
             if (promptFirst)
             {
@@ -1049,7 +1060,7 @@ namespace RcloneMount
                 if (choice != DialogResult.Yes)
                 {
                     SetStatus($"Sign-in for {remoteName} skipped. Its drives will not connect until you sign in.");
-                    return;
+                    return false;
                 }
             }
 
@@ -1072,6 +1083,7 @@ namespace RcloneMount
                             $"{remoteName} re-authorized. Disconnect and connect any drive that uses it to pick up the new token.",
                             ToolTipIcon.Info, 6000);
                     }
+                    return true;
                 }
                 catch (Exception ex)
                 {
@@ -1089,6 +1101,7 @@ namespace RcloneMount
             {
                 SetStatus($"OAuth for {remoteName} cancelled.");
             }
+            return false;
         }
     }
 }

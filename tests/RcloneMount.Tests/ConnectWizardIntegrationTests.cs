@@ -238,6 +238,58 @@ public class ConnectWizardIntegrationTests
         Assert.DoesNotContain("config delete", app.Calls); // a cancel there keeps the account it did not make
     });
 
+    [Fact]
+    public void UseOtherProvider_WhenTheBrowserSignInIsSkipped_DoesNotOpenTheWizardAgain() => Sta(() =>
+    {
+        var app = NewApp();
+        app.Answer(w => End(w, WizardOutcome.UseOtherProvider));
+        using var answering = AnswerDialogs(dialog =>
+        {
+            if (dialog is ChooseProviderForm picker)
+            {
+                var onedrive = new RcloneProvider
+                {
+                    Name = "onedrive", Description = "OneDrive", Prefix = "onedrive",
+                    Options = { new RcloneProviderOption { Name = "token", Hide = 1 } }, // signed in through the browser
+                };
+                typeof(ChooseProviderForm).GetProperty(nameof(ChooseProviderForm.Selected))!.SetValue(picker, onedrive);
+                picker.DialogResult = DialogResult.OK;
+                return true;
+            }
+            var editor = (EditRemoteForm)dialog;
+            editor.PresetRemoteName("od");
+            ((Button)editor.AcceptButton!).PerformClick();
+            return true;
+        }, out _);
+
+        var asked = CloseMessageBox(app.AddAccount); // "Open your browser…?": No
+
+        Assert.Contains("uses OAuth", asked);
+        Assert.Contains("config create od onedrive", app.Calls);
+        Assert.Single(app.Wizards); // its folders could not be listed yet
+        Assert.Contains(app.Log, e => e.Message.Contains("Sign-in for od skipped"));
+    });
+
+    [Fact]
+    public void AddAccount_WhileOneIsStillRunning_OpensNoSecondWizard() => Sta(() =>
+    {
+        var app = NewApp();
+        app.Answer(w => End(w, WizardOutcome.Cancelled), w => End(w, WizardOutcome.Cancelled));
+        void Click() => typeof(MainForm).GetMethod("BtnAddRemote_Click", Private)!.Invoke(app.Form, new object?[] { null, EventArgs.Empty });
+        bool Read() => app.Log.Any(e => e.Message.StartsWith("Loaded "));
+
+        Click(); // the wizard closed; the account list is still being read
+        Assert.False(Read());
+        Click();
+        PumpUntil(Read);
+        Assert.Single(app.Wizards);
+
+        app.Log.Clear();
+        Click(); // done: the next click opens it again
+        PumpUntil(Read);
+        Assert.Equal(2, app.Wizards.Count);
+    });
+
     // ---- finished ----
 
     [Fact]
@@ -300,15 +352,20 @@ public class ConnectWizardIntegrationTests
         Assert.DoesNotContain(app.Log, e => e.Level == ActivityLevel.Error);
     });
 
-    [Fact]
-    public void Cancelled_WithAnAccountThatCouldNotBeRemoved_NamesIt() => Sta(() =>
+    // Every close but Finished takes the account back, so each can leave one behind.
+    [Theory]
+    [InlineData(WizardOutcome.Cancelled)]
+    [InlineData(WizardOutcome.UseFullForm)]
+    [InlineData(WizardOutcome.UseOtherProvider)]
+    public void AnAccountThatCouldNotBeRemoved_IsNamed(WizardOutcome outcome) => Sta(() =>
     {
         var app = NewApp();
         app.Answer(w =>
         {
-            End(w, WizardOutcome.Cancelled);
+            End(w, outcome);
             typeof(ConnectWizardForm).GetProperty(nameof(ConnectWizardForm.CreatedAccount))!.SetValue(w, "portal3");
         });
+        using var answering = AnswerDialogs(_ => false, out _); // the full form, closed
 
         app.AddAccount();
 
@@ -340,11 +397,12 @@ public class ConnectWizardIntegrationTests
     [Fact]
     public async Task Preview_CountsEveryAction_DeletesIncluded()
     {
-        var exe = FakeJobRclone(Notice("a.txt", "copy"), Notice("b.txt", "copy"), Notice("old.txt", "delete"), "exit /b 0");
+        var exe = FakeJobRclone(Notice("a.txt", "copy"), Notice("b.txt", "copy"), Notice("old/old.txt", "delete"),
+            Notice("sub", "set directory modification time"), Notice("old", "remove directory"), "exit /b 0");
 
         var found = await Preview(exe, DryRun, CancellationToken.None);
 
-        Assert.Equal(new WizardPreviewResult(3, 1), found);
+        Assert.Equal(new WizardPreviewResult(4, 1, 1), found);
         var call = File.ReadAllText(Path.Combine(Path.GetDirectoryName(exe)!, "calls.log"));
         Assert.StartsWith(@"sync C:\site portal3:public_html", call);
         Assert.Contains("--dry-run", call);
@@ -356,12 +414,8 @@ public class ConnectWizardIntegrationTests
     {
         var exe = FakeJobRclone(Notice("a.txt", "copy"), "ping -n 3 127.0.0.1 >nul", Notice("old.txt", "delete"), "exit /b 0");
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-        var raw = await new RcloneJobService(exe).RunAsync(DryRun, new Progress<JobProgress>(), stop.Token);
-        Assert.True(stop.IsCancellationRequested);
-        Assert.Equal(0, raw.ExitCode); // what the service itself reports for this run: a success
 
-        using var again = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Preview(exe, DryRun, again.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Preview(exe, DryRun, stop.Token));
     }
 
     [Fact]
@@ -378,6 +432,53 @@ public class ConnectWizardIntegrationTests
     }
 
     [Fact]
+    public async Task Preview_ThatFailed_WithoutAnErrorLine_SaysTheExitCode()
+    {
+        var exe = FakeJobRclone(Notice("a.txt", "copy"),
+            "echo Transferred:   0 B / 0 B, -, 0 B/s, ETA ->&2",
+            "echo Elapsed time:         0.1s>&2",
+            "exit /b 3");
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Preview(exe, DryRun, CancellationToken.None));
+
+        Assert.Equal("rclone stopped with exit code 3.", error.Message); // a stats line is no reason
+    }
+
+    // rclone's own words: folder dates and empty folders are not uploads, and a folder removal is not hidden.
+    [Fact]
+    public async Task Preview_OfARealSync_CountsFiles_AndFolderRemovalsApart()
+    {
+        if (RealRclone.Exe is not { } exe) return;
+        var root = Directory.CreateTempSubdirectory("rm-preview-").FullName;
+        var src = Directory.CreateDirectory(Path.Combine(root, "src")).FullName;
+        var dst = Directory.CreateDirectory(Path.Combine(root, "dst")).FullName;
+        Directory.CreateDirectory(Path.Combine(src, "sub"));
+        File.WriteAllText(Path.Combine(src, "a.txt"), "a");
+        File.WriteAllText(Path.Combine(src, "sub", "b.txt"), "b");
+        Directory.CreateDirectory(Path.Combine(dst, "old"));
+        File.WriteAllText(Path.Combine(dst, "old", "old.txt"), "old");
+        Directory.CreateDirectory(Path.Combine(dst, "empty"));
+        File.WriteAllText(Path.Combine(root, "empty.conf"), "");
+        var spec = DryRun with { SourcePath = src, DestRemote = "", DestPath = dst, ExtraArgs = new[] { "--config", Path.Combine(root, "empty.conf") } };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+
+        // 2 uploads, 1 file and 2 folders deleted.
+        Assert.Equal(new WizardPreviewResult(5, 1, 2), await Preview(exe, spec, timeout.Token));
+
+        // The server already has the files; only an empty folder goes.
+        Directory.Delete(Path.Combine(dst, "old"), true);
+        Directory.CreateDirectory(Path.Combine(dst, "sub"));
+        foreach (var file in new[] { "a.txt", Path.Combine("sub", "b.txt") })
+        {
+            File.Copy(Path.Combine(src, file), Path.Combine(dst, file));
+            File.SetLastWriteTimeUtc(Path.Combine(dst, file), File.GetLastWriteTimeUtc(Path.Combine(src, file)).AddHours(-1)); // only the date differs
+        }
+        var found = await Preview(exe, spec, timeout.Token);
+        Assert.Equal(new WizardPreviewResult(1, 0, 1), found);
+        Assert.Equal("Delete 1 folder", WizardPreview.ButtonText(WizardGoal.KeepInSync, found.Total - found.Deletes - found.FolderDeletes, found.Deletes, "", found.FolderDeletes));
+    }
+
+    [Fact]
     public async Task Preview_NeverRunsARealUpload()
     {
         var exe = FakeJobRclone("exit /b 0");
@@ -389,7 +490,7 @@ public class ConnectWizardIntegrationTests
 
     // ---- message boxes ----
 
-    // Runs `act` on this thread and closes the message box it opens; returns the text it showed ("" for none).
+    // Runs `act` on this thread and closes each message box it opens (No to a question); returns their text ("" for none).
     private static string CloseMessageBox(Action act)
     {
         var thread = GetCurrentThreadId();
@@ -403,10 +504,19 @@ public class ConnectWizardIntegrationTests
                 {
                     if (Read(GetClassName, window) != "#32770") return true;
                     var text = "";
-                    EnumChildWindows(window, (child, _) => { text += Read(GetWindowText, child) + " "; return true; }, IntPtr.Zero);
+                    var yesNo = false;
+                    EnumChildWindows(window, (child, _) =>
+                    {
+                        var part = Read(GetWindowText, child);
+                        yesNo |= part == "&No";
+                        text += part + " ";
+                        return true;
+                    }, IntPtr.Zero);
                     if (text.Trim().Length == 0) return true; // still being built
                     lock (shown) shown.Append(text);
-                    PostMessage(window, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
+                    // A Yes/No box has no close: it is answered No.
+                    if (yesNo) PostMessage(window, 0x0111 /* WM_COMMAND */, (IntPtr)7 /* IDNO */, IntPtr.Zero);
+                    else PostMessage(window, 0x0010 /* WM_CLOSE */, IntPtr.Zero, IntPtr.Zero);
                     return true;
                 }, IntPtr.Zero);
                 Thread.Sleep(50);

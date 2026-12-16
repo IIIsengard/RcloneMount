@@ -45,19 +45,49 @@ public class ConnectWizardStateTests : IDisposable
     }
 
     [Fact]
-    public void FromDryRun_CountsEveryAction_AndTheDeletesAmongThem()
+    public void FromDryRun_CountsUploadsAndDeletes_AndFolderRemovalsApart()
     {
         Assert.Equal(new WizardPreviewResult(0, 0), WizardPreview.FromDryRun(null));
         Assert.Equal(new WizardPreviewResult(0, 0), WizardPreview.FromDryRun(Array.Empty<DryRunAction>()));
         Assert.Equal(new WizardPreviewResult(1, 0), WizardPreview.FromDryRun(new[] { new DryRunAction("copy", "a.html", "") }));
-        Assert.Equal(new WizardPreviewResult(4, 2), WizardPreview.FromDryRun(new[]
+        // rclone v1.76.1's words for a sync's dry run.
+        Assert.Equal(new WizardPreviewResult(4, 2, 1), WizardPreview.FromDryRun(new[]
         {
             new DryRunAction("copy", "a.html", "1 KiB"),
             new DryRunAction("delete", "old.html", ""),
             new DryRunAction("Delete", "older.html", ""), // any case
-            new DryRunAction("update modification time", "b.css", ""),
+            new DryRunAction("update modification time", "b.css", "size 2"), // the file is there: only its date changes
+            new DryRunAction("set directory modification time", "sub", ""),
+            new DryRunAction("make directory", "new", ""),
+            new DryRunAction("remove directory", "old", ""),
         }));
-        Assert.Equal(new WizardPreviewResult(1, 0), WizardPreview.FromDryRun(new[] { new DryRunAction("deleted", "x", "") })); // whole word only
+        // Only an empty folder goes: nothing is uploaded, and the removal is not hidden.
+        Assert.Equal(new WizardPreviewResult(1, 0, 1), WizardPreview.FromDryRun(new[]
+        {
+            new DryRunAction("update modification time", "a.txt", "size 2"),
+            new DryRunAction("set directory modification time", "sub", "size 0"),
+            new DryRunAction("remove directory", "emptydir", ""),
+        }));
+        // A word this app does not know is counted as a change, never as nothing.
+        Assert.Equal(new WizardPreviewResult(2, 0), WizardPreview.FromDryRun(new[] { new DryRunAction("deleted", "x", ""), new DryRunAction("move", "y", "") }));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1, "Delete 1 folder")]
+    [InlineData(0, 0, 2, "Delete 2 folders")]
+    [InlineData(3, 0, 1, "Upload 3 files, delete 1 folder")]
+    [InlineData(3, 2, 1, "Upload 3 files, delete 2")] // emptied folders go with their files
+    [InlineData(0, 2, 2, "Delete 2 files")]
+    public void ButtonText_NamesFolders_WhenOnlyFoldersAreDeleted(int up, int del, int folders, string expected) =>
+        Assert.Equal(expected, WizardPreview.ButtonText(WizardGoal.KeepInSync, up, del, "", folders));
+
+    [Fact]
+    public void DeleteNotice_NamesFolders_WhenOnlyFoldersAreDeleted()
+    {
+        Assert.Equal("1 folder on the server will be deleted", WizardPreview.DeleteNotice(0, 1));
+        Assert.Equal("2 folders on the server will be deleted", WizardPreview.DeleteNotice(0, 2));
+        Assert.Equal("2 files on the server will be deleted", WizardPreview.DeleteNotice(2, 1));
+        Assert.Null(WizardPreview.DeleteNotice(0, 0));
     }
 
     [Theory]

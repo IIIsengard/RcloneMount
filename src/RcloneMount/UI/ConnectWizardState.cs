@@ -101,28 +101,44 @@ namespace RcloneMount.UI
         public void Invalidate() => LoginTested = false;
     }
 
-    // What a dry run would do: every action, and how many of them delete.
-    public sealed record WizardPreviewResult(int Total, int Deletes);
+    // What a dry run would do. Total counts the files uploaded, the files deleted and the folders removed;
+    // a folder date or an empty folder made is no change the user is told about.
+    public sealed record WizardPreviewResult(int Total, int Deletes, int FolderDeletes = 0);
 
     // The wording of the review step's button and warning, from the dry-run counts.
     public static class WizardPreview
     {
-        public static WizardPreviewResult FromDryRun(IReadOnlyList<DryRunAction>? actions) =>
-            actions is null ? new(0, 0)
-                : new(actions.Count, actions.Count(a => string.Equals(a.Verb, "delete", StringComparison.OrdinalIgnoreCase)));
+        // From rclone's words ("copy", "delete", "remove directory", …).
+        public static WizardPreviewResult FromDryRun(IReadOnlyList<DryRunAction>? actions)
+        {
+            int uploads = 0, deletes = 0, folders = 0;
+            foreach (var a in actions ?? Array.Empty<DryRunAction>())
+                switch (a.Verb.ToLowerInvariant())
+                {
+                    case "delete": deletes++; break;
+                    case "remove directory": folders++; break;
+                    case "update modification time" or "set directory modification time" or "make directory": break; // nothing uploaded or lost
+                    default: uploads++; break; // a copy, or a word this app does not know: still a change
+                }
+            return new(uploads + deletes + folders, deletes, folders);
+        }
 
-        public static string ButtonText(WizardGoal goal, int uploads, int deletes, string driveLetter)
+        // The deleted folders are named only when no file is: emptied folders go with their files.
+        public static string ButtonText(WizardGoal goal, int uploads, int deletes, string driveLetter, int folders = 0)
         {
             if (goal == WizardGoal.Drive) return $"Connect drive {driveLetter}";
+            if (deletes == 0 && folders > 0) return uploads > 0 ? $"Upload {Files(uploads)}, delete {Folders(folders)}" : $"Delete {Folders(folders)}";
             if (uploads > 0 && deletes > 0) return $"Upload {Files(uploads)}, delete {deletes}";
             if (uploads > 0) return $"Upload {Files(uploads)}";
             if (deletes > 0) return $"Delete {Files(deletes)}";
             return "Save job";
         }
 
-        public static string? DeleteNotice(int deletes) =>
-            deletes > 0 ? $"{Files(deletes)} on the server will be deleted" : null;
+        public static string? DeleteNotice(int deletes, int folders = 0) =>
+            deletes > 0 ? $"{Files(deletes)} on the server will be deleted"
+            : folders > 0 ? $"{Folders(folders)} on the server will be deleted" : null;
 
+        private static string Folders(int n) => n == 1 ? "1 folder" : $"{n.ToString(CultureInfo.InvariantCulture)} folders";
         private static string Files(int n) => n == 1 ? "1 file" : $"{n.ToString(CultureInfo.InvariantCulture)} files";
     }
 }

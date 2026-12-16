@@ -47,7 +47,7 @@ namespace RcloneMount.UI
 
         public WizardOutcome Outcome { get; private set; } = WizardOutcome.Cancelled;
         public ConnectWizardState State { get; } = new();
-        // The account this window made and still holds; after a cancel, set only if deleting it failed.
+        // The account this window made and still holds. After any close but Finished, set only if deleting it failed.
         public string? CreatedAccount { get; private set; }
         // The user left for the full form with FTP chosen: it can start on FTP.
         public bool FtpChosen => Outcome == WizardOutcome.UseFullForm && rdoFtp.Checked;
@@ -66,6 +66,7 @@ namespace RcloneMount.UI
             this.startStep = startStep;
             this.existingAccount = existingAccount;
             if (existingAccount is not null) State.Account = existingAccount;
+            lnkFullForm.Visible = existingAccount is null; // the full form would start a second account
 
             Icon = AppIcon.Get();
             Text = "Add account";

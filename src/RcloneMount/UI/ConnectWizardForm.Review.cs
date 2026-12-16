@@ -91,15 +91,17 @@ namespace RcloneMount.UI
                 var found = await preview(spec, cts.Token);
                 if (cts.IsCancellationRequested || closingStarted) return; // Back or Cancel: it no longer applies
                 var deletes = Math.Max(0, found.Deletes);
-                btnNext.Text = WizardPreview.ButtonText(goal, Math.Max(0, found.Total - deletes), deletes, "");
-                lblDeleteNotice.Text = WizardPreview.DeleteNotice(deletes) ?? "";
-                lblDeleteNotice.Visible = deletes > 0;
+                var folders = Math.Max(0, found.FolderDeletes);
+                var removes = deletes + folders > 0;
+                btnNext.Text = WizardPreview.ButtonText(goal, Math.Max(0, found.Total - deletes - folders), deletes, "", folders);
+                lblDeleteNotice.Text = WizardPreview.DeleteNotice(deletes, folders) ?? "";
+                lblDeleteNotice.Visible = removes;
                 // The job window's sync warning, said here before anything is deleted.
                 lblSyncWarning.Text = $"Sync will DELETE files at {spec.DestSpec} that don't exist at the source.";
-                lblSyncWarning.Visible = deletes > 0 && goal == WizardGoal.KeepInSync;
+                lblSyncWarning.Visible = removes && goal == WizardGoal.KeepInSync;
                 ShowPreview(found.Total == 0 ? "Nothing to upload: the server already has these files." : "", Theme.TextSecondary);
                 previewed = spec;
-                previewDeletes = deletes > 0;
+                previewDeletes = removes;
                 reviewReady = true;
             }
             catch (Exception ex)

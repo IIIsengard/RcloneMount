@@ -914,6 +914,16 @@ public class ConnectWizardFormTests
     }
 
     [Fact]
+    public void ForAnAccountAlreadyMade_UseTheFullForm_IsNotOffered() => Sta(() =>
+    {
+        using var fresh = Open(new FakeBackend());
+        Assert.True(Of<LinkLabel>(fresh, "lnkFullForm").Visible);
+
+        using var f = Open(new FakeBackend(), start: WizardStep.Folder, existing: "mine");
+        Assert.False(Of<LinkLabel>(f, "lnkFullForm").Visible); // it would start a second account
+    });
+
+    [Fact]
     public void FolderStep_NextStaysOffUntilAFolderIsPicked() => Sta(() =>
     {
         var server = new Server();
@@ -1073,6 +1083,22 @@ public class ConnectWizardFormTests
         Assert.True(Btn(f, "btnNext").Enabled);
         Assert.False(Lbl(f, "lblDeleteNotice").Visible);
         Assert.Equal("Nothing to upload: the server already has these files.", Lbl(f, "lblPreview").Text);
+    });
+
+    [Fact]
+    public void Review_OnlyAnEmptyFolderGoes_SaysSo_AndTakesAClick() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server { Result = new(1, 0, 1) });
+        ToReview(f, "rdoSync", local.Root);
+        WaitPreview(f);
+
+        Assert.Equal("Delete 1 folder", Btn(f, "btnNext").Text);
+        Assert.True(Lbl(f, "lblDeleteNotice").Visible);
+        Assert.Equal("1 folder on the server will be deleted", Lbl(f, "lblDeleteNotice").Text);
+        Assert.True(Lbl(f, "lblSyncWarning").Visible);
+        Assert.False(Lbl(f, "lblPreview").Visible); // not "nothing to upload"
+        Assert.Null(f.AcceptButton); // a delete: Enter does not finish it
     });
 
     [Fact]
