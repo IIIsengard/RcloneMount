@@ -885,6 +885,7 @@ namespace RcloneMount.UI
                 MaxDeletePct = isBisync ? maxDeletePct : 0,
                 Resync = resync,
                 HardDelete = HardDeletePolicy.Applies(op) && chkHardDelete.Checked,
+                HardDeleteAsked = HardDeletePolicy.Args(appliedSides), // what the question above named
                 BwLimit = txtBwLimit.Text ?? "",
                 ExtraArgs = extraArgs,
             };

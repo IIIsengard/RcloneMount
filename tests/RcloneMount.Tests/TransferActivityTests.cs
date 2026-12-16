@@ -114,14 +114,15 @@ public class TransferActivityTests
         var queue = IdleQueue();
         var preview = Preview(queue);
 
-        var real = queue.RunForReal(preview.Id);
+        var asked = new[] { "--mega-hard-delete" };
+        var real = queue.RunForReal(preview.Id, asked);
 
         Assert.NotNull(real);
-        Assert.Equal(preview.Spec with { DryRun = false }, real!.Spec);
+        Assert.Equal(preview.Spec with { DryRun = false, HardDeleteAsked = asked }, real!.Spec);
         Assert.Equal(("photos", "job1"), (real.DisplayName, real.JobId));
         Assert.True(preview.RanForReal);
-        Assert.Null(queue.RunForReal(preview.Id)); // a second click starts nothing
-        Assert.Null(queue.RunForReal(real.Id));    // not a preview
+        Assert.Null(queue.RunForReal(preview.Id, Array.Empty<string>())); // a second click starts nothing
+        Assert.Null(queue.RunForReal(real.Id, Array.Empty<string>()));    // not a preview
     }
 
     [Fact]
@@ -133,8 +134,8 @@ public class TransferActivityTests
         var orphan = Preview(queue);
         queue.CancelJob("job1");
 
-        Assert.Null(queue.RunForReal(failed.Id));
-        Assert.Null(queue.RunForReal(orphan.Id));
+        Assert.Null(queue.RunForReal(failed.Id, Array.Empty<string>()));
+        Assert.Null(queue.RunForReal(orphan.Id, Array.Empty<string>()));
     }
 
     private static IEnumerable<T> All<T>(Control root) where T : Control =>
@@ -196,7 +197,7 @@ public class TransferActivityTests
         Named(row, "Run for real")!.PerformClick();
         Assert.Equal(1, asked);
 
-        queue.RunForReal(run.Id);
+        queue.RunForReal(run.Id, Array.Empty<string>());
         row.Bind(run);
         Assert.False(Named(row, "Run for real")!.Visible);
     });

@@ -781,14 +781,20 @@ namespace RcloneMount
         private void ApplyHardDelete(JobRun run, IReadOnlyList<RcloneRemote> read)
         {
             var spec = run.Spec;
-            if (!spec.HardDelete) return;
+            if (!spec.HardDelete)
+            {
+                run.Spec = spec with { HardDeleteArgs = Array.Empty<string>() };
+                return;
+            }
             var sides = HardDeletePolicy.Sides(spec.Operation, spec.SourceRemote, spec.DestRemote, read, spec.ExtraArgs,
                 UsesUncheckableConfig(spec.ExtraArgs));
-            var args = HardDeletePolicy.Args(sides);
+            // Only flags the user was warned about: the list may have changed since the question.
+            var args = HardDeletePolicy.Args(sides).Where(a => spec.HardDeleteAsked?.Contains(a) != false).ToList();
             run.Spec = spec with { HardDeleteArgs = args };
             // Per service, not per side: one part of a union can get a flag while another cannot.
             // A flag covers its type on the whole run, and a part of unknown type may be of that type.
-            var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown)
+            var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown
+                    || (s.Support == DeleteSupport.Option && !HardDeletePolicy.Args(new[] { s }).All(args.Contains)))
                 .Select(s => (Name: $"{s.Remote} ({s.Type ?? "type could not be determined"})",
                     MayDelete: s.Type is null && args.Count > 0))
                 .Distinct().ToList();

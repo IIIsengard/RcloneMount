@@ -1440,15 +1440,59 @@ public class UiTextTests
         Assert.Empty(NotApplied(log));
     });
 
+    // Even one that still holds flags from an earlier run.
     [Fact]
     public void PreRunCheck_LeavesARunWithoutTheChoiceAlone() => Sta(() =>
     {
         var (form, log) = RemoteShell(TypedDump("mg", "mega"));
 
-        var run = CheckedRun(form, HardSync("mg") with { HardDelete = false });
+        var run = CheckedRun(form, HardSync("mg") with { HardDelete = false, HardDeleteArgs = Stale });
 
         Assert.Empty(run.Spec.HardDeleteArgs);
         Assert.Empty(NotApplied(log));
+    });
+
+    // What "Run for real" asked is binding: the list read just before the run adds no flag nobody was warned about.
+    [Theory]
+    [InlineData("dropbox", false)] // asked nothing about permanent delete: no flag, even though mg is MEGA now
+    [InlineData("mega", true)]
+    public void RunForReal_GetsOnlyTheFlagsItWarnedAbout(string typeWhenAsked, bool flagged) => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "mega"));
+        var queue = IdleQueue();
+        Set(form, "jobQueue", queue);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "mg", Type = typeWhenAsked } });
+        var preview = queue.Enqueue(HardSync("mg") with { Operation = TransferOperation.Copy, DryRun = true }, "nightly", "job1");
+        preview.State = JobRunState.Completed;
+        preview.FinishedUtc = DateTime.UtcNow;
+        var asked = new List<string>();
+        Set(form, "confirmRunForReal", new Func<string, DialogResult>(m => { asked.Add(m); return DialogResult.Yes; }));
+
+        Call(form, "RunPreviewForReal", preview.Id);
+        var run = queue.Snapshot().Single(r => r.Id != preview.Id);
+        Call(form, "CheckRunRemotesAsync", run);
+
+        Assert.Equal(flagged, asked.Count == 1);
+        Assert.Equal(flagged ? new[] { "--mega-hard-delete" } : Array.Empty<string>(), run.Spec.HardDeleteArgs);
+        if (!flagged)
+            Assert.Equal("'nightly': permanent delete not applied to mg (mega); files on that service are deleted the normal way.",
+                Assert.Single(NotApplied(log)));
+    });
+
+    // Retry asks nothing: the run it repeats was asked, and its choice goes with it.
+    [Fact]
+    public void Retry_CarriesThePermanentDeleteChoice() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(TypedDump("mg", "mega"));
+        var queue = IdleQueue();
+        var failed = queue.Enqueue(HardSync("mg") with { HardDeleteAsked = new[] { "--mega-hard-delete" } }, "nightly", "job1");
+        failed.State = JobRunState.Failed;
+
+        var again = queue.Retry(failed.Id)!;
+        Call(form, "CheckRunRemotesAsync", again);
+
+        Assert.True(again.Spec.HardDelete);
+        Assert.Equal(new[] { "--mega-hard-delete" }, again.Spec.HardDeleteArgs);
     });
 
     [Fact]

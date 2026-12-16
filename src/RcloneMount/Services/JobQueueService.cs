@@ -163,7 +163,8 @@ namespace RcloneMount.Services
         }
 
         // Runs what a finished dry-run previewed, with the same settings. Once per preview.
-        public JobRun? RunForReal(string runId)
+        // `hardDeleteAsked`: the permanent delete flags the user was just warned about; the run gets no other.
+        public JobRun? RunForReal(string runId, IReadOnlyList<string> hardDeleteAsked)
         {
             JobRun? preview;
             lock (gate)
@@ -172,7 +173,7 @@ namespace RcloneMount.Services
                 if (preview is null || !preview.CanRunForReal) return null;
                 preview.RanForReal = true;
             }
-            return Enqueue(preview.Spec with { DryRun = false }, preview.DisplayName, preview.JobId);
+            return Enqueue(preview.Spec with { DryRun = false, HardDeleteAsked = hardDeleteAsked }, preview.DisplayName, preview.JobId);
         }
 
         // Pump loop. Called after every Enqueue and after every run's completion.

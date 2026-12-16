@@ -639,7 +639,12 @@ public class HardDeleteTests
         Assert.EndsWith("Continue?", asked);
         if (op != "Copy") Assert.Contains($"{op} will DELETE files", asked);
         else Assert.DoesNotContain("DELETE", asked);
-        if (answer == DialogResult.Yes) Assert.True(Assert.Single(window.Started).Spec.HardDelete);
+        if (answer == DialogResult.Yes)
+        {
+            var spec = Assert.Single(window.Started).Spec;
+            Assert.True(spec.HardDelete);
+            Assert.Equal(new[] { "--mega-hard-delete" }, spec.HardDeleteAsked); // what was asked binds the run
+        }
         else Assert.Empty(window.Started);
     });
 

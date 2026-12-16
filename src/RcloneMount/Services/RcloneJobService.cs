@@ -34,6 +34,9 @@ namespace RcloneMount.Services
         public bool HardDelete { get; init; }
         // The flags that delete for good on this run's services. Replaced before every run, never saved.
         public IReadOnlyList<string> HardDeleteArgs { get; init; } = Array.Empty<string>();
+        // The flags the user was warned about when starting this run by hand: HardDeleteArgs never gets another.
+        // Null for a scheduled run, which was asked about when its job was saved.
+        public IReadOnlyList<string>? HardDeleteAsked { get; init; }
         // Bandwidth cap in rclone's own format (e.g. "10M", "500K", or a schedule
         // like "08:00,512 12:00,10M 23:00,off"). Empty = uncapped.
         public string BwLimit { get; init; } = "";

@@ -516,11 +516,14 @@ namespace RcloneMount
             var s = run.Spec;
             var deletes = run.Activity.PlannedDeletes;
             var permanent = "";
+            IReadOnlyList<string> asked = Array.Empty<string>();
             if (s.HardDelete)
             {
-                // From the list as it is now: the run works its flags out again just before it starts.
+                // From the list as it is now. The run works its flags out again just before it starts, but only
+                // from those asked about here.
                 var (sides, applied) = TransferDialog.DeleteSides(s.Operation, s.SourceRemote, s.DestRemote, remotes, s.ExtraArgs);
                 permanent = TransferDialog.PermanentWarning(sides, applied, s.SourceSpec, s.DestSpec);
+                asked = HardDeletePolicy.Args(applied);
             }
             var warn = TransferDialog.RunWarning(s.Operation, s.Resync, s.SourceSpec, s.DestSpec, permanent)
                 ?? (deletes > 0 ? ("Destructive operation", "This run will DELETE files.\n\nContinue?") : ((string, string)?)null);
@@ -533,7 +536,7 @@ namespace RcloneMount
                 if ((confirmRunForReal?.Invoke(message) ?? ConfirmDialog.Show(this, title, message, "Run")) != DialogResult.Yes)
                     return;
             }
-            jobQueue!.RunForReal(runId);
+            jobQueue!.RunForReal(runId, asked);
         }
 
         private MountActivityRow BuildMountRow(TransferInfo t)
