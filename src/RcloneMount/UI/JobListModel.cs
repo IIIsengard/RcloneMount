@@ -89,9 +89,14 @@ namespace RcloneMount.UI
             + $" · {all.Count(s => s.Word == "Failed")} failed"
             + (all.Count(s => s.Group == JobGroup.Paused) is > 0 and var paused ? $" · {paused} paused" : "");
 
+        // As its runs read it: BuildSpecFromSaved.
+        public static bool PermanentDelete(TransferJob job) =>
+            job.HardDelete && Services.HardDeletePolicy.Applies(MainForm.ParseOp(job.Operation));
+
         // The row is painted, so screen readers get this.
         public static string Spoken(TransferJob job, JobState s) =>
-            $"{(string.IsNullOrWhiteSpace(job.Name) ? "(unnamed job)" : job.Name)}, {s.Word}, {s.Schedule}, {s.Result}";
+            $"{(string.IsNullOrWhiteSpace(job.Name) ? "(unnamed job)" : job.Name)}, {s.Word}"
+            + (PermanentDelete(job) ? ", permanent delete" : "") + $", {s.Schedule}, {s.Result}";
 
         public static JobAction? ActionForKey(Keys keyData, JobState state) => keyData switch
         {

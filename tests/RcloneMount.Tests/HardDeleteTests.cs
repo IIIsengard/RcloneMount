@@ -863,8 +863,33 @@ public class HardDeleteTests
     [InlineData("Check", true, false)]
     public void JobRow_SaysPermanentDelete(string op, bool hard, bool shown)
     {
-        var route = JobRow.Route(new TransferJob { Operation = op, SourcePath = @"C:\a", DestRemote = "mg", DestPath = "d", HardDelete = hard });
+        var job = new TransferJob { Name = "nightly", Operation = op, SourcePath = @"C:\a", DestRemote = "mg", DestPath = "d", HardDelete = hard };
 
-        Assert.Equal(shown, route.EndsWith("  · permanent delete", StringComparison.Ordinal));
+        Assert.Equal(shown, JobListModel.PermanentDelete(job));
+        // The card is painted: a screen reader hears only this.
+        Assert.Equal(shown, JobListModel.Spoken(job, JobListModel.Describe(job, null, null, DateTimeOffset.Now)).Contains(", permanent delete,"));
     }
+
+    // A long path is cut short, never the mark.
+    [Fact]
+    public void JobRow_ALongPath_NeverHidesPermanentDelete() => Sta(() =>
+    {
+        Bitmap Card(bool hard)
+        {
+            var job = new TransferJob { Name = "nightly", Operation = "Sync", SourcePath = @"C:\a", DestRemote = "mg",
+                DestPath = new string('n', 200), HardDelete = hard };
+            using var row = new JobRow { Width = 700 };
+            row.Bind(job, JobListModel.Describe(job, null, null, DateTimeOffset.Now));
+            row.PerformLayout();
+            var bitmap = new Bitmap(row.Width, row.Height);
+            row.DrawToBitmap(bitmap, new Rectangle(Point.Empty, row.Size));
+            return bitmap;
+        }
+        using var with = Card(true);
+        using var without = Card(false);
+
+        var differs = Enumerable.Range(0, with.Width).Any(x => Enumerable.Range(0, with.Height)
+            .Any(y => with.GetPixel(x, y) != without.GetPixel(x, y)));
+        Assert.True(differs);
+    });
 }

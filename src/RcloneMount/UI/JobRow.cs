@@ -2,7 +2,6 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 using RcloneMount.Models;
-using RcloneMount.Services;
 
 namespace RcloneMount.UI
 {
@@ -60,7 +59,7 @@ namespace RcloneMount.UI
         public void Bind(TransferJob job, JobState state)
         {
             var same = State == state && Job.Name == job.Name && Job.Operation == job.Operation && Job.DryRun == job.DryRun
-                && Route(Job) == Route(job);
+                && Job.HardDelete == job.HardDelete && Route(Job) == Route(job);
             Job = job;
             State = state;
             if (same) return;
@@ -81,9 +80,9 @@ namespace RcloneMount.UI
 
         internal static string Route(TransferJob job) =>
             $"{QueueRow.Place(job.SourceRemote, job.SourcePath)}  →  {QueueRow.Place(job.DestRemote, job.DestPath)}"
-            + (job.DryRun ? "  · dry-run" : "")
-            // As its runs read it: BuildSpecFromSaved.
-            + (job.HardDelete && HardDeletePolicy.Applies(MainForm.ParseOp(job.Operation)) ? "  · permanent delete" : "");
+            + (job.DryRun ? "  · dry-run" : "");
+
+        private const string PermanentMark = "  · permanent delete";
 
         private void Raise(JobAction action)
         {
@@ -249,8 +248,17 @@ namespace RcloneMount.UI
             TextRenderer.DrawText(g, chipText, smallFont, chip, Theme.TextSecondary,
                 tight | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             var routeX = chip.Right + 8;
-            TextRenderer.DrawText(g, Route(Job), smallFont, new Rectangle(routeX, line, Math.Max(0, right - routeX), m.Small),
-                Theme.TextSecondary, oneLine);
+            var routeRoom = Math.Max(0, right - routeX);
+            var route = Route(Job);
+            // A long path is cut short, never the mark: it says deleted files cannot be got back.
+            int Measure(string text, TextFormatFlags flags) => // without the ellipsis flag, which measures next to nothing
+                TextRenderer.MeasureText(g, text, smallFont, Size.Empty, flags & ~TextFormatFlags.EndEllipsis).Width;
+            var markWidth = JobListModel.PermanentDelete(Job) ? Math.Min(routeRoom, Measure(PermanentMark, tight)) : 0;
+            var routeWidth = Math.Min(routeRoom - markWidth, Measure(route, oneLine));
+            TextRenderer.DrawText(g, route, smallFont, new Rectangle(routeX, line, routeWidth, m.Small), Theme.TextSecondary, oneLine);
+            if (markWidth > 0)
+                TextRenderer.DrawText(g, PermanentMark, smallFont, new Rectangle(routeX + routeWidth, line, markWidth, m.Small),
+                    Theme.TextSecondary, tight);
 
             // Under the buttons, so the reason of a failure has the whole width.
             var y = Edge - 2 + m.Head + 2;
