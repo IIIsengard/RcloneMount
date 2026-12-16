@@ -214,6 +214,9 @@ namespace RcloneMount.Services
             if (string.IsNullOrEmpty(remote)) return local;
             var parts = remote.Split(',');
             var name = parts[0];
+            // An inline hard_delete or use_trash beats the permanent delete flag: the box cannot decide this part.
+            if (parts.Skip(1).Any(p => p.Split('=', ':')[0].Trim().Replace('-', '_') is "hard_delete" or "use_trash"))
+                return unknown;
             if (name.StartsWith(':'))
             {
                 var backend = name[1..].Split(':')[0];

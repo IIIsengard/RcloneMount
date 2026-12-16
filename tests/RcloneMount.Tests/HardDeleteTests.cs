@@ -173,6 +173,13 @@ public class HardDeleteTests
     [InlineData("mg,type=dropbox")]
     [InlineData("mg,description=\"x\"")]
     [InlineData("redirect")]
+    // An inline setting beats the flag, so the box cannot decide how that part deletes.
+    [InlineData("mg,hard_delete=false")]
+    [InlineData("mg,hard_delete")]
+    [InlineData("mg,hard-delete=false")]
+    [InlineData(":mega,hard_delete=false")]
+    [InlineData("mg,use_trash=true")]
+    [InlineData("soft")]
     public void Undeterminable_IsUnknown(string dest)
     {
         var sides = SyncTo(dest,
@@ -186,7 +193,8 @@ public class HardDeleteTests
             Remote("no-dir-target", "combine", "upstreams", "a="),
             Remote("to-gone", "alias", "remote", "gone:"),
             Remote("untyped", ""),
-            Remote("redirect", "alias", "remote", "al,remote=db::"));
+            Remote("redirect", "alias", "remote", "al,remote=db::"),
+            Remote("soft", "alias", "remote", "mg,hard_delete=false:x"));
 
         Assert.Equal(new DeleteSide(false, dest, null, DeleteSupport.Unknown), Assert.Single(sides));
         Assert.Empty(HardDeletePolicy.Args(sides));
