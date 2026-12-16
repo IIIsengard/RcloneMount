@@ -125,7 +125,7 @@ namespace RcloneMount
 
             foreach (var m in candidates)
             {
-                if (!remotes.Any(r => r.Name == m.RemoteName)) continue;
+                if (!MountRemoteExists(m)) continue;
                 if (RcloneMountService.IsDriveMountedExternally(m.DriveLetter)) continue;
 
                 var isMounted = mountService.IsMounted(m);
@@ -155,7 +155,11 @@ namespace RcloneMount
                     // beyond the DetachHitThreshold it's already waited, so kill and
                     // start fresh.
                     activityLog.Info($"Auto-recover ({reason}): unmounting stale {m.RemoteName} → {m.DriveLetter}.");
-                    try { await mountService.UnmountAsync(m); }
+                    try
+                    {
+                        if (await mountService.UnmountAsync(m))
+                            activityLog.Warn($"Auto-recover: rclone for {m.DriveLetter} could not be stopped; the remount may take another letter.");
+                    }
                     catch (Exception ex) { activityLog.Warn($"Auto-recover unmount of {m.DriveLetter} failed: {ex.Message}"); }
                     detachedMountIds.Remove(m.Id);
                 }
@@ -170,7 +174,7 @@ namespace RcloneMount
             if (scheduled > 0)
             {
                 RefreshMountList();
-                SetStatus($"Auto-recover ({reason}): scheduling remount for {scheduled} mount(s)...");
+                SetStatus($"Auto-recover ({reason}): reconnecting {scheduled} drive(s)...");
                 activityLog.Info($"Auto-recover ({reason}): scheduled {scheduled} mount(s) for retry.");
             }
         }

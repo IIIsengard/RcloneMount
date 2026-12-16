@@ -67,7 +67,7 @@ namespace RcloneMount
                     {
                         await PrerequisiteInstaller.LaunchWinFspInstallerAsync(asset.Url, progress);
                         MessageBox.Show(
-                            "The WinFsp installer has been launched. Finish it, then click \"Check for update\" on the Prerequisites tab.",
+                            "The WinFsp installer has been launched. Finish it, then click \"Check for update\" on the Settings page.",
                             "Finish WinFsp install", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
@@ -98,8 +98,8 @@ namespace RcloneMount
             // Both updates unmount everything; an unattended update must not cut off uploads.
             if (!await UploadsGuardAsync(mounts, "Auto-update", interactive: false))
             {
-                SetStatus("Auto-update skipped: mount uploads are still pending.");
-                activityLog.Info("Auto-update skipped: mount uploads are still pending.");
+                SetStatus("Auto-update skipped: drive uploads are still pending.");
+                activityLog.Info("Auto-update skipped: drive uploads are still pending.");
                 return;
             }
 
@@ -108,7 +108,7 @@ namespace RcloneMount
             {
                 if (mountService is not null)
                 {
-                    SetStatus("Auto-update: unmounting all before applying updates...");
+                    SetStatus("Auto-update: disconnecting all drives before applying updates...");
                     await mountService.UnmountAllAsync();
                 }
 
@@ -244,7 +244,7 @@ namespace RcloneMount
             }
             else
             {
-                lblAppLatest.Text = $"Latest: v{AppVersion} — up to date";
+                lblAppLatest.Text = $"Latest: v{AppVersion.Split(' ')[0]} — up to date";
                 lblAppLatest.ForeColor = Theme.TextPrimary;
                 if (btnInstallAppUpdate is not null) btnInstallAppUpdate.Enabled = false;
             }
@@ -259,7 +259,7 @@ namespace RcloneMount
             if (appUpdateManager is null || pendingAppUpdate is null) return;
             var choice = MessageBox.Show(
                 $"Download RcloneMount v{pendingAppUpdate.TargetFullRelease.Version} and restart?\n\n" +
-                "Any active mounts will be unmounted first.",
+                "Connected drives will be disconnected first.",
                 "Install RcloneMount update", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (choice != DialogResult.Yes) return;
 
@@ -271,7 +271,7 @@ namespace RcloneMount
                 // Ask once, after the download: unmounting here keeps the close path from asking again.
                 if (!await UploadsGuardAsync(mounts, "Update", interactive: true))
                 {
-                    SetStatus("RcloneMount update postponed: mount uploads are still pending.");
+                    SetStatus("RcloneMount update postponed: drive uploads are still pending.");
                     btnInstallAppUpdate.Enabled = true;
                     return;
                 }
@@ -347,7 +347,7 @@ namespace RcloneMount
 
             var choice = MessageBox.Show(
                 $"Download the latest rclone Windows zip and replace {rcloneInfo.ExecutablePath}?\n\n" +
-                "Any active mounts will be unmounted first.",
+                "Connected drives will be disconnected first.",
                 "Install rclone update", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (choice != DialogResult.Yes) return;
             if (!await UploadsGuardAsync(mounts, "Update", interactive: true)) return;
@@ -357,7 +357,7 @@ namespace RcloneMount
                 btnInstallRclone.Enabled = false;
                 if (mountService is not null)
                 {
-                    SetStatus("Unmounting all before update...");
+                    SetStatus("Disconnecting all drives before update...");
                     await mountService.UnmountAllAsync();
                     mountService.Dispose();
                     mountService = null;

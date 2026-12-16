@@ -18,6 +18,8 @@ namespace RcloneMount.Services
         public bool FirstRunSetupDone { get; set; }
         public string ThemePreference { get; set; } = "Auto"; // Auto | Light | Dark
         public bool NotificationsEnabled { get; set; } = true;
+        // When "Later" was last clicked on the Google key notice.
+        public DateTime? GoogleKeyNoticeLaterUtc { get; set; }
         // When set, settings backups go here instead of %AppData%\RcloneMount\backups.
         public string? BackupsFolderOverride { get; set; }
         public List<Mount> Mounts { get; set; } = new();
@@ -74,11 +76,13 @@ namespace RcloneMount.Services
         // the default when RCLONE_CONFIG or --config is in play).
         private static string? knownRcloneExePath;
         private static string? cachedRcloneConfigPath;
+        private static bool configPathLookupFailed;
         public static void SetRcloneExePath(string? path)
         {
             if (string.Equals(path ?? "", knownRcloneExePath ?? "", StringComparison.OrdinalIgnoreCase)) return;
             knownRcloneExePath = path;
             cachedRcloneConfigPath = null; // path changed → drop cached resolution
+            configPathLookupFailed = false;
         }
 
         // The UI thread can end up waiting this long. Not shorter: giving up means using the
@@ -88,13 +92,14 @@ namespace RcloneMount.Services
         // Asks rclone where its config file actually is. Falls back to the default
         // %AppData%\rclone\rclone.conf location when rclone.exe hasn't been located or
         // the invocation fails. Cached because "rclone config file" spawns a process.
-        public static string ResolveRcloneConfigPath()
+        // askAgain: false for redraws, which must not start rclone again once it has failed to answer.
+        public static string ResolveRcloneConfigPath(bool askAgain = true)
         {
             if (!string.IsNullOrWhiteSpace(cachedRcloneConfigPath))
                 return cachedRcloneConfigPath!;
 
             var exe = knownRcloneExePath;
-            if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
+            if ((askAgain || !configPathLookupFailed) && !string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
             {
                 try
                 {
@@ -131,6 +136,7 @@ namespace RcloneMount.Services
                     }
                 }
                 catch { }
+                configPathLookupFailed = true; // an answer returned above, and is cached
             }
             return DefaultRcloneConfigPath;
         }

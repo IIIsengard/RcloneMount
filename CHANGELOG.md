@@ -9,6 +9,71 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Connect wizard.** "Add account" now takes you through a server over SSH step by step: sign in,
+  pick the server folder, choose a drive, a one-time copy or a sync, then check and finish. The
+  sign-in is tested before you can go on, and a wrong key file is named for what it is (the public
+  half, a PuTTY key, not a key). The server's host key is remembered from the first connection
+  (rclone 1.75 or later; with an older rclone the wizard says it is not).
+  Before a copy or sync runs, you see how many files it will upload and delete. Cancel removes an
+  account the wizard made. FTP and cloud services still use the full form.
+- **Permanent delete, per job.** A Copy, Sync or Move job can delete for good instead of moving
+  files to the service's recycle bin (MEGA, Google Drive, OneDrive, Backblaze B2 and a few more).
+  It is off unless you tick it. The job window says which accounts it applies to and which already
+  delete for good or cannot. Before a real run, and when you save it with a schedule, you are asked
+  first, and Enter answers No. A run started by hand only deletes for good where the question said
+  it would. Such jobs say "permanent delete" on the Jobs page, also to screen readers.
+
+### Changed
+- **Enter cancels a delete.** In the questions for Remove drive, Remove account, Delete job and
+  Run for real, Enter and the first focus are now on Cancel, so a stray Enter removes nothing.
+- **Accounts page.** Each account says its state in words in the list. Its page shows its drives
+  as tiles, the jobs that use it (click one to edit it there), and its settings on request
+  (passwords stay hidden).
+- **Add a drive from a side panel.** Pick the folder with Browse, a free drive letter, what to keep
+  on this PC (No, Only changes, Files you open) and whether it connects when Windows starts. The
+  rclone cache settings are under Advanced.
+- **Jobs page.** Each saved job is a card that says what it does, when it runs next, and how the
+  last run ended (a failure in red, with the reason). Cards are grouped as Needs attention,
+  Running now, Scheduled and Manual. Each has Run (Stop while it runs), Edit and a ⋯ menu with
+  Duplicate, Show last output and Remove. Keys work as on the Drives page.
+- **Schedules are chosen, not typed.** The job window has a Runs drop-down (Manual only, Every N
+  hours, Every day, Weekdays, Chosen days), a time, and one sentence saying when the next run is.
+  Jobs get Pause schedule and Resume schedule in the ⋯ menu; a paused job sits under Paused and
+  never runs by itself, and resuming does not run for the time spent paused. A new job whose time
+  today has already passed no longer runs the moment it is saved. Saved schedules are unchanged.
+- **Transfers page.** Failed jobs come first with Retry and Details, then what is moving now, then
+  finished files as a table. All, Running, Failed and Finished filter it.
+- **One word for each thing.** The saved cloud login is an "account" and the drive letter is a
+  "drive", on screen and in notifications. Mount and Unmount are now Connect and Disconnect, also
+  in the tray menu. The command-line options (`--mount`, `--unmount`) are unchanged.
+- **Tidier screens.** The dialogs look like the Add drive panel, Log, Settings and About have titles,
+  labels are in sentence case, and only the "New" button on a page is filled. A new sign-in account
+  asks for a name only until Show advanced options is ticked. The app icon is blue.
+- The tray menu names a drive's state as the Drives page does ("Couldn't connect", not "Off"), the
+  Log page colours errors and warnings, a failed job says "Failed" once, and the Transfers page
+  shows more of the queue before it scrolls.
+- The side bar shows counts and the download and upload speed. Switches in Settings say On or Off.
+  The tray menu follows dark mode, and the tray icon gets a dot while a drive needs attention.
+
+### Fixed
+- **Test connection** shows the line where rclone says what went wrong, without its time stamp,
+  not the first notice it printed.
+- **Add drive** on an account's page no longer offers a drive letter that another, disconnected drive uses.
+- A file a drive is uploading is no longer shown as being read, with an offer to copy it to this PC.
+- Account settings no longer show cookies, passphrases, access grants, connection strings or
+  headers, and signed-URL signatures are redacted from logs and the bug-report bundle.
+- The Settings page is no longer cut off at 150 % display scaling.
+- When a transfer finishes, keyboard focus moves to that transfer's next button instead of
+  staying on the hidden Cancel, and the Jobs list no longer loses the focused row.
+- Rebuilding the account and job lists no longer leaks the old rows.
+- At large Windows text sizes, rows and buttons on the Jobs page are no longer cut off.
+- **Job window layout.** Every field starts in one column, the Bandwidth limit box lines up with a hint beside it, Filters sits under the paths it applies to, and nothing is cut off at large text sizes.
+
+## [1.1.0] - 2026-12-11
+
 ### Security
 - **rclone's remote-control port now requires a password.** Every mount and
   transfer job started rclone with `--rc-no-auth`, so any program on the PC,
@@ -32,6 +97,32 @@ changes (e.g. `settings.json` shape changes that need a migration).
   another account could create it first and answer your scripts.
 
 ### Fixed
+- With no services, the Mounts tab now says what to do, naming the + (Add service) button.
+  The message was invisible and named a button that does not exist.
+- On a drive row, pending uploads and the transfer speed no longer draw over the free-space
+  text, and the row grows with the text size under Windows scaling.
+- Small grey, blue, green and amber text, and white text on blue and amber buttons, is easier
+  to read in light and dark (contrast at least 4.5:1). The error line of a selected transfer
+  history row is readable.
+- The top tabs, the buttons under the services list and the list itself work from the
+  keyboard: Tab reaches them, arrows, Home and End move through the services, Enter or Space
+  selects, and screen readers hear each service's name, type and state.
+- A drive whose auto-mount failed shows **Failed** instead of the same **Auto** label as a
+  drive that is only waiting.
+- **Mounts are no longer changed or deleted when their remote is missing.** At startup the app
+  pointed such a mount at a similarly named remote, which could mount the wrong storage, or
+  removed it, for example when the wrong `rclone.conf` was loaded. The mount now stays as it is,
+  its row and tray entry say its remote is not in the rclone configuration, and nothing starts it
+  until you pick a remote or the remote is back. You are told once each time a remote disappears.
+  A pending automatic remount of such a mount ends: click Mount once the remote is right again.
+- Mounts of remotes defined only by `RCLONE_CONFIG_<NAME>_TYPE` environment variables, or by the
+  file in the mount's own `--config` flag, can be started, and editing them keeps the remote.
+- Renaming or deleting a remote leaves mounts that use their own `--config` file unchanged.
+- Deleting a remote no longer holds up transfer checks while its drives unmount.
+- The search box in the services list stays applied when the list is rebuilt.
+- Mounting without `rclone.exe` says that it was not found, instead of doing nothing.
+- The window no longer waits again on every repaint when rclone does not say where its config
+  file is.
 - A restore is refused when rclone does not say where its config file is,
   instead of writing `rclone.conf` to the default folder.
 - Renaming a remote leaves jobs that use their own `--config` file unchanged.
@@ -287,6 +378,26 @@ changes (e.g. `settings.json` shape changes that need a migration).
   "rclone hung on the SFTP handshake" without re-running with a debugger.
 
 ### Changed
+- **One list of drives, and a side bar instead of tabs.** The first page is now Drives: every
+  drive letter in one list, grouped as Needs attention, Connected and Not connected, each with
+  its status in words, the reason, and the button that fixes it (Open, Connect, Try again,
+  Reconnect now, Edit drive). A side bar on the left replaces the tabs: Drives, Transfers,
+  Jobs, Accounts, then Log, Settings and About. The Drives item shows how many drives need
+  attention from any page. Accounts (the old services list) moved to its own page. The window
+  is wider by the side bar's 168 px.
+- **Keyboard and screen-reader access to the drives.** Arrows, Home and End move between
+  rows, Enter does the row's button, Space connects or disconnects, Delete removes (after a
+  confirmation), and the Menu key or Shift+F10 opens the menu. Ctrl+1 to Ctrl+6 open the pages,
+  Ctrl+N adds a drive and Ctrl+F filters. Each row has an accessible name that reads the
+  letter, account, status and reason.
+- **The Drives page guides a first start** (add an account, add a drive, install or locate
+  rclone, or try again when the account list could not be read) and one action at a time runs
+  per drive, so a double-click cannot ask twice. The Google key notice is one line.
+  A click on a busy drive says so in the log. Connecting stops waiting as soon as rclone exits, and
+  Reconnect does not start a second rclone when the first could not be stopped.
+- **A new violet transfer-cloud app icon**, drawn in its own small frame at 16 to 24 px.
+- Trial renders of the new window from made-up data (light and dark) are in
+  `docs/design/redesign/trial/`.
 - **Smarter folder caching on mounts.** Mounts of remotes that report
   their own changes (Google Drive, OneDrive, Dropbox, Box, pCloud, and
   crypt/alias remotes on top of them) now keep folder listings for 1000 h

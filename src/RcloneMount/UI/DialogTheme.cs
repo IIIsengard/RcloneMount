@@ -16,6 +16,13 @@ namespace RcloneMount.UI
             NativeTheme.ApplyTitleBarTheme(form);
         }
 
+        // The Add drive panel's look, for the form dialogs: the same theme on the raised surface.
+        public static void ApplyPanel(Form form)
+        {
+            Apply(form);
+            form.BackColor = Theme.SurfaceRaised;
+        }
+
         public static void ApplyRecursive(Control parent)
         {
             foreach (Control c in parent.Controls)
@@ -40,6 +47,13 @@ namespace RcloneMount.UI
                         tb.ForeColor = Theme.TextPrimary;
                         if (Theme.IsDark)
                             TextBoxDarkChrome.Attach(tb);
+                        if (tb.Multiline) NativeTheme.ApplyDarkChromeIfDark(tb); // its scrollbar
+                        break;
+                    case NumericUpDown nud:
+                        nud.BorderStyle = BorderStyle.FixedSingle;
+                        nud.BackColor = Theme.SurfaceRaised;
+                        nud.ForeColor = Theme.TextPrimary;
+                        NativeTheme.ApplyDarkChromeIfDark(nud);
                         break;
                     case ComboBox cb:
                         StyleComboBox(cb);
@@ -93,7 +107,7 @@ namespace RcloneMount.UI
         {
             if (sender is not ComboBox cb) return;
             var selected = (e.State & DrawItemState.Selected) != 0;
-            var bg = selected ? Theme.Accent : Theme.SurfaceRaised;
+            var bg = selected ? Theme.AccentFill : Theme.SurfaceRaised;
             var fg = selected ? Theme.TextOnAccent : Theme.TextPrimary;
             using (var b = new SolidBrush(bg))
                 e.Graphics.FillRectangle(b, e.Bounds);

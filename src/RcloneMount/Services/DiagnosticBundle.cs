@@ -152,6 +152,11 @@ namespace RcloneMount.Services
             @"(Authorization\s*:\s*(?:Bearer|Basic|Token|Digest)\s+)[^\s""']+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // The signature of a signed URL (Azure SAS "sig=", S3 "X-Amz-Signature="), up to the next parameter.
+        private static readonly Regex UrlSignatureRegex = new(
+            @"(\b(?:sig|signature)=)[^&\s""']+",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         public static string RedactSensitiveFlags(string extraFlags)
         {
             if (string.IsNullOrWhiteSpace(extraFlags)) return extraFlags;
@@ -159,7 +164,7 @@ namespace RcloneMount.Services
                 $"{m.Groups[1].Value}{m.Groups[2].Value}[REDACTED]");
             var afterHeaders = AuthHeaderRegex.Replace(afterFlags, m =>
                 $"{m.Groups[1].Value}[REDACTED]");
-            return afterHeaders;
+            return UrlSignatureRegex.Replace(afterHeaders, "$1[REDACTED]");
         }
 
         // key=value secrets as rclone config commands spell them (pass=…, token={…}, sftp-key-file=…).
@@ -167,9 +172,23 @@ namespace RcloneMount.Services
             @"\b([A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*\s*=\s*)\S+",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        // The same names as JSON members, as rclone's own error text prints a token: "access_token":"…".
+        private static readonly Regex SecretJsonRegex = new(
+            @"(""[A-Za-z0-9_-]*(?:password|passwd|pass|secret|token|key|credential)[A-Za-z0-9_-]*""\s*:\s*"")(?:\\.|[^""\\])+",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // The password in https://user:pass@host.
+        private static readonly Regex UrlPasswordRegex = new(
+            @"(\b[a-z][a-z0-9+.-]*://[^/\s:@""]+:)[^/\s""]+(?=@)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         // Logs written before v1.1 could hold failed-command args with secrets in them.
-        internal static string RedactLogLine(string line) =>
-            SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]");
+        // Also what the app shows of rclone's own words.
+        internal static string RedactLogLine(string line)
+        {
+            line = SecretJsonRegex.Replace(line, "$1[REDACTED]");
+            line = UrlPasswordRegex.Replace(line, "$1[REDACTED]");
+            return SecretKeyValueRegex.Replace(RedactSensitiveFlags(line), m => $"{m.Groups[1].Value}[REDACTED]");
+        }
 
         private static async Task CopyRedactedLogIfExistsAsync(ZipArchive zip, string sourcePath, string entryName)
         {

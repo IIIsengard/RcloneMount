@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
 namespace RcloneMount.Models
@@ -19,6 +20,15 @@ namespace RcloneMount.Models
         public bool AutoMount { get; set; }
         // The user unmounted it: nothing automatic mounts it again this session, until they ask to mount it.
         [JsonIgnore] public bool UnmountedByUser { get; set; }
+        // The last start failed, or rclone exited by itself: an idle auto-mount shows "Failed" until it is
+        // started again or the user unmounts or edits it.
+        [JsonIgnore] public bool MountFailed { get; set; }
+        // Why it failed, as it was said: DriveListModel redacts and shortens it before it is shown.
+        [JsonIgnore] public string? FailureReason { get; set; }
+        // The automatic reconnect now waiting or running; 0 when there is none.
+        [JsonIgnore] public int RetryAttempt { get; set; }
+        // What rclone last printed before it exited by itself.
+        [JsonIgnore] public IReadOnlyList<string>? RcloneOutput { get; set; }
 
         // A copy to save with another letter, leaving the live object alone.
         public Mount WithDriveLetter(string letter)

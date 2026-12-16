@@ -17,5 +17,12 @@ namespace RcloneMount.UI
             p.CloseFigure();
             return p;
         }
+
+        // Where the keyboard is, on painted and borderless controls.
+        internal static void FocusRing(Graphics g, Rectangle bounds)
+        {
+            using var pen = new Pen(Theme.Accent, 2);
+            g.DrawRectangle(pen, bounds.X + 1, bounds.Y + 1, bounds.Width - 2, bounds.Height - 2);
+        }
     }
 }

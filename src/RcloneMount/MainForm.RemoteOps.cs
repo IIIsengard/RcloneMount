@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using RcloneMount.Models;
@@ -11,9 +13,8 @@ using RcloneMount.UI;
 namespace RcloneMount
 {
     // Remote lifecycle: Add / Edit / Delete / OAuth, plus the RefreshRemotesAsync
-    // hook that reloads rclone.conf into the rail. Also carries the startup
-    // book-keeping (auto-mount, mount-remote-name repair) that runs after remotes
-    // become available.
+    // hook that reloads rclone.conf into the rail. Also carries the startup auto-mount
+    // and the check for mounts and jobs whose remote is not there.
     public partial class MainForm
     {
         private async Task AutoMountOnStartupAsync()
@@ -27,7 +28,7 @@ namespace RcloneMount
             foreach (var m in mounts.Where(m => m.AutoMount).ToList())
             {
                 if (m.UnmountedByUser) continue; // this also runs again after an rclone update
-                if (!remotes.Any(r => r.Name == m.RemoteName)) continue;
+                if (!MountRemoteExists(m)) continue;
                 if (mountService.IsMounted(m)) continue;
                 // A hit here means the configured letter is already up under someone
                 // else — leave it alone (row will show "External"); don't fall back.
@@ -37,6 +38,9 @@ namespace RcloneMount
                 if (!ResolveDriveLetterForMount(m, out var chosen, out var wasFallback))
                 {
                     failed.Add($"{m.RemoteName} → {requestedLetter} (no free drive letter)");
+                    m.MountFailed = true;
+                    m.FailureReason = "no free drive letter";
+                    RefreshMountList();
                     continue;
                 }
 
@@ -47,7 +51,7 @@ namespace RcloneMount
                     {
                         activityLog.Info($"Auto-mount: {requestedLetter} was taken — using {chosen} for {m.RemoteName}.");
                     }
-                    SetStatus($"Auto-mounting {m.RemoteName} at {m.DriveLetter}...");
+                    SetStatus($"Connecting {m.RemoteName} at {m.DriveLetter}...");
                     await StartRcloneAsync(m);
                     RefreshMountList();
                     var ready = await WaitForDriveReadyAsync(m.DriveLetter, TimeSpan.FromSeconds(15));
@@ -64,8 +68,9 @@ namespace RcloneMount
                 }
                 catch (Exception ex)
                 {
-                    SetStatusError($"Auto-mount of {m.RemoteName} on {m.DriveLetter} failed.", ex);
+                    SetStatusError($"Could not connect {m.RemoteName} on {m.DriveLetter}.", ex);
                     failed.Add($"{m.RemoteName} → {m.DriveLetter}");
+                    RefreshMountList();
                 }
             }
 
@@ -73,10 +78,10 @@ namespace RcloneMount
 
             if (failed.Count == 0)
             {
-                Notify("Mounts ready",
+                Notify("Drives ready",
                     ok.Count == 1
                         ? $"{ok[0]} is ready."
-                        : $"{ok.Count} mounts ready: {string.Join(", ", ok)}",
+                        : $"{ok.Count} drives ready: {string.Join(", ", ok)}",
                     ToolTipIcon.Info);
             }
             else
@@ -84,67 +89,68 @@ namespace RcloneMount
                 var lines = new List<string>();
                 if (ok.Count > 0) lines.Add($"Ready: {string.Join(", ", ok)}");
                 lines.Add($"Failed: {string.Join(", ", failed)}");
-                Notify("Auto-mount finished with errors",
+                Notify("Some drives did not connect",
                     string.Join(Environment.NewLine, lines),
                     ToolTipIcon.Warning, 5000);
             }
         }
 
-        private async Task RepairMountRemoteNamesAsync()
+        // Whether rclone can find the mount's remote: in the last list read, in environment variables, or in
+        // the other file the mount's own --config names (the list says nothing about that one).
+        private bool MountRemoteExists(Mount m, bool askAgain = true) =>
+            !string.IsNullOrEmpty(m.RemoteName)
+            && (!RcloneRemote.IsMissing(m.RemoteName, remotes) || UsesOtherConfig(MountFlags(m), askAgain));
+
+        private static IEnumerable<string> MountFlags(Mount m) => RcloneMountService.SplitFlags(m.ExtraFlags ?? "");
+
+        // What rows and the tray show. Never from an empty list: that points at the config file, not at the mount.
+        private bool MountRemoteLost(Mount m) => remotes.Count > 0 && !MountRemoteExists(m, askAgain: false);
+
+        // Why the mount cannot be started now; null when it can.
+        private string? MountStartError(Mount m) =>
+            mountService is null
+                ? "rclone.exe was not found, so no drive can connect. Install rclone or locate it on the Settings tab."
+            : MountRemoteExists(m) ? null
+            : remotes.Count == 0
+                ? $"Account \"{m.RemoteName}\" cannot be checked: the rclone account list is empty or could not be read. "
+                    + "Check the rclone config file, then click Refresh."
+                : $"Account \"{m.RemoteName}\" is not in rclone's configuration. Edit this drive and pick an account.";
+
+        // Remote names of the mounts already reported as blocked, so each disappearance is told once.
+        private HashSet<string>? reportedLostRemotes;
+
+        // A mount whose remote is gone is kept as it is, and is blocked only while the list lacks the remote.
+        private void ReportMountsWithLostRemotes()
         {
-            var known = remotes.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
-            var repaired = 0;
-            foreach (var mount in mounts)
-            {
-                if (known.Contains(mount.RemoteName))
-                    continue;
-
-                var candidates = remotes
-                    .Where(r => r.Name.StartsWith(mount.RemoteName + " ", StringComparison.Ordinal)
-                             || r.Name.Equals(mount.RemoteName, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-
-                if (candidates.Count == 1)
-                {
-                    mount.RemoteName = candidates[0].Name;
-                    repaired++;
-                }
-            }
-
-            // Drop any mount that still points at a remote we can't match — the
-            // remote was removed from rclone.conf and left this behind. Without
-            // this the mount lingers in settings.json and the status-bar count
-            // reads "of N" where N > the visible mount rows.
-            var orphans = OrphanedMounts(mounts, remotes);
-            foreach (var m in orphans)
-            {
-                CancelRetry(m.Id);
-                mounts.Remove(m);
-                activityLog.Info($"Pruned orphaned mount {m.DriveLetter} → {m.RemoteName} (remote no longer exists).");
-            }
-
-            if (repaired > 0 || orphans.Count > 0)
-            {
-                await SaveSettingsAsync();
-                RefreshMountList();
-                var parts = new List<string>();
-                if (repaired > 0) parts.Add($"repaired {repaired} mount(s) with mismatched remote names");
-                if (orphans.Count > 0) parts.Add($"removed {orphans.Count} orphaned mount(s)");
-                SetStatus(string.Join("; ", parts) + ".");
-            }
-        }
-
-        // None when the list is empty: `config dump` on a missing config (portable exe picked by
-        // Locate, RCLONE_CONFIG gone) exits 0 with {}, and that must not delete every mount.
-        internal static List<Mount> OrphanedMounts(IEnumerable<Mount> mounts, IReadOnlyCollection<RcloneRemote> remotes)
-        {
-            if (remotes.Count == 0) return new List<Mount>();
-            var known = remotes.Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
-            return mounts.Where(m => !known.Contains(m.RemoteName) && RcloneRemote.FromEnvironment(m.RemoteName) is null).ToList();
+            if (remotes.Count == 0) return; // proves nothing, and must not make the next list report again
+            var lost = mounts.Where(MountRemoteLost).ToList();
+            foreach (var m in lost) CancelRetry(m.Id); // a sleeping remount would take whatever gets the name next
+            var news = lost.Where(m => reportedLostRemotes?.Contains(m.RemoteName) != true)
+                .Select(m => $"{m.DriveLetter} (\"{m.RemoteName}\")").ToList();
+            reportedLostRemotes = lost.Select(m => m.RemoteName).ToHashSet(StringComparer.Ordinal);
+            if (news.Count == 0) return;
+            var message = $"Not in rclone's configuration, so these drives are blocked: {string.Join(", ", news)}. "
+                + "Edit each drive and pick an account.";
+            activityLog.Warn(message);
+            Notify("Drives blocked", message, ToolTipIcon.Warning, 8000);
         }
 
         // Whether `remotes` holds the result of a successful last read.
         private bool remoteListRead;
+
+        // Set once a refresh has failed, until a read succeeds. Neither flag: the first read is still pending.
+        private bool remoteReadFailed;
+
+        // `startedAfter`: how many reads had started when the failed refresh began. A good read numbered after
+        // that is newer than this failure, which must not undo it.
+        private void NoteRemoteReadFailed(int startedAfter)
+        {
+            if (remoteReadsTaken > startedAfter) return;
+            remoteListRead = false;
+            if (unlockingConfig) return; // another refresh is still asking for the password
+            remoteReadFailed = true;
+            RefreshDrives();
+        }
 
         // False when the remotes could not be read, so callers don't take "unknown" for "none".
         private async Task<bool> RefreshRemotesAsync()
@@ -152,8 +158,10 @@ namespace RcloneMount
             if (configService is null)
                 return false;
 
+            var startedAfter = remoteReadsStarted;
             try
             {
+                SettingsService.ResolveRcloneConfigPath(); // a lookup that failed earlier is retried before mounts are judged
                 var tried = RcloneConfigPassword.Current();
                 try
                 {
@@ -163,23 +171,23 @@ namespace RcloneMount
                 {
                     if (!await UnlockConfigAsync(tried))
                     {
-                        remoteListRead = false;
+                        NoteRemoteReadFailed(startedAfter);
                         return false;
                     }
                 }
                 // Encryption removed (or never on): the stored password must not outlive it. Only
                 // a file read as plain counts; a locked or missing one keeps it for unattended jobs.
-                var configPath = SettingsService.ResolveRcloneConfigPath();
+                var configPath = SettingsService.ResolveRcloneConfigPath(askAgain: false);
                 if (!SettingsService.RcloneConfigPathUnknown && RcloneConfigPassword.ReadEncrypted(configPath) == false)
                     RcloneConfigPassword.Clear();
                 RebuildRail();
-                SetStatus($"Loaded {remotes.Count} remote(s).");
+                SetStatus($"Loaded {remotes.Count} account(s).");
                 return true;
             }
             catch (Exception ex)
             {
-                remoteListRead = false;
-                SetStatus($"Failed to read remotes: {ex.Message}");
+                NoteRemoteReadFailed(startedAfter);
+                SetStatus($"Failed to read accounts: {ex.Message}");
                 return false;
             }
             finally
@@ -251,7 +259,7 @@ namespace RcloneMount
         {
             if (configService is null) return;
             configService.LaunchTerminal();
-            SetStatus("rclone terminal opened. Click Refresh after changing remotes there.");
+            SetStatus("rclone terminal opened. Click Refresh after changing accounts there.");
         }
 
         private RcloneRemote? GetSelectedRemote()
@@ -299,7 +307,23 @@ namespace RcloneMount
         private bool IsOAuthType(string? type) =>
             !string.IsNullOrEmpty(type) && oauthProviderTypes.Contains(type);
 
+        // Set while an add runs, from the click until its last wait, so a second click opens no second wizard.
+        private bool addingAccount;
+
         private async void BtnAddRemote_Click(object? sender, EventArgs e)
+        {
+            if (addingAccount) return;
+            addingAccount = true;
+            try { await AddAccountAsync(); }
+            catch (Exception ex) { HandleUnexpectedError("Add account", ex); }
+            finally { addingAccount = false; }
+        }
+
+        // Set by tests: the real wizard is modal.
+        private Func<ConnectWizardForm, DialogResult>? showWizard = null;
+
+        // The connect wizard, then what it ended with. From the Folder step for an account the full form just made.
+        private async Task AddAccountAsync(WizardStep startStep = WizardStep.Kind, string? existingAccount = null)
         {
             if (configService is null)
             {
@@ -307,39 +331,129 @@ namespace RcloneMount
                 return;
             }
 
+            var config = configService;
+            var runner = jobService;
+            WizardOutcome outcome;
+            bool ftp;
+            string? leftBehind;
+            JobSpec? run;
+            TransferJob? saved;
+            Mount? mount;
+            using (var wizard = new ConnectWizardForm(
+                new RcloneConnectBackend(config, ChangeRemoteAsync),
+                remotes.Select(r => r.Name),
+                (name, path, ct) => config.ListFoldersAsync(name, path, Array.Empty<string>(), ct, remotes.Select(r => r.Type)),
+                (spec, ct) => PreviewUploadAsync(runner, spec, ct),
+                FreeDriveLetters(),
+                startStep, existingAccount, rcloneInfo?.Version))
+            {
+                (showWizard ?? (w => w.ShowDialog(this)))(wizard);
+                (outcome, ftp, leftBehind) = (wizard.Outcome, wizard.FtpChosen, wizard.CreatedAccount);
+                (run, saved, mount) = (wizard.ResultJob, wizard.ResultSavedJob, wizard.ResultMount);
+            }
+
+            // Every close but Finished takes the account back. Said before any wait: when the app is exiting,
+            // nothing after one may run.
+            if (leftBehind is not null)
+                SetStatusError($"Could not confirm that the account \"{leftBehind}\" was removed. If the Accounts page still shows it, remove it there.");
+            await RefreshRemotesAsync(); // every outcome: an account was made, kept or taken back
+            switch (outcome)
+            {
+                case WizardOutcome.UseFullForm:
+                    await AddAccountWithFullFormAsync(ftp ? "ftp" : null);
+                    break;
+                case WizardOutcome.UseOtherProvider:
+                    if (await AddAccountWithFullFormAsync() is { } made)
+                        await AddAccountAsync(WizardStep.Folder, made);
+                    break;
+                case WizardOutcome.Finished when mount is not null:
+                    mounts.Add(mount);
+                    RefreshMountList();
+                    await SaveSettingsAsync();
+                    SetStatus($"Added drive {mount.RemoteName} → {mount.DriveLetter}.");
+                    if (mountService is not null) await MountAsync(mount); // the button said "Connect drive"
+                    break;
+                case WizardOutcome.Finished when run is not null && saved is not null:
+                    UpsertJob(saved);
+                    jobQueue?.Enqueue(run, saved.Name, saved.Id);
+                    break;
+            }
+        }
+
+        // The wizard's dry run. Counts come only from a run that went to its end: a cancel throws, and so does
+        // a failure, with rclone's reason. A stopped run can still exit 0 with only some of the files counted.
+        internal static async Task<WizardPreviewResult> PreviewUploadAsync(RcloneJobService? runner, JobSpec spec, CancellationToken ct)
+        {
+            if (!spec.DryRun) throw new ArgumentException("A preview is a dry run.", nameof(spec));
+            if (runner is null) throw new InvalidOperationException("Locate rclone.exe first.");
+            var result = await runner.RunAsync(spec, new Progress<JobProgress>(), ct);
+            ct.ThrowIfCancellationRequested();
+            if (result.ExitCode != 0)
+            {
+                var lines = result.StderrTail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(l => Regex.Replace(l, @"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d\s+", "")).ToArray(); // rclone's time stamp
+                // Only a line that reads as an error: the last lines are often the stats ("Transferred: …").
+                var why = lines.LastOrDefault(l => l.StartsWith("ERROR", StringComparison.Ordinal)
+                    || l.StartsWith("CRITICAL", StringComparison.Ordinal) || l.StartsWith("Failed to", StringComparison.Ordinal));
+                throw new InvalidOperationException(why ?? $"rclone stopped with exit code {result.ExitCode}.");
+            }
+            return WizardPreview.FromDryRun(result.DryRunActions);
+        }
+
+        // The letters a new drive can take ("X:"), by the add-drive form's rule: none Windows or another drive has.
+        private IEnumerable<string> FreeDriveLetters()
+        {
+            var used = BuildUsedDriveLetters(excludeMountId: null);
+            for (var c = 'D'; c <= 'Z'; c++)
+                if (!used.Contains(c)) yield return c + ":";
+        }
+
+        // The provider picker and the account form. Returns the account it made and can use, or null. One still
+        // waiting for its browser sign-in gives null: its folders cannot be listed yet.
+        // `providerName`: open that provider's form without the picker.
+        private async Task<string?> AddAccountWithFullFormAsync(string? providerName = null)
+        {
             SetStatus("Loading providers...");
             var providers = await LoadProvidersAsync(showErrors: false);
             if (providers is null)
             {
                 MessageBox.Show("Could not load provider list. Falling back to CLI.",
                     "Providers", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                configService.LaunchTerminal("config");
-                return;
+                configService?.LaunchTerminal("config");
+                return null;
             }
             SetStatus($"Loaded {providers.Count} providers.");
 
-            using var picker = new ChooseProviderForm(providers);
-            if (picker.ShowDialog(this) != DialogResult.OK || picker.Selected is null)
-                return;
+            var provider = providers.FirstOrDefault(p => p.Name == providerName);
+            Dictionary<string, string>? preset = null;
+            if (provider is null)
+            {
+                using var picker = new ChooseProviderForm(providers);
+                if (picker.ShowDialog(this) != DialogResult.OK || picker.Selected is null)
+                    return null;
+                (provider, preset) = (picker.Selected, picker.SelectedPresetParameters);
+            }
 
             var takenNames = remotes.Select(r => r.Name);
-            using var editor = new EditRemoteForm(picker.Selected, existing: picker.SelectedPresetParameters, existingName: null, takenNames);
+            using var editor = new EditRemoteForm(provider, existing: preset, existingName: null, takenNames);
             if (editor.ShowDialog(this) != DialogResult.OK)
-                return;
+                return null;
 
             try
             {
-                SetStatus($"Creating remote {editor.RemoteName}...");
-                await CreateRemoteAsync(editor.RemoteName, picker.Selected.Name, editor.ResultValues);
+                SetStatus($"Creating account {editor.RemoteName}...");
+                await CreateRemoteAsync(editor.RemoteName, provider.Name, editor.ResultValues);
                 await RefreshRemotesAsync();
-                SetStatus($"Created remote {editor.RemoteName}.");
-                if (editor.RequiresOAuth)
-                    await RunOAuthAsync(picker.Selected.Name, editor.RemoteName, editor.ResultValues);
+                SetStatus($"Created account {editor.RemoteName}.");
+                if (editor.RequiresOAuth && !await RunOAuthAsync(provider.Name, editor.RemoteName, editor.ResultValues))
+                    return null;
+                return editor.RemoteName;
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Create failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 SetStatusError("Create failed.", ex);
+                return null;
             }
         }
 
@@ -376,15 +490,15 @@ namespace RcloneMount
             List<Mount> mountsToRemount = new();
             if (renamed)
             {
-                var affected = mounts.Where(m => string.Equals(m.RemoteName, oldName, StringComparison.Ordinal)).ToList();
+                var affected = MountsOfAppRemote(mounts, oldName);
                 var running = affected.Where(m => mountService is not null && mountService.IsMounted(m)).ToList();
                 if (running.Count > 0)
                 {
                     var drives = string.Join(", ", running.Select(m => m.DriveLetter));
                     var choice = MessageBox.Show(
-                        $"{running.Count} mount(s) using '{oldName}' are running ({drives}).\n\n" +
-                        "They must be unmounted to rename. Unmount and remount them automatically after rename?",
-                        "Rename affects live mounts", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                        $"{running.Count} drive(s) using '{oldName}' are connected ({drives}).\n\n" +
+                        "They must be disconnected to rename. Disconnect them and connect them again after the rename?",
+                        "Rename affects connected drives", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                     if (choice == DialogResult.Cancel) return;
                     if (choice == DialogResult.No)
                     {
@@ -410,7 +524,7 @@ namespace RcloneMount
                 SetStatus(renamed
                     ? RenameStatus(newName, mountsToRemount.Count,
                         mountsToRemount.Count(m => mountService?.IsMounted(m) == true))
-                    : $"Updated remote {newName}.");
+                    : $"Updated account {newName}.");
                 if (pruneNote is not null)
                     activityLog.Warn(pruneNote);
             }
@@ -423,8 +537,8 @@ namespace RcloneMount
 
         internal static string RenameStatus(string newName, int unmounted, int back) =>
             unmounted == 0 ? $"Renamed to {newName} and updated."
-            : back == unmounted ? $"Renamed to {newName}, {back} mount(s) remounted."
-            : $"Renamed to {newName}, {back} of {unmounted} mount(s) remounted. See the activity log.";
+            : back == unmounted ? $"Renamed to {newName}, {back} drive(s) reconnected."
+            : $"Renamed to {newName}, {back} of {unmounted} drive(s) reconnected. See the activity log.";
 
         // Saves an edit, renaming first when the name changed, with the running mounts down around a
         // rename. Whatever fails, they come back up, under the name rclone.conf then holds.
@@ -439,7 +553,7 @@ namespace RcloneMount
                 {
                     foreach (var m in mountsToRemount)
                     {
-                        SetStatus($"Unmounting {m.DriveLetter} before rename...");
+                        SetStatus($"Disconnecting {m.DriveLetter} before rename...");
                         try { if (mountService is not null) await StopMountAsync(m); } catch { }
                     }
 
@@ -451,7 +565,7 @@ namespace RcloneMount
                     });
                 }
 
-                SetStatus($"Updating remote {newName}...");
+                SetStatus($"Updating account {newName}...");
                 string? pruneNote = null;
                 await ChangeRemoteAsync(async () =>
                 {
@@ -467,7 +581,7 @@ namespace RcloneMount
                 foreach (var m in mountsToRemount)
                 {
                     if (mountService is null || m.UnmountedByUser) continue;
-                    SetStatus($"Remounting {m.DriveLetter}...");
+                    SetStatus($"Reconnecting {m.DriveLetter}...");
                     try
                     {
                         if (!await StartMountAsync(m))
@@ -487,7 +601,7 @@ namespace RcloneMount
         {
             // Jobs, runs and windows whose --config names another file keep their names: nothing changed there.
             var changed = RepointJobs(oldName, newName, job => !UsesOtherConfig(FlagsOf(job))).Count > 0;
-            foreach (var m in mounts.Where(m => m.RemoteName == oldName))
+            foreach (var m in MountsOfAppRemote(mounts, oldName))
             {
                 m.RemoteName = newName;
                 changed = true;
@@ -501,6 +615,11 @@ namespace RcloneMount
             if (changed)
                 await SaveSettingsAsync();
         }
+
+        // The mounts an in-app rename or delete of `name` concerns. One whose --config names another file
+        // does not: nothing changes there.
+        private static List<Mount> MountsOfAppRemote(IEnumerable<Mount> mounts, string name) =>
+            mounts.Where(m => m.RemoteName == name && !UsesOtherConfig(MountFlags(m))).ToList();
 
         // Renames a remote in the saved jobs (those `which` accepts); returns the jobs that used it.
         private List<TransferJob> RepointJobs(string oldName, string newName, Func<TransferJob, bool>? which = null)
@@ -546,6 +665,9 @@ namespace RcloneMount
         // Reads are numbered as they start. Those up to `remoteReadsSettled` may no longer be taken.
         private int remoteReadsStarted, remoteReadsSettled;
 
+        // The number of the newest read whose list was taken.
+        private int remoteReadsTaken;
+
         private async Task ChangeRemoteAsync(Func<Task> change)
         {
             remoteWritesActive++;
@@ -573,16 +695,20 @@ namespace RcloneMount
                 while (remoteWritesActive > 0)
                 {
                     if (DateTime.UtcNow > deadline)
-                        throw new TimeoutException("A remote change in the app has not finished.");
+                        throw new TimeoutException("An account change in the app has not finished.");
                     await Task.Delay(100);
                 }
                 var number = ++remoteReadsStarted;
                 var read = await service.ListRemotesAsync();
                 if (service != configService || remoteWritesActive > 0 || number <= remoteReadsSettled) continue;
-                remoteReadsSettled = number;
+                remoteReadsSettled = remoteReadsTaken = number;
                 beforeTaking?.Invoke(read);
                 remotes = read;
                 remoteListRead = true;
+                var wasFailed = remoteReadFailed;
+                remoteReadFailed = false;
+                if (wasFailed) RefreshDrives(); // the page may still say "Could not read", whatever the names are
+                ReportMountsWithLostRemotes();
                 await MarkMissingRemotesAsync(read);
                 return read;
             }
@@ -590,12 +716,12 @@ namespace RcloneMount
 
         // True when --config points rclone at a file other than the one the app reads, so the app's list says
         // nothing about it. --password-command alone opens that same file.
-        private static bool UsesOtherConfig(IEnumerable<string> flags)
+        internal static bool UsesOtherConfig(IEnumerable<string> flags, bool askAgain = true)
         {
             if (RcloneRemote.ConfigFlag(flags) is not { } file) return false;
             try
             {
-                return !string.Equals(Path.GetFullPath(file), Path.GetFullPath(SettingsService.ResolveRcloneConfigPath()),
+                return !string.Equals(Path.GetFullPath(file), Path.GetFullPath(SettingsService.ResolveRcloneConfigPath(askAgain)),
                     StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
@@ -603,6 +729,14 @@ namespace RcloneMount
                 return true; // no usable path, e.g. "--config="
             }
         }
+
+        // Where permanent delete is concerned the app's list says nothing about a run with another --config, or
+        // with any --config while rclone has not said where its own is. Asked on each keystroke in the
+        // transfer window, so it never starts rclone: the unknown path is judged first, and ends it there.
+        // A run asks for the path before it gets here (Refusal).
+        internal static bool UsesUncheckableConfig(IReadOnlyCollection<string> flags) =>
+            (RcloneRemote.ConfigFlag(flags) is not null && SettingsService.RcloneConfigPathUnknown)
+                || UsesOtherConfig(flags, askAgain: false);
 
         private static IEnumerable<string> FlagsOf(TransferJob job) => RcloneMountService.SplitFlags(job.ExtraFlags ?? "");
 
@@ -621,7 +755,7 @@ namespace RcloneMount
                 .Where(j => j.Lost.Count > 0)
                 .Select(j => $"{(string.IsNullOrWhiteSpace(j.Name) ? "(unnamed)" : j.Name)} ({string.Join(", ", j.Lost.Select(g => $"\"{g}\""))})");
             var message = $"No longer in rclone's configuration, so these saved jobs are stopped: {string.Join(", ", stopped)}. "
-                + "Edit each job and pick a remote.";
+                + "Edit each job and pick an account.";
             // Every job is marked before the first await, so an overlapping check finds nothing to report.
             var marking = gone.Select(name => ApplyRemoteGoneAsync(name, spareOtherConfig: true)).ToList();
             activityLog.Warn(message);
@@ -635,18 +769,53 @@ namespace RcloneMount
             if (UsesOtherConfig(spec.ExtraArgs)) return null;
             var sides = new[] { spec.SourceRemote, spec.DestRemote };
             if (sides.FirstOrDefault(name => RcloneRemote.IsMissing(name, read)) is { } missing)
-                return ($"Not run: remote \"{missing}\" is not in rclone's configuration.", false);
+                return ($"Not run: account \"{missing}\" is not in rclone's configuration.", false);
             foreach (var side in sides)
                 if (RcloneConfigService.MissingBehind(side, read, spec.ExtraArgs) is { } behind)
-                    return ($"Not run: remote \"{side}\" uses \"{behind}\", which is not in rclone's configuration.", true);
+                    return ($"Not run: account \"{side}\" uses \"{behind}\", which is not in rclone's configuration.", true);
             return null;
+        }
+
+        // Sets the run's permanent delete flags from the list just read. Always replaces them: a retried run
+        // still holds the last ones, and its remotes may have changed since.
+        private void ApplyHardDelete(JobRun run, IReadOnlyList<RcloneRemote> read)
+        {
+            var spec = run.Spec;
+            if (!spec.HardDelete)
+            {
+                run.Spec = spec with { HardDeleteArgs = Array.Empty<string>() };
+                return;
+            }
+            var sides = HardDeletePolicy.Sides(spec.Operation, spec.SourceRemote, spec.DestRemote, read, spec.ExtraArgs,
+                UsesUncheckableConfig(spec.ExtraArgs));
+            // Only flags the user was warned about: the list may have changed since the question.
+            var args = HardDeletePolicy.Args(sides).Where(a => spec.HardDeleteAsked?.Contains(a) != false).ToList();
+            run.Spec = spec with { HardDeleteArgs = args };
+            // Per service, not per side: one part of a union can get a flag while another cannot.
+            // A flag covers its type on the whole run, and a part of unknown type may be of that type.
+            var missed = sides.Where(s => s.Support is DeleteSupport.None or DeleteSupport.Unknown
+                    || (s.Support == DeleteSupport.Option && !HardDeletePolicy.Args(new[] { s }).All(args.Contains)))
+                .Select(s => (Name: $"{s.Remote} ({s.Type ?? "type could not be determined"})",
+                    MayDelete: s.Type is null && args.Count > 0))
+                .Distinct().ToList();
+            if (missed.Count == 0) return;
+            var fates = missed.GroupBy(m => m.MayDelete, m => m.Name).Select(g =>
+                (Names: string.Join(", ", g), Fate: g.Key ? "may still be deleted for good" : "are deleted the normal way")).ToList();
+            var files = fates.Count > 1 ? string.Join("; ", fates.Select(f => $"files on {f.Names} {f.Fate}"))
+                : $"files on {(missed.Count == 1 ? "that service" : "those services")} {fates[0].Fate}";
+            activityLog.Warn($"'{run.DisplayName}': permanent delete not applied to "
+                + $"{string.Join(", ", missed.Select(m => m.Name))}; {files}.");
         }
 
         // Called by the queue just before rclone starts, so a change made since the last Refresh is caught.
         // Throwing fails the run. Nothing is asked: an encrypted config needs its stored password.
         private async Task CheckRunRemotesAsync(JobRun run)
         {
-            if (Refusal(run.Spec, Array.Empty<RcloneRemote>()) is null) return; // nothing to look up
+            if (Refusal(run.Spec, Array.Empty<RcloneRemote>()) is null) // nothing to look up
+            {
+                ApplyHardDelete(run, Array.Empty<RcloneRemote>());
+                return;
+            }
 
             (string Reason, bool ViaWrapper)? refusal = null;
             var namesChanged = false;
@@ -662,15 +831,23 @@ namespace RcloneMount
             catch (Exception ex)
             {
                 // Its own password command or --config may open what the app cannot: rclone decides.
-                if (RcloneRemote.BringsConfigAccess(run.Spec.ExtraArgs)) return;
-                throw new InvalidOperationException("Not run: the remotes could not be checked. "
+                if (RcloneRemote.BringsConfigAccess(run.Spec.ExtraArgs))
+                {
+                    ApplyHardDelete(run, Array.Empty<RcloneRemote>());
+                    return;
+                }
+                throw new InvalidOperationException("Not run: the accounts could not be checked. "
                     + (RcloneConfigPassword.IsPasswordError(ex.Message) ? RcloneConfigPassword.RefreshHint : ex.Message), ex);
             }
             if (namesChanged) RebuildRail();
 
-            if (refusal is not { } no) return;
+            if (refusal is not { } no)
+            {
+                ApplyHardDelete(run, read);
+                return;
+            }
             var reason = read.Count == 0
-                ? "Not run: rclone's configuration has no remotes. Check that rclone uses the right config file."
+                ? "Not run: rclone's configuration has no accounts. Check that rclone uses the right config file."
                 : no.Reason;
             // Marking another job also cancels runs that wrap its remote, and a cancelled run shows no reason.
             if (no.ViaWrapper && run.Cts?.IsCancellationRequested == true)
@@ -687,19 +864,19 @@ namespace RcloneMount
         internal static string DeleteRemoteMessage(string name, IReadOnlyList<Mount> mounts, IReadOnlyList<TransferJob> jobs,
             int activeTransfers = 0)
         {
-            var inUse = mounts.Any(m => string.Equals(m.RemoteName, name, StringComparison.Ordinal));
-            var extra = inUse ? "\n\nWarning: mounts reference this remote and will stop working." : "";
+            var inUse = MountsOfAppRemote(mounts, name).Count > 0;
+            var extra = inUse ? "\n\nWarning: drives use this account and will stop working." : "";
             var users = jobs.Where(j => j.SourceRemote == name || j.DestRemote == name)
                 .Select(j => "  • " + (string.IsNullOrWhiteSpace(j.Name) ? "(unnamed)" : j.Name)).ToList();
             if (users.Count > 0)
             {
-                extra += "\n\nThese saved jobs use it. They will not run until you edit each one and pick a remote:\n"
+                extra += "\n\nThese saved jobs use it. They will not run until you edit each one and pick an account:\n"
                     + string.Join("\n", users.Take(NamedJobsCap));
                 if (users.Count > NamedJobsCap) extra += $"\n  and {users.Count - NamedJobsCap} more";
             }
             if (activeTransfers > 0)
                 extra += $"\n\n{activeTransfers} running or queued transfer(s) using it will be cancelled.";
-            return $"Delete remote '{name}' from rclone.conf?{extra}";
+            return $"Remove account '{name}' from rclone.conf?{extra}";
         }
 
         private async void BtnDeleteRemote_Click(object? sender, EventArgs e)
@@ -708,49 +885,61 @@ namespace RcloneMount
             var selected = GetSelectedRemote();
             if (selected is null) return;
 
-            if (ConfirmDialog.Show(this, "Delete service",
+            if (ConfirmDialog.Show(this, "Remove account",
                     DeleteRemoteMessage(selected.Name, mounts, jobs, TransfersUsing(selected.Name).Count),
-                    confirmText: "Delete") != DialogResult.Yes)
+                    confirmText: "Remove") != DialogResult.Yes)
                 return;
-            if (!await UploadsGuardAsync(mounts.Where(m => string.Equals(m.RemoteName, selected.Name, StringComparison.Ordinal)),
-                    "Delete", interactive: true, resumes: false))
+            if (!await UploadsGuardAsync(MountsOfAppRemote(mounts, selected.Name), "Remove", interactive: true, resumes: false))
                 return;
 
             try
             {
-                await ChangeRemoteAsync(async () =>
-                {
-                    await configService.DeleteRemoteAsync(selected.Name);
-                    await ApplyRemoteDeletedAsync(selected.Name); // first: the name may be created again at any time
-                });
-
-                // Unmount + drop any mounts that pointed at this remote. Without
-                // this they'd stay in settings.json as orphans and re-inflate the
-                // status-bar mount count on next launch.
-                var affected = mounts
-                    .Where(m => string.Equals(m.RemoteName, selected.Name, StringComparison.Ordinal))
-                    .ToList();
-                foreach (var m in affected)
-                {
-                    CancelRetry(m.Id);
-                    if (mountService is not null && mountService.IsMounted(m))
-                    {
-                        try { await mountService.UnmountAsync(m); }
-                        catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} before remote delete failed: {ex.Message}"); }
-                    }
-                    mounts.Remove(m);
-                }
-                if (affected.Count > 0) await SaveSettingsAsync();
-
-                await RefreshRemotesAsync();
-                SetStatus(affected.Count > 0
-                    ? $"Deleted remote {selected.Name} and removed {affected.Count} mount(s)."
-                    : $"Deleted remote {selected.Name}.");
+                await DeleteRemoteAndItsMountsAsync(selected.Name);
             }
             catch (Exception ex)
             {
                 MessageBox.Show($"Delete failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        private async Task DeleteRemoteAndItsMountsAsync(string name)
+        {
+            var affected = new List<Mount>();
+            try
+            {
+                await ChangeRemoteAsync(async () =>
+                {
+                    await configService!.DeleteRemoteAsync(name);
+                    // Drop the mounts that pointed at this remote: the user deleted it on purpose. Inside the
+                    // change, so no list read can report them as blocked.
+                    affected = MountsOfAppRemote(mounts, name);
+                    foreach (var m in affected)
+                    {
+                        CancelRetry(m.Id);
+                        mounts.Remove(m);
+                    }
+                    if (affected.Count > 0) RefreshMountList(); // no removed row stays clickable during the unmounts
+                    await ApplyRemoteDeletedAsync(name); // before any wait: the name may be created again at any time
+                });
+            }
+            finally
+            {
+                // Also after a failed step: the mounts have left the list, so save that and take their drives down.
+                if (affected.Count > 0) await SaveSettingsAsync();
+
+                // Outside the change: a hung unmount must not hold up the list reads that job checks need.
+                foreach (var m in affected)
+                {
+                    if (mountService is null || !mountService.IsMounted(m)) continue;
+                    try { await mountService.UnmountAsync(m); }
+                    catch (Exception ex) { activityLog.Error($"Unmount of {m.DriveLetter} after remote delete failed: {ex.Message}"); }
+                }
+            }
+
+            await RefreshRemotesAsync();
+            SetStatus(affected.Count > 0
+                ? $"Removed account {name} and {affected.Count} drive(s)."
+                : $"Removed account {name}.");
         }
 
         // Fields the OAuth flow issues, not consumes — stripped from the clone so the
@@ -800,7 +989,7 @@ namespace RcloneMount
 
             try
             {
-                SetStatus($"Creating remote {editor.RemoteName}...");
+                SetStatus($"Creating account {editor.RemoteName}...");
                 await CreateRemoteAsync(editor.RemoteName, provider.Name, editor.ResultValues);
                 await RefreshRemotesAsync();
                 SetStatus($"Duplicated {selected.Name} → {editor.RemoteName}.");
@@ -909,9 +1098,10 @@ namespace RcloneMount
         // sign in now?" confirmation). Explicit Reconnect clicks skip that redundant
         // question. hadRunningMount seeds the success-message nudge to unmount + remount
         // so the new token is actually picked up.
-        private async Task RunOAuthAsync(string providerType, string remoteName, IReadOnlyDictionary<string, string>? authConfig, bool promptFirst = true, bool hadRunningMount = false)
+        // True once the token is saved: the account is signed in.
+        private async Task<bool> RunOAuthAsync(string providerType, string remoteName, IReadOnlyDictionary<string, string>? authConfig, bool promptFirst = true, bool hadRunningMount = false)
         {
-            if (configService is null) return;
+            if (configService is null) return false;
 
             if (promptFirst)
             {
@@ -920,8 +1110,8 @@ namespace RcloneMount
                     "OAuth required", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (choice != DialogResult.Yes)
                 {
-                    SetStatus($"OAuth for {remoteName} skipped — remote will not mount until authorized.");
-                    return;
+                    SetStatus($"Sign-in for {remoteName} skipped. Its drives will not connect until you sign in.");
+                    return false;
                 }
             }
 
@@ -941,9 +1131,10 @@ namespace RcloneMount
                     if (hadRunningMount)
                     {
                         Notify("Reconnected",
-                            $"{remoteName} re-authorized. Unmount and remount any drive using it to pick up the new token.",
+                            $"{remoteName} re-authorized. Disconnect and connect any drive that uses it to pick up the new token.",
                             ToolTipIcon.Info, 6000);
                     }
+                    return true;
                 }
                 catch (Exception ex)
                 {
@@ -961,6 +1152,7 @@ namespace RcloneMount
             {
                 SetStatus($"OAuth for {remoteName} cancelled.");
             }
+            return false;
         }
     }
 }

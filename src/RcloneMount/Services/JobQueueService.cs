@@ -56,13 +56,14 @@ namespace RcloneMount.Services
         // Enqueue a spec. Returns the created JobRun so callers can hold on to
         // its Id (e.g. tray balloon "Cancel <this run>"). jobId is optional —
         // pass the saved TransferJob.Id if this run came from one.
-        public JobRun Enqueue(JobSpec spec, string displayName, string jobId = "")
+        public JobRun Enqueue(JobSpec spec, string displayName, string jobId = "", bool scheduled = false)
         {
             var run = new JobRun
             {
                 Spec = spec,
                 DisplayName = displayName,
                 JobId = jobId,
+                Scheduled = scheduled,
                 State = JobRunState.Queued,
             };
             lock (gate)
@@ -161,6 +162,20 @@ namespace RcloneMount.Services
             return Enqueue(original.Spec, original.DisplayName, original.JobId);
         }
 
+        // Runs what a finished dry-run previewed, with the same settings. Once per preview.
+        // `hardDeleteAsked`: the permanent delete flags the user was just warned about; the run gets no other.
+        public JobRun? RunForReal(string runId, IReadOnlyList<string> hardDeleteAsked)
+        {
+            JobRun? preview;
+            lock (gate)
+            {
+                preview = runs.FirstOrDefault(r => r.Id == runId);
+                if (preview is null || !preview.CanRunForReal) return null;
+                preview.RanForReal = true;
+            }
+            return Enqueue(preview.Spec with { DryRun = false, HardDeleteAsked = hardDeleteAsked }, preview.DisplayName, preview.JobId);
+        }
+
         // Pump loop. Called after every Enqueue and after every run's completion.
         // Idempotent — multiple concurrent invocations only start what capacity
         // allows because the dequeue+state-flip is inside the gate.
@@ -201,7 +216,7 @@ namespace RcloneMount.Services
             try
             {
                 if (CheckBeforeRun is { } check) await check(run).ConfigureAwait(false);
-                result = await jobService.RunAsync(run.Spec, progress, run.Cts!.Token, run.DisplayName).ConfigureAwait(false);
+                result = await jobService.RunAsync(run.Spec, progress, run.Cts!.Token, run.DisplayName, run.Activity).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -237,6 +252,7 @@ namespace RcloneMount.Services
                     run.State = JobRunState.Failed;
                     run.Outcome = $"Failed (exit {result.ExitCode})";
                     run.LastError = LastNonBlankLine(result.StderrTail);
+                    run.ErrorDetail = result.StderrTail;
                 }
                 TrimTerminal_NoLock();
             }

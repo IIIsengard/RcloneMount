@@ -64,9 +64,21 @@ namespace RcloneMount
 
             SuspendLayout();
             RemapColorsRecursive(this, map);
+            RemapOwnedForms(this, map); // an open dialog switches too
+            RecolourLog();
             NativeTheme.ApplyTitleBarTheme(this);
             ResumeLayout(true);
             Invalidate(true);
+        }
+
+        private static void RemapOwnedForms(Form owner, Dictionary<Color, Color> map)
+        {
+            foreach (var dialog in owner.OwnedForms)
+            {
+                RemapColorsRecursive(dialog, map);
+                NativeTheme.ApplyTitleBarTheme(dialog);
+                RemapOwnedForms(dialog, map);
+            }
         }
 
         private static void RemapColorsRecursive(Control c, Dictionary<Color, Color> map)
@@ -100,7 +112,7 @@ namespace RcloneMount
         // default disabled rendering just dims the ForeColor via SystemColors, which produces
         // near-invisible text on dark surfaces. We instead move to a sunken bg + tertiary text
         // when disabled, and restore the enabled colors when re-enabled.
-        private static void ApplyEnabledStyling(Button btn)
+        internal static void ApplyEnabledStyling(Button btn)
         {
             // Read palette from Theme on every sync so a live theme swap picks up correctly.
             void Sync()
@@ -158,6 +170,8 @@ namespace RcloneMount
                         lbl.BackColor = Color.Transparent;
                         lbl.ForeColor = Theme.TextPrimary;
                         break;
+                    case ToggleButton:
+                        break; // paints its own on/off state, which the styling below would wipe
                     case Button btn:
                         // Only re-theme buttons that still carry the OS default look.
                         if (btn.FlatStyle != FlatStyle.Flat)

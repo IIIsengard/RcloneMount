@@ -52,7 +52,6 @@ namespace RcloneMount
             try
             {
                 stats = await statsPoller.PollAsync();
-                aggregateBytesPerSecond = stats.BytesPerSecond;
                 aggregateDownBytesPerSecond = stats.DownBytesPerSecond;
                 aggregateUpBytesPerSecond   = stats.UpBytesPerSecond;
                 lastTransfers = stats.ActiveTransfers;
@@ -61,7 +60,6 @@ namespace RcloneMount
             }
             catch
             {
-                aggregateBytesPerSecond = 0;
                 aggregateDownBytesPerSecond = 0;
                 aggregateUpBytesPerSecond = 0;
                 lastTransfers = Array.Empty<TransferInfo>();
@@ -108,26 +106,16 @@ namespace RcloneMount
         private string? CurrentBusyReason() => PowerGuard.BusyReason(
             jobQueue?.Snapshot().Count(r => r.State == Models.JobRunState.Running) ?? 0, uploadsPendingTotal);
 
-        // Push the fresh per-mount rate onto any MountRow currently visible in the mounts
-        // card. Rows are transient (recreated on rebuild) so we walk the panel instead of
-        // caching references.
+        // Push the fresh per-mount rate and space onto the drive rows of the Drives page and the tiles of
+        // the Accounts page. A reading without space keeps the last one: /operations/about often times out.
         private void ApplyPerMountStats(IReadOnlyDictionary<string, MountSample> perMount)
         {
-            foreach (Control c in mountsListFlow.Controls)
+            foreach (var row in new[] { driveList, driveTiles }.Where(host => host is not null) // never built
+                         .SelectMany(host => host.Controls.OfType<DriveRow>()))
             {
-                if (c is MountRow row && perMount.TryGetValue(row.Mount.Id, out var sample))
-                {
-                    row.UpdateLiveRate(sample.BytesPerSecond);
-                    row.UpdateUploadsPending(sample.UploadsPending);
-                    // Only push when the poller has a fresh reading. A transient failure
-                    // (Google Drive's /operations/about routinely trips the 2s HTTP
-                    // timeout) would otherwise blank the bar for 30s until the cache
-                    // refreshes, which shows as flicker. The row zeros itself when the
-                    // mount is unmounted (MountRow.Bind), so we only *need* to clear here
-                    // on a real state change.
-                    if (sample.HasSpaceInfo)
-                        row.UpdateSpace(sample.TotalBytes, sample.UsedBytes);
-                }
+                if (!perMount.TryGetValue(row.Mount.Id, out var sample)) continue;
+                row.UpdateStats(sample.BytesPerSecond, sample.UploadsPending);
+                if (sample.HasSpaceInfo) row.UpdateSpace(sample.TotalBytes, sample.UsedBytes);
             }
         }
 
@@ -147,11 +135,12 @@ namespace RcloneMount
                 {
                     unhealthyPollHits.Remove(m.Id);
                     recoverDeferred.Remove(m.Id);
+                    m.RetryAttempt = 0;
                     if (detachedMountIds.Remove(m.Id))
                     {
                         changed = true;
                         activityLog.Info($"Mount {m.RemoteName} → {m.DriveLetter} is responsive again.");
-                        Notify("Mount responsive",
+                        Notify("Drive responding again",
                             $"{m.RemoteName} → {m.DriveLetter} is back.",
                             ToolTipIcon.Info);
                     }
@@ -166,19 +155,24 @@ namespace RcloneMount
                     // AutoMount drives self-heal without user action; others get the
                     // "try Unmount + Mount" nudge so the toast still says something
                     // useful.
-                    if (m.AutoMount)
+                    if (MountStartError(m) is { } why)
                     {
-                        Notify("Mount detached — auto-recovering",
+                        Notify("Drive not responding", $"{m.RemoteName} → {m.DriveLetter} isn't responding. {why}",
+                            ToolTipIcon.Warning, 5000);
+                    }
+                    else if (m.AutoMount)
+                    {
+                        Notify("Drive not responding, reconnecting",
                             sample.UploadsPending > 0
-                                ? $"{m.RemoteName} → {m.DriveLetter} isn't responding. Remounting after its pending uploads finish…"
-                                : $"{m.RemoteName} → {m.DriveLetter} isn't responding. Killing and remounting…",
+                                ? $"{m.RemoteName} → {m.DriveLetter} isn't responding. Reconnecting after its pending uploads finish…"
+                                : $"{m.RemoteName} → {m.DriveLetter} isn't responding. Restarting it…",
                             ToolTipIcon.Warning, 5000);
                         OnMountDetached(m);
                     }
                     else
                     {
-                        Notify("Mount detached",
-                            $"{m.RemoteName} → {m.DriveLetter} isn't responding. Try Unmount + Mount to recover.",
+                        Notify("Drive not responding",
+                            $"{m.RemoteName} → {m.DriveLetter} isn't responding. Disconnect it and connect it again to recover.",
                             ToolTipIcon.Warning, 5000);
                     }
                 }
@@ -195,7 +189,7 @@ namespace RcloneMount
                     {
                         recoverDeferred[m.Id] = d with { Notified = true };
                         var n = sample.UploadsPending;
-                        Notify("Mount waiting for uploads",
+                        Notify("Drive waiting for uploads",
                             $"{m.DriveLetter} is waiting for {(n == 1 ? "1 upload" : $"{n} uploads")} to finish before it reconnects.",
                             ToolTipIcon.Warning, 5000);
                     }
@@ -205,6 +199,7 @@ namespace RcloneMount
             {
                 UpdateRailStatus();
                 RefreshDetail();
+                RefreshDrives();
             }
         }
 

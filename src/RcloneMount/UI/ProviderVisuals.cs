@@ -218,6 +218,9 @@ namespace RcloneMount.UI
 
         public static bool HasIcon(string providerName) => IconCache.ContainsKey(providerName ?? "");
 
+        // Logos drawn in near-black, unreadable on a dark surface without a light plate behind them.
+        private static readonly HashSet<string> DarkLogos = new(StringComparer.OrdinalIgnoreCase) { "aws", "zadara" };
+
         // Maps an rclone sub-provider value (from an s3 `provider` option or a webdav
         // `vendor` option) onto the icon filename we ship, when the raw value doesn't
         // already match a filename. Case-insensitive on both sides.
@@ -333,6 +336,13 @@ namespace RcloneMount.UI
                 var prevOffset = g.PixelOffsetMode;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                if (Theme.IsDark && DarkLogos.Contains(providerName))
+                {
+                    using var plate = new SolidBrush(Theme.TextPrimary); // light in dark mode
+                    using var path = Drawing.RoundedRect(rect, 6);
+                    g.FillPath(plate, path);
+                    rect.Inflate(-2, -2);
+                }
                 g.DrawImage(icon, rect);
                 g.InterpolationMode = prevInterp;
                 g.PixelOffsetMode = prevOffset;

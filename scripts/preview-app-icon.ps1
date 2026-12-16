@@ -6,7 +6,6 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 
 # The dot-source above re-runs the generator (writes app.ico) but also leaves
 # New-IconFrame in scope. Render a comparison strip at multiple sizes.
-$sizes = 16, 24, 32, 48, 64, 128, 256
 $padding = 20
 $stripWidth  = ($sizes | Measure-Object -Sum).Sum + ($padding * ($sizes.Count + 1))
 $stripHeight = 256 + ($padding * 2)
@@ -25,7 +24,8 @@ foreach ($s in $sizes) {
 }
 $cg.Dispose()
 
-$outPng = Join-Path $repoRoot 'scripts/app-icon-preview.png'
+$outPng = Join-Path $repoRoot 'docs/design/redesign/trial/icon-frames.png'
+New-Item -ItemType Directory -Force (Split-Path -Parent $outPng) | Out-Null
 $canvas.Save($outPng, [System.Drawing.Imaging.ImageFormat]::Png)
 $canvas.Dispose()
 Write-Output "Wrote $outPng"

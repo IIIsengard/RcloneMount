@@ -6,14 +6,14 @@ namespace RcloneMount.UI
     // tabs still use inline literals and can migrate here opportunistically.
     public static class LayoutMetrics
     {
-        // Main window
-        public const int WindowClientWidth  = 1120;
+        // Main window: the left navigation column, then the pages, which keep their 1096 px.
+        public const int NavWidth = 168;
+        public const int WindowClientWidth  = NavWidth + 1120;                   // 1288
         public const int WindowClientHeight = 640;
 
-        // The tab content area (inside tabHost, which sits at (12, 12) with a
-        // 12-px right/bottom gutter to the form edge)
+        // The page area right of the column, with a 12-px gutter on every side
         public const int TabPadding = 12;
-        public const int TabHostWidth  = WindowClientWidth  - TabPadding * 2;   // 1096
+        public const int TabHostWidth  = WindowClientWidth - NavWidth - TabPadding * 2;   // 1096
 
         // Card grid
         public const int CardGutter    = 12;

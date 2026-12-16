@@ -55,11 +55,11 @@ namespace RcloneMount.Services
                 return Task.CompletedTask;
 
             if (string.IsNullOrWhiteSpace(mount.RemoteName))
-                throw new InvalidOperationException("Mount has no remote configured.");
+                throw new InvalidOperationException("This drive has no account.");
             if (RcloneRemote.DriveLetterError(mount.RemoteName) is { } nameError)
                 throw new InvalidOperationException(nameError);
             if (string.IsNullOrWhiteSpace(mount.DriveLetter))
-                throw new InvalidOperationException("Mount has no drive letter configured.");
+                throw new InvalidOperationException("This drive has no drive letter.");
 
             var rcPort = ReserveFreeLoopbackPort();
 
@@ -140,15 +140,19 @@ namespace RcloneMount.Services
             }
         }
 
-        public async Task UnmountAsync(Mount mount)
+        // True when rclone is still running afterwards (the kill failed): the mount is no longer tracked,
+        // but its drive is still up, so callers must not start another one.
+        public async Task<bool> UnmountAsync(Mount mount)
         {
             if (!processes.TryRemove(mount.Id, out var mp))
-                return;
+                return false;
 
             try
             {
                 lock (shutdownGate) intentionalShutdowns.Add(mount.Id);
                 await ShutdownAsync(mp).ConfigureAwait(false);
+                try { return !mp.Process.HasExited; }
+                catch (InvalidOperationException) { return false; }
             }
             finally
             {
@@ -257,7 +261,7 @@ namespace RcloneMount.Services
                 ("--vfs-cache-min-free-space", mount.VfsCacheMinFreeSpace, VfsCacheLimits.ValidateSize(mount.VfsCacheMinFreeSpace)),
             })
             {
-                if (error is not null) throw new InvalidOperationException($"Mount cache setting {flag}: {error}");
+                if (error is not null) throw new InvalidOperationException($"Drive cache setting {flag}: {error}");
                 if (!string.IsNullOrWhiteSpace(value)) { args.Add(flag); args.Add(value.Trim()); }
             }
             args.Add("--rc");

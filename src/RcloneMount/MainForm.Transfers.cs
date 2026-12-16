@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -11,144 +11,63 @@ using RcloneMount.UI;
 
 namespace RcloneMount
 {
-    // Transfers tab: construction (empty label + owner-drawn ListBox), the drawer
-    // for each row, the refresh pass wired to the stats poller, and the small
-    // formatting helpers used only by the drawer (FormatBytes, FormatDuration).
+    // The Transfers page (cards over a table of finished files), and what a saved job does (the page is in MainForm.JobsPage.cs).
     public partial class MainForm
     {
-        // Saved-templates tab. Standalone since 2026-08-28 (v1.0.20) — used to
-        // sit at the top of the Transfers tab but got cramped once QUEUE was added.
-        // Templates change rarely, live transfers change constantly, so they earn
-        // separate real estate.
-        private void BuildJobsTab(Panel tabJobs)
-        {
-            tabJobs.Padding = new Padding(0);
-            tabJobs.BackColor = Theme.SurfaceBase;
-
-            var grid = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 2,
-                BackColor = Theme.SurfaceBase,
-                Padding = new Padding(12),
-            };
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));   // JOBS header + '+ New job'
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));  // jobs list (fills)
-
-            // JOBS header + Add button.
-            var jobsHeaderPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
-            jobsHeaderLabel = new Label
-            {
-                Text = "JOBS",
-                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold),
-                ForeColor = Theme.TextTertiary,
-                Dock = DockStyle.Left,
-                Width = 60,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(2, 4, 0, 4),
-            };
-            btnAddJob = new Button
-            {
-                Text = "+ New job",
-                Size = new Size(90, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.SurfaceRaised,
-                ForeColor = Theme.TextPrimary,
-                Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.5f),
-            };
-            btnAddJob.FlatAppearance.BorderColor = Theme.BorderEmphasis;
-            btnAddJob.FlatAppearance.BorderSize = 1;
-            btnAddJob.Click += (_, _) => OpenNewJobDialog();
-            jobsHeaderPanel.Controls.Add(jobsHeaderLabel);
-            jobsHeaderPanel.Controls.Add(btnAddJob);
-            jobsHeaderPanel.Resize += (_, _) =>
-            {
-                btnAddJob.Location = new Point(jobsHeaderPanel.Width - btnAddJob.Width - 2, 2);
-            };
-
-            var jobsHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, BorderStyle = BorderStyle.FixedSingle };
-            jobsEmpty = new Label
-            {
-                Text = "No saved jobs yet. Right-click a mount to build one and hit Save, or use \"+ New job\" above.",
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.TextTertiary,
-                Font = new Font(Font.FontFamily, 9.5f),
-            };
-            jobsFlow = new FlowLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                FlowDirection = FlowDirection.TopDown,
-                WrapContents = false,
-                AutoScroll = true,
-                BackColor = Theme.SurfaceRaised,
-                Padding = new Padding(0),
-                Visible = false,
-            };
-            jobsFlow.Resize += (_, _) =>
-            {
-                var w = jobsFlow.ClientSize.Width;
-                if (w <= 0) return;
-                foreach (Control c in jobsFlow.Controls)
-                    if (c is JobRow r) r.Width = w;
-            };
-            jobsHost.Controls.Add(jobsFlow);
-            jobsHost.Controls.Add(jobsEmpty);
-
-            grid.Controls.Add(jobsHeaderPanel, 0, 0);
-            grid.Controls.Add(jobsHost,        0, 1);
-            tabJobs.Controls.Add(grid);
-
-            RefreshJobsList();
-            // "last run 5m ago" is computed when a row is bound, so rebind each time the tab opens.
-            tabJobs.VisibleChanged += (_, _) => { if (tabJobs.Visible) RefreshJobsList(); };
-        }
-
+        // The Transfers page: what failed first, then what is moving, then what finished as a table.
         private void BuildTransfersTab(Panel tabTransfers)
         {
-            tabTransfers.Padding = new Padding(0);
+            tabTransfers.Padding = new Padding(12, 4, 0, 0);
             tabTransfers.BackColor = Theme.SurfaceBase;
+            static int Line(Font font) => TextRenderer.MeasureText("Ag", font).Height;
 
-            // Two sections stacked: ACTIVE (every JobRun + every mount VFS read,
-            // in one merged list with type chips) and HISTORY (completed rows on
-            // disk). Saved-job templates live on their own Jobs tab; the old
-            // MOUNT ACTIVITY panel folded into ACTIVE in v1.0.21 so users have
-            // one place to see and cancel everything currently moving bytes.
-            var grid = new TableLayoutPanel
+            var title = new Label { Text = "Transfers", AutoSize = true, Font = new Font(Font.FontFamily, 15f, FontStyle.Bold), ForeColor = Theme.TextPrimary };
+            transferSummary = new Label { AutoSize = true, Font = new Font(Font.FontFamily, 8.75f), ForeColor = Theme.TextSecondary };
+            transferSummary.Top = Line(title.Font) + 2;
+
+            var newTransfer = new GlyphButton { Text = "New transfer", Glyph = Glyphs.Add, Primary = true };
+            var buttonHeight = Line(newTransfer.Font) + 14;
+            newTransfer.Size = new Size(newTransfer.FitWidth, buttonHeight);
+            newTransfer.Click += (_, _) => OpenNewTransfer();
+            btnNewTransfer = newTransfer;
+            btnNewTransfer.Enabled = false; // until RefreshActiveList knows there is an account
+
+            var segments = new FlowLayoutPanel
             {
-                Dock = DockStyle.Fill,
-                ColumnCount = 1,
-                RowCount = 4,
-                BackColor = Theme.SurfaceBase,
-                Padding = new Padding(12),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                AccessibleRole = AccessibleRole.Grouping,
+                AccessibleName = "Show",
             };
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));   // ACTIVE header
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 60f));   // active list
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));   // HISTORY header
-            grid.RowStyles.Add(new RowStyle(SizeType.Percent, 40f));   // history list
-
-            // ACTIVE header — everything moving bytes right now. Both JobRuns and
-            // mount VFS reads land here; per-row type chip disambiguates.
-            activeHeader = new Label
+            foreach (var filter in Enum.GetValues<TransferFilter>())
             {
-                Text = "ACTIVE",
-                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold),
-                ForeColor = Theme.TextTertiary,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(2, 4, 0, 4),
+                var segment = new SegmentButton(filter.ToString(), buttonHeight) { Checked = filter == transferFilter };
+                segment.CheckedChanged += (_, _) =>
+                {
+                    if (!segment.Checked) return;
+                    transferFilter = filter;
+                    RefreshActiveList();
+                    RefreshTransferHistoryList();
+                };
+                segments.Controls.Add(segment);
+            }
+
+            var header = new Panel { Dock = DockStyle.Top, Height = transferSummary.Top + Line(transferSummary.Font) + 12, BackColor = Theme.SurfaceBase };
+            header.Controls.AddRange(new Control[] { title, transferSummary, segments, btnNewTransfer });
+            header.Resize += (_, _) =>
+            {
+                btnNewTransfer.Location = new Point(header.Width - SystemInformation.VerticalScrollBarWidth - btnNewTransfer.Width, 4);
+                segments.Location = new Point(btnNewTransfer.Left - 8 - segments.PreferredSize.Width, 4);
             };
 
-            var queueHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, BorderStyle = BorderStyle.FixedSingle };
+            queueHost = new Panel { Dock = DockStyle.Top, BackColor = Theme.SurfaceBase };
             queueEmpty = new Label
             {
-                Text = "Nothing moving bytes right now. Start a job or read a file from a mounted drive to see activity here.",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.TextTertiary,
-                Font = new Font(Font.FontFamily, 9.5f),
+                ForeColor = Theme.TextSecondary,
+                Font = new Font(Font.FontFamily, 9f),
             };
             queueFlow = new FlowLayoutPanel
             {
@@ -156,73 +75,99 @@ namespace RcloneMount
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
                 AutoScroll = true,
-                BackColor = Theme.SurfaceRaised,
-                Padding = new Padding(0),
+                BackColor = Theme.SurfaceBase,
                 Visible = false,
             };
             queueFlow.Resize += (_, _) =>
             {
-                var w = queueFlow.ClientSize.Width;
-                if (w <= 0) return;
                 foreach (Control c in queueFlow.Controls)
-                {
-                    if (c is QueueRow qr) qr.Width = w;
-                    else if (c is MountActivityRow mr) mr.Width = w;
-                }
+                    if (c is TransferCard card) card.Width = CardWidth();
+                FitTransferCards(); // narrower cards may change height
             };
             queueHost.Controls.Add(queueFlow);
             queueHost.Controls.Add(queueEmpty);
 
             historyHeader = new Label
             {
-                Text = "HISTORY",
-                Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold),
-                ForeColor = Theme.TextTertiary,
-                Dock = DockStyle.Fill,
-                TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(2, 10, 0, 4),
+                Dock = DockStyle.Top,
+                Font = new Font(Font.FontFamily, 8.75f, FontStyle.Bold),
+                ForeColor = Theme.TextSecondary,
+                TextAlign = ContentAlignment.BottomLeft,
+            };
+            historyHeader.Height = Line(historyHeader.Font) + 14;
+
+            var columns = new Panel { Dock = DockStyle.Top, BackColor = Theme.SurfaceRaised, Font = new Font(Font.FontFamily, 8.25f, FontStyle.Bold) };
+            columns.Height = Line(columns.Font) + 12;
+            columns.Paint += (_, e) =>
+            {
+                var row = new Rectangle(0, 0, historyList!.Width - SystemInformation.VerticalScrollBarWidth, columns.Height);
+                var cells = HistoryColumns(row, historyList.Font);
+                var names = new[] { "Time", "File", "Drive or job", "Size", "Result" };
+                for (var i = 0; i < cells.Length; i++)
+                    TextRenderer.DrawText(e.Graphics, names[i], columns.Font, cells[i], Theme.TextSecondary, CellText);
+                using var pen = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(pen, 0, columns.Height - 1, columns.Width, columns.Height - 1);
             };
 
             var historyHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
             historyEmpty = new Label
             {
-                Text = "No completed transfers yet — check back after a file finishes uploading or downloading.",
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
-                ForeColor = Theme.TextTertiary,
-                Font = new Font(Font.FontFamily, 9.5f)
+                ForeColor = Theme.TextSecondary,
+                Font = new Font(Font.FontFamily, 9f),
             };
             historyList = new ListBox
             {
                 Dock = DockStyle.Fill,
                 BackColor = Theme.SurfaceRaised,
                 ForeColor = Theme.TextPrimary,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
                 DrawMode = DrawMode.OwnerDrawFixed,
-                ItemHeight = 40,
                 IntegralHeight = false,
                 Visible = false,
                 FormattingEnabled = true,
+                AccessibleName = "Finished files",
             };
+            historyList.ItemHeight = Line(historyList.Font) + 12;
             // Rows are owner-drawn; this text is what screen readers announce.
             historyList.Format += (_, e) =>
             {
                 if (e.ListItem is TransferHistoryEntry t) e.Value = DescribeHistoryEntry(t);
             };
             historyList.DrawItem += HistoryList_DrawItem;
+            historyList.Resize += (_, _) => { columns.Invalidate(); historyList.Invalidate(); };
             historyHost.Controls.Add(historyList);
             historyHost.Controls.Add(historyEmpty);
 
-            grid.Controls.Add(activeHeader,    0, 0);
-            grid.Controls.Add(queueHost,       0, 1);
-            grid.Controls.Add(historyHeader,   0, 2);
-            grid.Controls.Add(historyHost,     0, 3);
+            // The right padding ends the table where the cards end, left of the list's scrollbar gutter.
+            historyBlock = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Padding = new Padding(0, 0, SystemInformation.VerticalScrollBarWidth, 0) };
+            historyBlock.Controls.Add(historyHost);
+            historyBlock.Controls.Add(columns);
+            historyBlock.Controls.Add(historyHeader);
 
-            tabTransfers.Controls.Add(grid);
+            transferBody = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
+            transferBody.Controls.Add(historyBlock);
+            transferBody.Controls.Add(queueHost); // docks last-added first: cards, then the table
+            transferBody.Resize += (_, _) => FitTransferCards();
+
+            tabTransfers.Controls.Add(transferBody);
+            tabTransfers.Controls.Add(header);
+            (queueHost.TabIndex, historyBlock.TabIndex) = (0, 1); // cards before the table
+            (header.TabIndex, transferBody.TabIndex) = (0, 1);
 
             NativeTheme.ApplyDarkChromeIfDark(historyList);
+            NativeTheme.ApplyDarkChromeIfDark(queueFlow);
 
             RefreshActiveList();
+            RefreshTransferHistoryList();
+            // "42 min ago" and "today" are worked out when drawn, so redo them each time the page opens.
+            tabTransfers.VisibleChanged += (_, _) =>
+            {
+                if (!tabTransfers.Visible) return;
+                RefreshActiveList();
+                RefreshTransferHistoryList();
+            };
 
             // Prime the in-memory tail from disk. Fire-and-forget so tab construction
             // isn't blocked on I/O; RefreshTransferHistoryList paints once loaded.
@@ -235,6 +180,82 @@ namespace RcloneMount
             // next app restart.
             TransferHistoryService.EntriesAppended += OnHistoryEntriesAppended;
             Disposed += (_, _) => TransferHistoryService.EntriesAppended -= OnHistoryEntriesAppended;
+        }
+
+        private enum TransferFilter { All, Running, Failed, Finished }
+        private TransferFilter transferFilter;
+        private Label? transferSummary;
+        private Button? btnNewTransfer;
+        private Panel? transferBody;
+        private Panel? queueHost;
+        private Panel? historyBlock;
+
+        // For the side bar: raised on the UI thread when a count changes.
+        internal event Action? TransfersChanged;
+        private (int Running, int Waiting, int Failed) transferCounts;
+
+        // Failed job runs of today, plus each file a drive failed to move today. A failed job's own
+        // history row is not counted again.
+        internal int FailedTodayCount
+        {
+            get
+            {
+                static bool Today(DateTime utc) => utc.ToLocalTime().Date == DateTime.Today;
+                var runs = jobQueue?.Snapshot().Count(r => r.State == JobRunState.Failed && r.FinishedUtc is { } t && Today(t)) ?? 0;
+                return runs + transferHistory
+                    .Where(h => h.Job.Length == 0 && h.Error.Length > 0 && Today(h.CompletedAtUtc))
+                    .Select(h => (h.RemoteName, h.FileName)).Distinct().Count();
+            }
+        }
+
+        private void ShowTransferSummary()
+        {
+            var runs = jobQueue?.Snapshot() ?? Array.Empty<JobRun>();
+            var counts = (Running: runs.Count(r => r.State == JobRunState.Running),
+                Waiting: runs.Count(r => r.State == JobRunState.Queued), Failed: FailedTodayCount);
+            if (transferSummary is not null)
+                transferSummary.Text = $"{counts.Running} running · {counts.Waiting} waiting · {counts.Failed} failed today";
+            if (btnNewTransfer is not null) btnNewTransfer.Enabled = jobService is not null && remotes.Count > 0;
+            if (counts == transferCounts) return;
+            transferCounts = counts;
+            TransfersChanged?.Invoke();
+        }
+
+        private void OpenNewTransfer()
+        {
+            if (jobService is null || remotes.Count == 0) return; // the button is off then
+            NewTransferDialog(remotes[0].Name, "", TransferOperation.Copy, UpsertJob).Show(this);
+        }
+
+        // From Width, not ClientSize: the same whether or not the scrollbar shows yet.
+        private int CardWidth() => Math.Max(300, queueFlow!.Width - SystemInformation.VerticalScrollBarWidth);
+
+        // The cards take what they need and leave the table its headings and three rows.
+        private void FitTransferCards()
+        {
+            if (queueHost is null || queueFlow is null || queueEmpty is null || historyBlock is null || transferBody is null || historyList is null) return;
+            var fill = transferFilter == TransferFilter.Running;
+            historyBlock.Visible = !fill;
+            queueHost.Dock = fill ? DockStyle.Fill : DockStyle.Top;
+            if (fill) return;
+            var cards = queueFlow.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical);
+            if (cards == 0) cards = 4 * TextRenderer.MeasureText("Ag", queueEmpty.Font).Height;
+            var table = 2 * (historyHeader?.Height ?? 0) + 3 * historyList.ItemHeight;
+            var room = Math.Max(transferBody.Height / 3, transferBody.Height - table);
+            if (cards > room)
+            {
+                // It scrolls either way: end the first screen under a whole card, not through the next thing.
+                int bottom = 0, whole = 0;
+                foreach (Control c in queueFlow.Controls)
+                {
+                    bottom += c.Height + c.Margin.Vertical;
+                    if (bottom > room) break;
+                    if (c is TransferCard) whole = bottom;
+                }
+                if (whole > 0) room = whole;
+            }
+            queueHost.Height = Math.Min(cards, room);
+            queueHost.PerformLayout(); // set while the page is first laid out, the height does not reach the list
         }
 
         private void OnHistoryEntriesAppended(IReadOnlyList<TransferHistoryEntry> entries)
@@ -253,42 +274,11 @@ namespace RcloneMount
             }));
         }
 
-        // Rebuild the JOBS list from the in-memory `jobs` collection. Cheap — jobs
-        // count is expected to stay small (dozens, not thousands) so we recreate
-        // rows on every change rather than doing MountRow-style reconcile-in-place.
-        private void RefreshJobsList()
-        {
-            if (jobsFlow is null || jobsEmpty is null) return;
-            jobsFlow.SuspendLayout();
-            foreach (Control c in jobsFlow.Controls) c.Dispose();
-            jobsFlow.Controls.Clear();
-
-            var any = jobs.Count > 0;
-            jobsEmpty.Visible = !any;
-            jobsFlow.Visible = any;
-
-            if (any)
-            {
-                var w = jobsFlow.ClientSize.Width;
-                foreach (var j in jobs)
-                {
-                    var row = new JobRow { Width = w > 0 ? w : 400, Margin = new Padding(0, 0, 0, 2) };
-                    var captured = j;
-                    row.RunRequested    += (_, _) => RunSavedJob(captured);
-                    row.EditRequested   += (_, _) => EditSavedJob(captured);
-                    row.DeleteRequested += async (_, _) => await DeleteSavedJobAsync(captured);
-                    row.Bind(j);
-                    jobsFlow.Controls.Add(row);
-                }
-            }
-            jobsFlow.ResumeLayout();
-        }
-
         private void OpenNewJobDialog()
         {
             if (jobService is null || remotes.Count == 0)
             {
-                MessageBox.Show(this, "You need at least one remote before you can create a job.", "New job", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "You need at least one account before you can create a job.", "New job", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             // Default source = first remote's root. User can pick another dest and
@@ -338,6 +328,8 @@ namespace RcloneMount
                 BeginInvoke(new Action(() =>
                 {
                     RefreshActiveList();
+                    ArrangeJobs(); // Running now, Waiting, Stop
+                    RefreshJobLines(); // "Running now" or "Waiting"
                     UpdatePowerGuard();
                 }));
             }
@@ -352,8 +344,7 @@ namespace RcloneMount
         private void NotifyFailure(Models.JobRun run)
         {
             if (run.State != Models.JobRunState.Failed || !failureNotified.Add(run.Id)) return;
-            var why = run.LastError ?? run.Outcome ?? "unknown error";
-            if (why.Length > 150) why = why[..150] + "…";
+            var why = TransferCard.SafeError(run.LastError ?? run.Outcome ?? "unknown error", 150);
             Notify("Transfer job failed", $"{run.DisplayName}: {why}", ToolTipIcon.Error, 8000);
         }
 
@@ -396,133 +387,163 @@ namespace RcloneMount
             }
         }
 
-        // Rebuild the ACTIVE strip from the JobQueueService snapshot + the
-        // stats-poller's TransferInfo list. Called from both the queue's
-        // RunsChanged event and each stats tick (~1s). Reconciles in place —
-        // matches existing rows to their JobRun.Id / drive-letter key and
-        // just re-binds; only new rows are constructed and only vanished
-        // rows are disposed. Full-rebuild every second caused the ProgressBar
-        // to flash to zero and re-fill on each tick.
+        // Rebuild the cards from the queue snapshot and the stats poller's list. Called from both the
+        // queue's RunsChanged event and each stats tick. Reconciles in place, so a card keeps its
+        // focus and its progress bar does not flash.
         private void RefreshActiveList()
         {
+            ShowTransferSummary();
             if (queueFlow is null || queueEmpty is null) return;
-            var snap = jobQueue is null ? Array.Empty<Models.JobRun>() : jobQueue.Snapshot();
-            var mountRows = lastTransfers ?? Array.Empty<TransferInfo>();
+            var snap = jobQueue?.Snapshot() ?? Array.Empty<JobRun>();
+            var drives = lastTransfers ?? Array.Empty<TransferInfo>();
+            var show = transferFilter;
 
-            // Build the desired ordered list of (key, payload). Key is stable
-            // per logical row (JobRun.Id or drive+filename) so we can match to
-            // the existing controls without full rebuild.
-            var desired = new List<(string key, object payload)>();
-            foreach (var r in snap)
-                if (r.State == Models.JobRunState.Running) desired.Add(($"job:{r.Id}", r));
-            foreach (var r in snap)
-                if (r.State == Models.JobRunState.Queued)  desired.Add(($"job:{r.Id}", r));
-            foreach (var t in mountRows)
-                desired.Add(($"mnt:{t.DriveLetter}:{t.FileName}", t));
-            var terminals = new List<Models.JobRun>();
-            foreach (var r in snap) if (r.IsTerminal) terminals.Add(r);
-            terminals.Sort((a, b) => (b.FinishedUtc ?? DateTime.MinValue).CompareTo(a.FinishedUtc ?? DateTime.MinValue));
-            foreach (var r in terminals)
-                desired.Add(($"job:{r.Id}", r));
+            // Key is stable per logical card (JobRun.Id or drive+filename).
+            var desired = new List<(string Key, object Item)>();
+            void Section(string name, IReadOnlyList<(string, object)> cards)
+            {
+                if (cards.Count == 0) return;
+                desired.Add(("section:" + name, $"{name}  {cards.Count}"));
+                desired.AddRange(cards);
+            }
+            IEnumerable<(string, object)> Runs(params JobRunState[] states) =>
+                snap.Where(r => states.Contains(r.State)).Select(r => ($"job:{r.Id}", (object)r));
+            IReadOnlyList<(string, object)> Newest(params JobRunState[] states) =>
+                Runs(states).OrderByDescending(c => ((JobRun)c.Item2).FinishedUtc).ToList();
 
-            var any = desired.Count > 0;
-            queueEmpty.Visible = !any;
-            queueFlow.Visible = any;
+            if (show is TransferFilter.All or TransferFilter.Failed)
+                Section("Needs attention", Newest(JobRunState.Failed));
+            if (show is TransferFilter.All or TransferFilter.Running)
+                Section("Now", Runs(JobRunState.Running)
+                    .Concat(drives.Select(t => ($"mnt:{t.DriveLetter}:{t.FileName}", (object)t)))
+                    .Concat(Runs(JobRunState.Queued)).ToList());
+            if (show is TransferFilter.All or TransferFilter.Finished)
+                Section("Finished", Newest(JobRunState.Completed, JobRunState.Cancelled));
 
+            queueEmpty.Text = jobService is null ? "Install or locate rclone in Settings to start a transfer."
+                : remotes.Count == 0 ? "Add an account first. Then you can start a transfer."
+                : show == TransferFilter.Failed ? "No failed jobs."
+                : show == TransferFilter.Finished ? "No finished jobs."
+                : "Nothing is moving now.";
+            queueEmpty.Visible = desired.Count == 0;
+            queueFlow.Visible = desired.Count > 0;
+
+            var waitingFor = snap.FirstOrDefault(r => r.State == JobRunState.Running)?.DisplayName;
             queueFlow.SuspendLayout();
             try
             {
-                // Index existing controls by Tag key.
                 var existing = new Dictionary<string, Control>(StringComparer.Ordinal);
                 foreach (Control c in queueFlow.Controls)
                     if (c.Tag is string k) existing[k] = c;
 
-                var w = queueFlow.ClientSize.Width;
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var width = CardWidth();
                 for (var i = 0; i < desired.Count; i++)
                 {
-                    var (key, payload) = desired[i];
-                    seen.Add(key);
-                    existing.TryGetValue(key, out var reuseCandidate);
-
-                    if (payload is Models.JobRun jr)
+                    var (key, item) = desired[i];
+                    if (!existing.Remove(key, out var control))
                     {
-                        QueueRow row;
-                        if (reuseCandidate is QueueRow qr)
-                            row = qr;
-                        else
+                        control = item switch
                         {
-                            if (reuseCandidate is not null)
+                            JobRun run => BuildQueueRow(run),
+                            TransferInfo t => BuildMountRow(t),
+                            _ => new Label
                             {
-                                queueFlow.Controls.Remove(reuseCandidate);
-                                reuseCandidate.Dispose();
-                            }
-                            row = BuildQueueRow(jr, w);
-                            row.Tag = key;
-                            queueFlow.Controls.Add(row);
-                        }
-                        if (w > 0 && row.Width != w) row.Width = w;
-                        row.Bind(jr);
-                        if (queueFlow.Controls.GetChildIndex(row) != i)
-                            queueFlow.Controls.SetChildIndex(row, i);
+                                AutoSize = true,
+                                Font = new Font(Font.FontFamily, 8.75f, FontStyle.Bold),
+                                ForeColor = Theme.TextSecondary,
+                            },
+                        };
+                        control.Tag = key;
+                        queueFlow.Controls.Add(control);
                     }
-                    else if (payload is TransferInfo ti)
+                    if (control is TransferCard)
                     {
-                        MountActivityRow row;
-                        if (reuseCandidate is MountActivityRow mr)
-                            row = mr;
-                        else
-                        {
-                            if (reuseCandidate is not null)
-                            {
-                                queueFlow.Controls.Remove(reuseCandidate);
-                                reuseCandidate.Dispose();
-                            }
-                            row = BuildMountRow(ti, w);
-                            row.Tag = key;
-                            queueFlow.Controls.Add(row);
-                        }
-                        if (w > 0 && row.Width != w) row.Width = w;
-                        row.Bind(ti);
-                        if (queueFlow.Controls.GetChildIndex(row) != i)
-                            queueFlow.Controls.SetChildIndex(row, i);
+                        control.Margin = new Padding(0, 0, 0, 2);
+                        control.Width = width;
                     }
+                    switch (item)
+                    {
+                        case JobRun run: ((QueueRow)control).Bind(run, waitingFor); break;
+                        case TransferInfo t: ((MountActivityRow)control).Bind(t); break;
+                        default:
+                            control.Text = (string)item;
+                            // The page header already leaves room above the first heading; more would cut a card.
+                            control.Margin = new Padding(0, i == 0 ? 0 : 8, 0, 6);
+                            break;
+                    }
+                    if (queueFlow.Controls.GetChildIndex(control) != i)
+                        queueFlow.Controls.SetChildIndex(control, i);
+                    control.TabIndex = i; // Tab follows what is on screen, not the order cards appeared
                 }
 
-                // Drop rows that no longer correspond to any desired entry.
-                var toRemove = new List<Control>();
-                foreach (Control c in queueFlow.Controls)
-                    if (c.Tag is string k && !seen.Contains(k)) toRemove.Add(c);
-                foreach (var c in toRemove)
+                foreach (var gone in existing.Values)
                 {
-                    queueFlow.Controls.Remove(c);
-                    c.Dispose();
+                    queueFlow.Controls.Remove(gone);
+                    gone.Dispose();
                 }
             }
             finally
             {
                 queueFlow.ResumeLayout();
             }
+            FitTransferCards();
         }
 
-        private QueueRow BuildQueueRow(Models.JobRun r, int width)
+        private QueueRow BuildQueueRow(JobRun r)
         {
-            var row = new QueueRow { Width = width > 0 ? width : 400, Margin = new Padding(0, 0, 0, 2) };
-            var captured = r;
-            row.CancelRequested += (_, _) => jobQueue?.Cancel(captured.Id);
-            row.RetryRequested  += (_, _) => jobQueue?.Retry(captured.Id);
-            row.RemoveRequested += (_, _) => jobQueue?.Remove(captured.Id);
-            row.Bind(r);
+            var row = new QueueRow();
+            row.CancelRequested += (_, _) => jobQueue?.Cancel(r.Id);
+            row.RetryRequested  += (_, _) => jobQueue?.Retry(r.Id);
+            row.RemoveRequested += (_, _) => jobQueue?.Remove(r.Id);
+            row.RunForRealRequested += (_, _) => RunPreviewForReal(r.Id);
+            row.ExpandedChanged += (_, _) => FitTransferCards();
+            row.DetailsRequested += (_, _) =>
+            {
+                using var box = new MountLogForm("Transfer failed", r.DisplayName, QueueRow.FailureDetails(r));
+                box.ShowDialog(this);
+            };
             return row;
         }
 
-        private MountActivityRow BuildMountRow(TransferInfo t, int width)
+        // Set by tests: the real confirmation box is modal.
+        private Func<string, DialogResult>? confirmRunForReal = null;
+
+        // The "Run for real" button of a finished dry-run: asks what a real start would have asked.
+        private void RunPreviewForReal(string runId)
         {
-            var row = new MountActivityRow { Width = width > 0 ? width : 400, Margin = new Padding(0, 0, 0, 2) };
-            var captured = t;
-            row.UnmountRequested    += (_, _) => UnmountByDriveLetter(captured.DriveLetter);
-            row.CopyLocallyRequested += (_, _) => CopyMountFileLocally(captured);
-            row.Bind(t);
+            var run = jobQueue?.Snapshot().FirstOrDefault(r => r.Id == runId);
+            if (run is not { CanRunForReal: true }) return;
+            var s = run.Spec;
+            var deletes = run.Activity.PlannedDeletes;
+            var permanent = "";
+            IReadOnlyList<string> asked = Array.Empty<string>();
+            if (s.HardDelete)
+            {
+                // From the list as it is now. The run works its flags out again just before it starts, but only
+                // from those asked about here.
+                var (sides, applied) = TransferDialog.DeleteSides(s.Operation, s.SourceRemote, s.DestRemote, remotes, s.ExtraArgs);
+                permanent = TransferDialog.PermanentWarning(sides, applied, s.SourceSpec, s.DestSpec);
+                asked = HardDeletePolicy.Args(applied);
+            }
+            var warn = TransferDialog.RunWarning(s.Operation, s.Resync, s.SourceSpec, s.DestSpec, permanent)
+                ?? (deletes > 0 ? ("Destructive operation", "This run will DELETE files.\n\nContinue?") : ((string, string)?)null);
+            if (warn is var (title, question))
+            {
+                var changes = run.Activity.PlannedTotal;
+                var message = $"The preview from {TransferCard.Ago(run.FinishedUtc ?? DateTime.UtcNow)} listed {changes:N0} "
+                    + $"{(changes == 1 ? "change" : "changes")}, {deletes:N0} to delete. Files may have changed since; "
+                    + $"the run uses what is there now.\n\n{question}";
+                if ((confirmRunForReal?.Invoke(message) ?? ConfirmDialog.Show(this, title, message, "Run")) != DialogResult.Yes)
+                    return;
+            }
+            jobQueue!.RunForReal(runId, asked);
+        }
+
+        private MountActivityRow BuildMountRow(TransferInfo t)
+        {
+            var row = new MountActivityRow();
+            row.UnmountRequested     += (_, _) => UnmountByDriveLetter(t.DriveLetter);
+            row.CopyLocallyRequested += (_, _) => KeepCopyDialog(row.Transfer)?.Show(this);
             return row;
         }
 
@@ -537,55 +558,36 @@ namespace RcloneMount
             if (mount is null) return;
 
             var res = MessageBox.Show(this,
-                $"Unmount {driveLetter}?\n\n"
+                $"Disconnect {driveLetter}?\n\n"
                 + $"This stops EVERY file read/write currently flowing through {driveLetter}, "
                 + $"not just this one row. Apps with files open on {driveLetter} will see I/O errors.",
-                "Unmount drive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                "Disconnect drive", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
             if (res != DialogResult.Yes) return;
-            if (!await UploadsGuardAsync(new[] { mount }, "Unmount", interactive: true)) return;
+            if (!await UploadsGuardAsync(new[] { mount }, "Disconnect", interactive: true)) return;
             KeepUnmounted(mount);
 
             try
             {
                 await mountService.UnmountAsync(mount);
-                activityLog.Info($"Drive {driveLetter} unmounted (from ACTIVE row).");
+                activityLog.Info($"Drive {driveLetter} disconnected (from Transfers).");
             }
             catch (Exception ex)
             {
-                activityLog.Error($"Unmount {driveLetter} failed: {ex.Message}");
-                MessageBox.Show(this, "Unmount failed: " + ex.Message, "Unmount drive", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                activityLog.Error($"Disconnect {driveLetter} failed: {ex.Message}");
+                MessageBox.Show(this, "Could not disconnect: " + ex.Message, "Disconnect drive", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        // Convert a live mount VFS read into a real one-shot JobRun that
-        // copies the file to a user-picked local folder. Useful when a file
-        // keeps being re-fetched from the remote — cache it locally once.
-        private void CopyMountFileLocally(TransferInfo t)
+        // The transfer dialog set to copy one file a drive is reading into this PC's Downloads.
+        private TransferDialog? KeepCopyDialog(TransferInfo t)
         {
-            if (jobQueue is null || string.IsNullOrEmpty(t.FileName)) return;
-
-            using var picker = new FolderBrowserDialog
-            {
-                Description = $"Pick a local folder to copy '{System.IO.Path.GetFileName(t.FileName)}' into",
-                UseDescriptionForTitle = true,
-                ShowNewFolderButton = true,
-            };
-            if (picker.ShowDialog(this) != DialogResult.OK) return;
-
-            var spec = new JobSpec
-            {
-                Operation = TransferOperation.Copy,
-                SourceRemote = t.RemoteName,
-                SourcePath = t.FileName,
-                DestRemote = "",
-                DestPath = picker.SelectedPath,
-                DryRun = false,
-            };
-            var name = $"Copy '{System.IO.Path.GetFileName(t.FileName)}' from {t.RemoteName}";
-            jobQueue.Enqueue(spec, name);
+            if (string.IsNullOrEmpty(t.FileName)) return null;
+            // rclone names the file from the drive's root, which may be a folder of the account.
+            var root = mounts.Find(m => string.Equals(m.DriveLetter, t.DriveLetter, StringComparison.OrdinalIgnoreCase))?.RemotePath?.Trim('/') ?? "";
+            var dialog = NewTransferDialog(t.RemoteName, root.Length == 0 ? t.FileName : $"{root}/{t.FileName}", TransferOperation.Copy);
+            dialog.CopyToThisPc(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"));
+            return dialog;
         }
-
-        private void EditSavedJob(TransferJob job) => RunSavedJob(job);
 
         // Set by tests: the real confirmation box is modal.
         private Func<string, DialogResult>? confirmJobDelete = null;
@@ -634,10 +636,16 @@ namespace RcloneMount
             return changed;
         }
 
-        internal static void UpsertInto(List<TransferJob> jobs, TransferJob incoming)
+        internal static void UpsertInto(List<TransferJob> jobs, TransferJob incoming, DateTimeOffset? now = null)
         {
             var idx = jobs.FindIndex(j => j.Id == incoming.Id);
-            if (idx < 0) { jobs.Add(incoming); return; }
+            if (idx < 0)
+            {
+                // A new job whose time today has passed starts at the next slot, not at once.
+                Schedule.SkipMissed(incoming, now ?? DateTimeOffset.Now);
+                jobs.Add(incoming);
+                return;
+            }
             // The dialog only knows the editable fields; keep the run history and the schedule
             // watermark, or editing a job would make it fire again today. A run still in progress
             // is recorded on the new object by CompleteRun.
@@ -653,12 +661,13 @@ namespace RcloneMount
                 incoming.LastScheduledFireUtc = DateTime.UtcNow;
             incoming.LastRunUtc = old.LastRunUtc;
             incoming.LastResultKind = old.LastResultKind;
+            incoming.SchedulePaused = old.SchedulePaused && !string.IsNullOrEmpty(incoming.Schedule);
             incoming.InFlight = old.InFlight;
             incoming.InFlightStartedUtc = old.InFlightStartedUtc;
             jobs[idx] = incoming;
         }
 
-        private static TransferOperation ParseOp(string s) => s switch
+        internal static TransferOperation ParseOp(string s) => s switch
         {
             "Sync" => TransferOperation.Sync,
             "Move" => TransferOperation.Move,
@@ -683,84 +692,84 @@ namespace RcloneMount
 
         private void RefreshTransferHistoryList()
         {
-            if (historyList is null || historyEmpty is null) return;
-            var hasAny = transferHistory.Count > 0;
-            historyEmpty.Visible = !hasAny;
-            historyList.Visible = hasAny;
+            ShowTransferSummary(); // a drive's failed file counts too
+            if (historyList is null || historyEmpty is null || historyHeader is null) return;
+            var shown = transferHistory.Where(e => transferFilter switch
+            {
+                TransferFilter.Failed => e.Error.Length > 0,
+                TransferFilter.Finished => true,
+                _ => e.CompletedAtUtc.ToLocalTime().Date == DateTime.Today,
+            }).ToArray();
+            (historyHeader.Text, historyEmpty.Text) = transferFilter switch
+            {
+                TransferFilter.Failed => ("Failed files", "No failed files."),
+                TransferFilter.Finished => ("History", "No finished files yet."),
+                _ => ("Today", "Nothing finished today. Finished shows earlier files."),
+            };
+            historyEmpty.Visible = shown.Length == 0;
+            historyList.Visible = shown.Length > 0;
+            // Refilled whole, so put the chosen entry and the scroll position back.
+            var selected = historyList.SelectedItem;
+            var top = historyList.TopIndex;
             historyList.BeginUpdate();
             historyList.Items.Clear();
-            foreach (var e in transferHistory) historyList.Items.Add(e);
+            historyList.Items.AddRange(shown);
+            if (selected is not null) historyList.SelectedItem = selected;
+            if (top < historyList.Items.Count) historyList.TopIndex = top;
             historyList.EndUpdate();
         }
 
+        private const TextFormatFlags CellText = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis
+            | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+
+        // Time, File, Drive or job, Size, Result. File takes what the others leave.
+        private static Rectangle[] HistoryColumns(Rectangle row, Font font)
+        {
+            int Fit(string widest) => TextRenderer.MeasureText(widest, font).Width + 12;
+            int time = Fit("Dec 28 00:00"), size = Fit("999.9 MB"), result = Fit("✓ Downloaded · 59m 59s");
+            var source = row.Width / 5;
+            var file = Math.Max(80, row.Width - time - source - size - result - 10);
+            var x = row.X + 10;
+            return new[] { time, file, source, size, result }.Select(w =>
+            {
+                var cell = new Rectangle(x, row.Y, w - 8, row.Height);
+                x += w;
+                return cell;
+            }).ToArray();
+        }
+
+        private static string HistorySource(TransferHistoryEntry t) =>
+            t.Job.Length > 0 ? t.Job : $"{t.DriveLetter} {t.RemoteName}".Trim();
+
         private void HistoryList_DrawItem(object? sender, DrawItemEventArgs e)
         {
-            if (sender is not ListBox list) return;
-            if (e.Index < 0) return;
+            if (sender is not ListBox list || e.Index < 0 || list.Items[e.Index] is not TransferHistoryEntry t) return;
             var selected = (e.State & DrawItemState.Selected) != 0;
-            var bg = selected ? Theme.Accent : Theme.SurfaceRaised;
+            var failed = t.Error.Length > 0;
             var fg = selected ? Theme.TextOnAccent : Theme.TextPrimary;
-            var subFg = selected ? Theme.TextOnAccent : Theme.TextSecondary;
+            var sub = selected ? Theme.TextOnAccent : Theme.TextSecondary;
+            var mark = selected ? Theme.TextOnAccent : failed ? Theme.Critical : Theme.Good;
 
-            using (var b = new SolidBrush(bg))
+            using (var b = new SolidBrush(selected ? Theme.AccentFill : Theme.SurfaceRaised))
                 e.Graphics.FillRectangle(b, e.Bounds);
             using (var pen = new Pen(Theme.BorderSubtle))
-                e.Graphics.DrawLine(pen, e.Bounds.Left + 6, e.Bounds.Bottom - 1, e.Bounds.Right - 6, e.Bounds.Bottom - 1);
+                e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
 
-            if (list.Items[e.Index] is not TransferHistoryEntry t) return;
-
-            // Direction chip
             var arrow = t.Direction switch { "up" => "↑", "down" => "↓", _ => "•" };
-            var chipRect = new Rectangle(e.Bounds.Left + 10, e.Bounds.Top + 6, 28, 24);
-            var chipColour = string.IsNullOrEmpty(t.Error)
-                ? (selected ? Theme.AccentHover : Theme.AccentTint)
-                : Theme.CriticalTint;
-            var chipFgColour = string.IsNullOrEmpty(t.Error)
-                ? (selected ? Theme.TextOnAccent : Theme.Accent)
-                : Theme.Critical;
-            using (var chipBg = new SolidBrush(chipColour))
-            using (var path = Drawing.RoundedRect(chipRect, 4))
-                e.Graphics.FillPath(chipBg, path);
-            using (var chipFont = new Font(FontFamily.GenericSansSerif, 11f, FontStyle.Bold))
-            using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            using (var chipFg = new SolidBrush(chipFgColour))
-                e.Graphics.DrawString(arrow, chipFont, chipFg, chipRect, fmt);
-
-            // Title: filename
-            var titleFont = new Font(Font.FontFamily, 9.5f, FontStyle.Bold);
-            var titleRect = new Rectangle(chipRect.Right + 12, e.Bounds.Top + 3, e.Bounds.Width - chipRect.Width - 180, 18);
-            var displayName = string.IsNullOrEmpty(t.FileName) ? "(unnamed)" : t.FileName;
-            TextRenderer.DrawText(e.Graphics, displayName, titleFont, titleRect, fg,
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
-            titleFont.Dispose();
-
-            // Meta line: [Job] · remote · size · duration · error?
-            // Job stamp goes first so scanning the list for "which job did that?"
-            // works without opening each row. Empty for mount-side rows.
-            var pieces = new System.Collections.Generic.List<string>();
-            if (!string.IsNullOrEmpty(t.Job))
-                pieces.Add("Job: " + t.Job);
-            pieces.Add($"{t.DriveLetter} {t.RemoteName}".Trim());
-            pieces.Add(FormatBytes(t.SizeBytes));
-            if (t.DurationMs is long d && d > 0)
-                pieces.Add(FormatDuration(d / 1000.0));
-            if (!string.IsNullOrEmpty(t.Error))
-                pieces.Add("ERROR: " + t.Error);
-            var meta = string.Join(" · ", pieces);
-            var metaFont = new Font(Font.FontFamily, 8.25f);
-            var metaRect = new Rectangle(chipRect.Right + 12, e.Bounds.Top + 21, e.Bounds.Width - chipRect.Width - 180, 16);
-            var metaColour = string.IsNullOrEmpty(t.Error) ? subFg : Theme.Critical;
-            TextRenderer.DrawText(e.Graphics, meta, metaFont, metaRect, metaColour,
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
-            metaFont.Dispose();
-
-            // Timestamp on the right
-            var tsText = FormatHistoryTime(t.CompletedAtUtc);
-            var tsFont = new Font(Font.FontFamily, 8.25f);
-            var tsRect = new Rectangle(e.Bounds.Right - 130, e.Bounds.Top + 12, 118, 18);
-            TextRenderer.DrawText(e.Graphics, tsText, tsFont, tsRect, subFg,
-                TextFormatFlags.NoPrefix | TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-            tsFont.Dispose();
+            var done = t.Direction switch { "up" => "Uploaded", "down" => "Downloaded", "del" => "Deleted", _ => "Done" };
+            if (t.DurationMs is long ms && ms >= 1000) done += " · " + FormatDuration(ms / 1000.0);
+            var texts = new (string Text, Color Colour)[]
+            {
+                (FormatHistoryTime(t.CompletedAtUtc), sub),
+                ($"{arrow} {(t.FileName.Length == 0 ? "(unnamed)" : t.FileName)}", fg),
+                (HistorySource(t), sub),
+                (FormatBytes(t.SizeBytes), sub),
+                (failed ? "✕ " + TransferCard.Failure("Failed", TransferCard.SafeError(t.Error), ": ") : "✓ " + done, mark),
+            };
+            var cells = HistoryColumns(e.Bounds, list.Font);
+            for (var i = 0; i < cells.Length; i++)
+                TextRenderer.DrawText(e.Graphics, texts[i].Text, list.Font, cells[i], texts[i].Colour, CellText);
+            e.DrawFocusRectangle();
         }
 
         private static string DescribeHistoryEntry(TransferHistoryEntry t)
@@ -768,7 +777,10 @@ namespace RcloneMount
             var name = string.IsNullOrEmpty(t.FileName) ? "(unnamed)" : t.FileName;
             var direction = t.Direction switch { "up" => "upload", "down" => "download", _ => "transfer" };
             var text = $"{name}, {direction}, {FormatBytes(t.SizeBytes)}, {FormatHistoryTime(t.CompletedAtUtc)}";
-            return string.IsNullOrEmpty(t.Error) ? text : $"{text}, failed: {t.Error}";
+            if (HistorySource(t) is { Length: > 0 } source) text += ", " + source;
+            if (string.IsNullOrEmpty(t.Error)) return text;
+            var error = TransferCard.SafeError(t.Error);
+            return error.StartsWith("Failed", StringComparison.Ordinal) ? $"{text}, {error}" : $"{text}, failed: {error}";
         }
 
         private static string FormatHistoryTime(DateTime completedUtc)

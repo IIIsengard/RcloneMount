@@ -22,7 +22,7 @@ namespace RcloneMount.Models
 
         internal static string? DeletedError(string remote) =>
             DeletedName(remote) is { } name // deleted here, or renamed or deleted outside the app
-                ? $"Remote \"{name}\" is no longer in the rclone configuration. Edit the job and pick a remote." : null;
+                ? $"Account \"{name}\" is no longer in the rclone configuration. Edit the job and pick an account." : null;
 
         // True when `remote` names a configured remote that `read` lacks. Not local disk, a deleted mark
         // or an on-the-fly ":backend:".
@@ -53,11 +53,14 @@ namespace RcloneMount.Models
         internal static bool BringsConfigAccess(IEnumerable<string> flags) =>
             flags.Any(f => f.Split('=')[0] is "--config" or "--password-command");
 
-        // The file the --config flag names (rclone takes the last one; "" when it names none); null without the flag.
-        internal static string? ConfigFlag(IEnumerable<string> flags)
+        // The file the --config flag names; null without the flag.
+        internal static string? ConfigFlag(IEnumerable<string> flags) => FlagValue(flags, "--config");
+
+        // What the flag `name` is set to (rclone takes the last one; "" when it names nothing); null without it.
+        internal static string? FlagValue(IEnumerable<string> flags, string name)
         {
             var all = flags.ToList();
-            var i = all.FindLastIndex(f => f.Split('=')[0] == "--config");
+            var i = all.FindLastIndex(f => f.Split('=')[0] == name);
             if (i < 0) return null;
             if (all[i].Contains('=')) return all[i][(all[i].IndexOf('=') + 1)..];
             return i + 1 < all.Count ? all[i + 1] : "";
@@ -72,7 +75,7 @@ namespace RcloneMount.Models
         // one-letter name as a drive ("q:" is Q:), even when a remote of that name exists.
         internal static string? DriveLetterError(string name) =>
             name.Length == 1 && char.IsAsciiLetter(name[0])
-                ? $"Windows reads \"{name}:\" as drive {char.ToUpperInvariant(name[0])}:. Rename the remote to two or more characters."
+                ? $"Windows reads \"{name}:\" as drive {char.ToUpperInvariant(name[0])}:. Rename the account to two or more characters."
                 : null;
 
         // rclone's built-in Google client_id (blank client_id) is being retired. Service-account

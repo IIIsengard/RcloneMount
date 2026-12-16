@@ -49,7 +49,7 @@ namespace RcloneMount.UI
                 .Where(p => !HiddenLegacyProviders.Contains(p.Name))
                 .ToList();
             Icon = AppIcon.Get();
-            Text = "Choose service";
+            Text = "Choose account type";
             ClientSize = new Size(560, 480);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -80,23 +80,28 @@ namespace RcloneMount.UI
                 Location = new Point(12, 332),
                 Size = new Size(528, 100),
                 Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-                BorderStyle = BorderStyle.FixedSingle,
                 TextAlign = ContentAlignment.TopLeft,
                 Padding = new Padding(6),
                 AutoEllipsis = true
             };
 
-            btnOk = new Button { Text = "Next", Location = new Point(360, 440), Size = new Size(85, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            lblDescription.Paint += (_, e) =>
+            {
+                using var line = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawRectangle(line, 0, 0, lblDescription.Width - 1, lblDescription.Height - 1);
+            };
+
+            btnOk = new GlyphButton { Text = "Next", Primary = true, Location = new Point(360, 440), Size = new Size(85, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
             btnOk.Click += (_, _) => AcceptSelection();
-            btnCancel = new Button { Text = "Cancel", Location = new Point(455, 440), Size = new Size(85, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            btnOk.Enabled = false; // until a service is picked
+            btnCancel = new GlyphButton { Text = "Cancel", Location = new Point(455, 440), Size = new Size(85, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
 
             AcceptButton = btnOk;
             CancelButton = btnCancel;
 
             Controls.AddRange(new Control[] { lblSearch, txtSearch, lstProviders, lblDescription, btnOk, btnCancel });
 
-            DialogTheme.Apply(this);
-            RoundedButtons.Apply(this);
+            DialogTheme.ApplyPanel(this);
 
             Repopulate();
         }
@@ -111,8 +116,11 @@ namespace RcloneMount.UI
             "ftp", "sftp", "smb", "webdav", "http", "local"
         };
 
+        // Listed first in their section, in this order.
+        private static readonly string[] Popular = { "drive", "onedrive", "dropbox" };
+
         private const string GroupCloud     = "Cloud storage";
-        private const string GroupS3        = "S3-compatible services";
+        private const string GroupS3        = "S3-compatible providers";
         private const string GroupWebdav    = "WebDAV vendors";
         private const string GroupProtocols = "Protocols & local";
         private const string GroupVirtual   = "Virtual (wrappers)";
@@ -158,24 +166,19 @@ namespace RcloneMount.UI
             var byGroup = filtered.ToLookup(r => r.Group);
             foreach (var group in order)
             {
-                // Sort within each section by what the user actually sees on the row.
-                var items = byGroup[group].OrderBy(r => r.DisplayLabel, StringComparer.OrdinalIgnoreCase).ToList();
+                // Popular services first, then by what the user actually sees on the row.
+                var items = byGroup[group]
+                    .OrderBy(r => Array.IndexOf(Popular, r.Provider.Name) is var i && i >= 0 ? i : Popular.Length)
+                    .ThenBy(r => r.DisplayLabel, StringComparer.OrdinalIgnoreCase).ToList();
                 if (items.Count == 0) continue;
                 lstProviders.Items.Add(new SectionHeader(group));
                 foreach (var r in items) lstProviders.Items.Add(r);
             }
 
             lstProviders.EndUpdate();
-            SelectFirstProvider();
-        }
-
-        private void SelectFirstProvider()
-        {
-            for (int i = 0; i < lstProviders.Items.Count; i++)
-            {
-                if (lstProviders.Items[i] is PickerRow) { lstProviders.SelectedIndex = i; return; }
-            }
-            lblDescription.Text = string.Empty;
+            // Nothing is picked for the user; clearing the items raises no selection event.
+            lastGoodSelection = -1;
+            UpdateDescription();
         }
 
         private int lastGoodSelection = -1;
@@ -210,6 +213,7 @@ namespace RcloneMount.UI
 
         private void UpdateDescription()
         {
+            btnOk.Enabled = lstProviders.SelectedItem is PickerRow;
             if (lstProviders.SelectedItem is PickerRow row)
                 lblDescription.Text = row.DescriptionText;
             else
@@ -237,7 +241,7 @@ namespace RcloneMount.UI
                 g.FillRectangle(bg, e.Bounds);
                 using var headerFont = new Font(Font.FontFamily, Font.Size - 0.5f, FontStyle.Bold);
                 var textRect = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 16, e.Bounds.Height);
-                TextRenderer.DrawText(g, header.Title.ToUpperInvariant(), headerFont, textRect,
+                TextRenderer.DrawText(g, header.Title, headerFont, textRect,
                     Theme.TextSecondary,
                     TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Bottom | TextFormatFlags.Left);
                 using var linePen = new Pen(Theme.TextSecondary) { DashStyle = DashStyle.Dot };
@@ -247,7 +251,7 @@ namespace RcloneMount.UI
             }
 
             var selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-            using (var bg = new SolidBrush(selected ? Theme.Accent : lstProviders.BackColor))
+            using (var bg = new SolidBrush(selected ? Theme.AccentFill : lstProviders.BackColor))
                 g.FillRectangle(bg, e.Bounds);
 
             var row = (PickerRow)entry!;
@@ -299,11 +303,11 @@ namespace RcloneMount.UI
                 // the generic cloud group where users won't think to look.
                 if (string.Equals(p.Name, "s3", StringComparison.OrdinalIgnoreCase))
                 {
-                    const string label = "Other S3 Compliant Server";
+                    const string label = "Other S3-compatible server";
                     const string description =
                         "Configure any S3-compatible storage endpoint not listed above. " +
                         "You'll need the endpoint URL, access key, and secret key from your provider.";
-                    var search = $"{p.Name} {p.Description} other s3 compliant";
+                    var search = $"{p.Name} {p.Description} other s3 compliant s3-compatible server";
                     return new PickerRow(p, GroupS3, label, description, p.Name ?? "", search, null);
                 }
 

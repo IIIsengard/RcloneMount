@@ -35,6 +35,17 @@ The app has screens for the common tasks only. For everything else:
 - **Extra rclone flags** on a saved job adds any rclone flags to that job, for example
   `--bwlimit 10M --exclude "*.tmp"`.
 
+## Permanent delete
+
+A Copy, Sync or Move job can delete files for good instead of putting them in the service's
+recycle bin. Tick **Delete permanently (skip the recycle bin)** in the job window. It is off by
+default, and it only works for services where rclone has an option for it, such as MEGA, Google
+Drive, OneDrive and Backblaze B2. The note under the box says which accounts it applies to.
+
+Before a real run you are asked first, and Enter answers No. A job saved with a schedule is asked
+about once, when you save it. Deleted files cannot be recovered. Jobs with the box ticked say
+"permanent delete" on the Jobs page.
+
 ## Command line
 
 The commands are sent to the running tray app.
@@ -80,11 +91,11 @@ RcloneMount has no account, no telemetry and no analytics. Settings, logs and tr
 
 The app contacts the network only for updates, and only these hosts: `api.github.com` and `github.com` (releases of RcloneMount, rclone and WinFsp; the RcloneMount update feed; the rclone zip and the WinFsp installer are downloaded from the release pages there).
 
-- At startup, if **Check for Updates** is on in Settings (the default).
+- At startup, if **Check for updates at startup** is on in Settings (the default).
 - When you click Check or Install in Settings.
-- By itself, if **Auto-Install Updates** is on.
+- By itself, if **Auto-install updates** is on.
 
-These are ordinary HTTPS requests, so GitHub sees your IP address and the app name (User-Agent). Turn off **Check for Updates** to stop the startup check.
+These are ordinary HTTPS requests, so GitHub sees your IP address and the app name (User-Agent). Turn off **Check for updates at startup** to stop the startup check.
 
 rclone itself talks only to the cloud providers you set up. Their privacy terms apply to that traffic.
 

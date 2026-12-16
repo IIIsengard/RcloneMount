@@ -32,7 +32,11 @@ namespace RcloneMount
         {
             if (schedulerTimer is not null) return;
             schedulerTimer = new System.Windows.Forms.Timer { Interval = 30_000 };
-            schedulerTimer.Tick += (_, _) => SchedulerTick();
+            schedulerTimer.Tick += (_, _) =>
+            {
+                SchedulerTick();
+                if (currentPage == AppPage.Jobs) ArrangeJobs(); // "next in 3 h" moves on
+            };
             schedulerTimer.Start();
             // Fire once immediately so a scheduled time that already passed
             // (app started after 03:00) can catch up on today's run without
@@ -54,7 +58,8 @@ namespace RcloneMount
             var now = DateTimeOffset.Now;
             foreach (var job in jobs)
             {
-                if (string.IsNullOrWhiteSpace(job.Schedule) || job.DeletedRemote() is not null) continue;
+                // A paused schedule never fires and never builds up missed time; Run on the Jobs page still works.
+                if (string.IsNullOrWhiteSpace(job.Schedule) || job.SchedulePaused || job.DeletedRemote() is not null) continue;
                 if (!Schedule.TryParse(job.Schedule, out _, out var error))
                 {
                     // Hand-edited or from a newer version: say so once instead of never running silently.
@@ -92,7 +97,7 @@ namespace RcloneMount
             // the run finishes. The queue's own MaxConcurrent (default 1) enforces
             // sequencing across all sources — scheduled, dialog, ad-hoc alike.
             var displayName = string.IsNullOrWhiteSpace(job.Name) ? "(scheduled)" : job.Name;
-            var run = jobQueue.Enqueue(spec, displayName, job.Id);
+            var run = jobQueue.Enqueue(spec, displayName, job.Id, scheduled: true);
             _ = System.Threading.Tasks.Task.Run(async () =>
             {
                 // Wait for terminal state via polling — the queue doesn't expose a
@@ -147,7 +152,7 @@ namespace RcloneMount
             var op = ParseOp(job.Operation);
             var isCheck = op is TransferOperation.Check or TransferOperation.CryptCheck;
             var isBisync = op is TransferOperation.Bisync;
-            var (extraArgs, tempFile) = new FilterRules
+            var (extraArgs, _) = new FilterRules
             {
                 PatternsText = job.FilterPatterns,
                 MinSize = job.FilterMinSize,
@@ -166,6 +171,7 @@ namespace RcloneMount
                 DryRun = !isCheck && job.DryRun,
                 ServerSideAcrossConfigs = !isCheck && !isBisync && job.ServerSideAcrossConfigs
                     && job.SourceRemote.Length > 0 && job.DestRemote.Length > 0,
+                HardDelete = HardDeletePolicy.Applies(op) && job.HardDelete,
                 OneWay = isCheck && job.OneWay,
                 SizeOnly = isCheck && job.SizeOnly,
                 ConflictResolve = isBisync ? job.ConflictResolve : "",
@@ -173,7 +179,6 @@ namespace RcloneMount
                 MaxDeletePct = isBisync ? job.MaxDeletePct : 0,
                 BwLimit = job.BwLimit,
                 ExtraArgs = extraArgs.Concat(RcloneMountService.SplitFlags(job.ExtraFlags ?? "")).ToList(),
-                CleanupTempFile = tempFile,
             };
         }
 

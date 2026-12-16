@@ -13,18 +13,16 @@ namespace RcloneMount.Tests;
 public class UiTextTests
 {
     [Fact]
-    public void JobRow_LocalPathHasNoColon_AndAmpersandsShow() => Sta(() =>
+    public void JobRoute_LocalPathHasNoRemote_AndAmpersandsStay()
     {
-        using var row = new JobRow();
-        row.Bind(new TransferJob
+        var job = new TransferJob
         {
             Name = "US & Canada", Operation = "Sync",
             SourcePath = @"D:\US & Canada 1", DestRemote = "US 1", DestPath = "/US & Canada 1",
-        });
+        };
 
-        Assert.Contains(All<Label>(row), l => l.Text == @"sync  D:\US & Canada 1  →  US 1:US & Canada 1");
-        AssertAmpersandsShow(row, 2);
-    });
+        Assert.Equal(@"D:\US & Canada 1  →  US 1 / US & Canada 1", JobRow.Route(job));
+    }
 
     [Fact]
     public void ActiveRows_ShowAmpersands() => Sta(() =>
@@ -38,7 +36,7 @@ public class UiTextTests
         AssertAmpersandsShow(queued, 3);
 
         using var mounted = new MountActivityRow();
-        mounted.Bind(new TransferInfo { FileName = "Tom & Jerry.mkv", RemoteName = "r", DriveLetter = "X:" });
+        mounted.Bind(new TransferInfo { FileName = "Tom & Jerry.mkv", RemoteName = "r", DriveLetter = "X:", IsUpload = false });
         AssertAmpersandsShow(mounted, 2);
     });
 
@@ -85,24 +83,156 @@ public class UiTextTests
         Assert.False(((Label)Get(form, "detailTitleLabel")!).UseMnemonic);
     });
 
+    // A first start has no remote and no mount: the pane must say what to click.
     [Fact]
-    public void RailButtons_AreNamedAfterTheirAction_AndFitTheirGlyph() => Sta(() =>
+    public void MountsTab_WithoutRemotes_ShowsTheEmptyState_NamingTheAddButton() => Sta(() =>
+    {
+        var form = Shell();
+        using var host = Host(out var tab);
+        Call(form, "BuildMountsTab", tab);
+        tab.Visible = true;
+        Call(form, "RebuildRail");
+        host.PerformLayout();
+
+        var label = (Label)Get(form, "emptyStateLabel")!;
+        var pane = (Panel)Get(form, "detailScroll")!;
+        Assert.True(label.Visible);
+        Assert.Equal(pane.ClientSize.Width - pane.Padding.Horizontal, label.Width);
+        Assert.Contains("add an account", label.Text);
+    });
+
+    [Fact]
+    public void RailButtons_AreNamedAfterTheirAction_AndAreTabStops() => Sta(() =>
     {
         var form = Shell();
         using var tab = new Panel();
         Call(form, "BuildMountsTab", tab);
-        var terminal = (Button)Get(form, "railTerminalBtn")!;
 
-        var names = terminal.Parent!.Controls.OfType<Button>().Select(b => b.AccessibleName).ToArray();
+        var footer = ((Button)Get(form, "railTerminalBtn")!).Parent!.Controls.OfType<Button>().ToArray();
 
         Assert.Equal(new[]
         {
-            "Add service", "Remove selected service", "Refresh service list",
-            "Open rclone config (CLI)", "rclone terminal (run any rclone command)",
-        }, names);
-        // Narrower than this and the flat button wraps ">_" and paints only ">".
-        Assert.True(terminal.Width >= terminal.GetPreferredSize(Size.Empty).Width, $"width {terminal.Width}");
+            "Refresh account list", "Open rclone config (CLI)", "rclone terminal (run any rclone command)",
+        }, footer.Select(b => b.AccessibleName));
+        Assert.All(footer, b => Assert.True(b.TabStop, b.AccessibleName));
+        // Words, not icons only; Tab and the eye go the same way, and none is cut at the column's edge.
+        Assert.Equal(new[] { "Refresh", "Config", "Terminal" }, footer.Select(b => b.Text));
+        var host = footer[0].Parent!;
+        host.Parent!.Parent!.PerformLayout();
+        host.PerformLayout();
+        Assert.Equal(255, host.BackColor.A); // a see-through parent paints black corners round each button
+        Assert.All(footer, b => Assert.True(b.Width >= TextRenderer.MeasureText(b.Text, b.Font).Width, b.Text));
+        Assert.All(footer, b => Assert.InRange(b.Right, 1, host.Width));
+        Assert.All(footer, b => Assert.InRange(b.Bottom, 1, host.Height));
+        Assert.Equal(footer, footer.OrderBy(b => b.TabIndex));
     });
+
+    [Fact]
+    public void TopTabs_AreReachableByTab_AndSayWhichIsCurrent() => Sta(() =>
+    {
+        var form = Shell();
+        Button Pill(bool active) => (Button)typeof(MainForm).GetMethod("MakePillTab", Private)!
+            .Invoke(form, new object[] { "Mounts", active })!;
+        using var current = Pill(true);
+        using var other = Pill(false);
+
+        Assert.True(current.TabStop && other.TabStop);
+        Assert.Equal("Current tab", current.AccessibleDescription);
+        Assert.Null(other.AccessibleDescription);
+    });
+
+    [Fact]
+    public void MountsTab_TabOrder_IsAddAccountSearchAccountsRailButtonsThenDetail() => Sta(() =>
+    {
+        var (form, tab) = MountsShell("alpha");
+        using var host = tab;
+
+        var order = new List<string>();
+        for (var c = tab.GetNextControl(null, true); c is not null; c = tab.GetNextControl(c, true))
+            if (c.TabStop && c is TextBox or RemoteRow or Button)
+                order.Add(c is RemoteRow ? "row" : c is TextBox ? "search" : c.AccessibleName ?? c.Text);
+
+        Assert.Equal(new[] { "Add account", "search", "row", "Refresh account list" }, order.Take(4));
+        Assert.True(order.IndexOf("rclone terminal (run any rclone command)") < order.IndexOf("Add drive"));
+    });
+
+    [Fact]
+    public void ServiceRows_HaveAListRole_AndSayTheirNameAndState() => Sta(() =>
+    {
+        var (form, tab) = MountsShell("alpha", "beta");
+        using var host = tab;
+        var rail = (Control)Get(form, "railList")!;
+        var rows = rail.Controls.OfType<RemoteRow>().ToArray();
+
+        Assert.Equal(AccessibleRole.List, rail.AccessibleRole);
+        Assert.Equal("Accounts", rail.AccessibleName);
+        Assert.All(rows, r => Assert.Equal(AccessibleRole.ListItem, r.AccessibilityObject.Role));
+        Assert.Equal("alpha, Local disk, 1 drive, off", rows[0].AccessibilityObject.Name);
+        Assert.Equal("beta, Local disk, No drives", rows[1].AccessibilityObject.Name);
+        Assert.True(rows[0].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
+        Assert.False(rows[1].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
+
+        rows[1].AccessibilityObject.DoDefaultAction();
+
+        Assert.Equal("beta", Get(form, "selectedRemoteName"));
+        Assert.True(rows[1].AccessibilityObject.State.HasFlag(AccessibleStates.Selected));
+    });
+
+    // One Tab stop for the list; arrows move the selection and the focus with it, past filtered-out rows.
+    [Fact]
+    public void ServiceRows_AreOperatedByEnterAndArrowKeys() => Sta(() =>
+    {
+        var (form, tab) = MountsShell("q-alpha", "q-beta", "other", "q-gamma");
+        using var window = new Form();
+        window.Controls.Add(tab);
+        var rows = ((Control)Get(form, "railList")!).Controls.OfType<RemoteRow>().ToArray();
+        void Press(RemoteRow row, Keys key)
+        {
+            var isInput = (bool)typeof(RemoteRow).GetMethod("IsInputKey", Private)!.Invoke(row, new object[] { key })!;
+            Assert.True(isInput, $"{key} would move focus out of the row");
+            typeof(RemoteRow).GetMethod("OnKeyDown", Private)!.Invoke(row, new object[] { new KeyEventArgs(key) });
+        }
+        void AssertOn(int index)
+        {
+            Assert.Equal(rows[index].Remote!.Name, Get(form, "selectedRemoteName"));
+            Assert.Equal(new[] { rows[index] }, rows.Where(r => r.TabStop));
+        }
+
+        AssertOn(0);
+        Press(rows[0], Keys.Down);
+        AssertOn(1);
+        Assert.Same(rows[1], window.ActiveControl);
+        Press(rows[1], Keys.End);
+        AssertOn(3);
+        Press(rows[3], Keys.Down); // stays on the last
+        AssertOn(3);
+        Press(rows[3], Keys.Home);
+        AssertOn(0);
+        Press(rows[2], Keys.Enter);
+        AssertOn(2);
+        Press(rows[2], Keys.Space);
+        AssertOn(2);
+
+        Call(form, "FilterRail", "q-"); // hides "other", the selected one
+        Assert.Equal(new[] { rows[0] }, rows.Where(r => r.TabStop));
+        Press(rows[1], Keys.Down);
+        Assert.Equal("q-gamma", Get(form, "selectedRemoteName"));
+        Press(rows[3], Keys.Up);
+        AssertOn(1);
+    });
+
+    // The Mounts tab with these local services; the first has one mount.
+    private static (MainForm Form, Panel Tab) MountsShell(params string[] names)
+    {
+        var form = Shell();
+        var tab = new Panel { Size = new Size(LayoutMetrics.TabHostWidth, 532) };
+        Call(form, "BuildMountsTab", tab);
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "remotes", names.Select(n => new RcloneRemote { Name = n, Type = "local" }).ToArray());
+        ((List<Mount>)Get(form, "mounts")!).Add(new Mount { RemoteName = names[0], DriveLetter = "" });
+        Call(form, "RebuildRail");
+        return (form, tab);
+    }
 
     [Fact]
     public void AboutCards_StayInsideTheTab() => Sta(() =>
@@ -141,7 +271,7 @@ public class UiTextTests
 
         Assert.NotEmpty(boxes);
         // 16 px is the dialog's own side margin.
-        Assert.All(boxes, b => Assert.True(b.Left + b.PreferredSize.Width <= dialog.ClientSize.Width - 16, b.Text));
+        Assert.All(boxes, b => Assert.True(DialogGeometry.Abs(b, dialog).Left + b.PreferredSize.Width <= dialog.ClientSize.Width - 16, b.Text));
     });
 
     // A new job saved from the dialog must stay one job, and Start must report back to it.
@@ -154,6 +284,7 @@ public class UiTextTests
             (_, _, id) => started.Add(id), "r", "", saveCallback: job => saved.Add(job.Id));
         object? Of(string field) => typeof(TransferDialog).GetField(field, Private)!.GetValue(dialog);
         ((TextBox)Of("txtName")!).Text = "nightly";
+        ((TextBox)Of("txtDestPath")!).Text = @"C:\dest"; // the only account is the source, so the destination is this PC
         void Invoke(string name, params object[] args) => typeof(TransferDialog).GetMethod(name, Private)!.Invoke(dialog, args);
 
         Invoke("SaveJob");
@@ -213,7 +344,7 @@ public class UiTextTests
         var started = new List<string>();
         using var dialog = SavedJobDialog(SavedJob(), started);
         ((TextBox)Of(dialog, "txtName")).Text = "renamed";
-        ((TextBox)Of(dialog, "txtSchedule")).Text = "daily 03:00";
+        ((ThemedDropDown)Of(dialog, "cbRuns")).SelectedIndex = 2; // Every day
 
         Invoke(dialog, "StartAndClose", false);
 
@@ -604,10 +735,9 @@ public class UiTextTests
             .RunAsync(MainForm.BuildSpecFromSaved(job), new Progress<JobProgress>(), CancellationToken.None).GetAwaiter().GetResult());
         Assert.Contains("is no longer in the rclone configuration", error.Message);
 
-        using var row = new JobRow();
-        row.Bind(job);
-        Assert.Contains(All<Label>(row), l => l.Text.Contains("\"gone\" is no longer in the rclone configuration"));
-        Assert.DoesNotContain(All<Label>(row), l => l.Text.Contains("next run"));
+        var state = JobListModel.Describe(job, null, null, DateTimeOffset.Now);
+        Assert.Contains("\"gone\" is no longer in the rclone configuration", state.Result);
+        Assert.DoesNotContain("next", state.Schedule);
 
         // Picking a remote and saving brings it back.
         ((ThemedDropDown)Of(reopened, "cbSourceRemote")).SelectedIndex = 1;
@@ -736,11 +866,7 @@ public class UiTextTests
 
     private static TransferDialog SavedJobDialog(TransferJob job, List<string> started) =>
         new(new[] { new RcloneRemote { Name = "r", Type = "mega" } },
-            (spec, _, id) =>
-            {
-                if (spec.CleanupTempFile is { } filterFile) File.Delete(filterFile);
-                started.Add(id);
-            },
+            (_, _, id) => started.Add(id),
             job.SourceRemote, job.SourcePath, saveCallback: _ => { }, existingJob: job);
 
     private static object Of(TransferDialog dialog, string field) =>
@@ -1040,7 +1166,7 @@ public class UiTextTests
             () => File.WriteAllText(Path.Combine(dir, "release.txt"), ""));
     }
 
-    private static Task Begin(MainForm form, string name, params object?[] args)
+    internal static Task Begin(MainForm form, string name, params object?[] args)
     {
         var method = typeof(MainForm).GetMethod(name, Private)!;
         return (Task)method.Invoke(form, args)!;
@@ -1054,7 +1180,7 @@ public class UiTextTests
 
     // The check just before rclone starts.
     [Theory]
-    [InlineData("{}", "", "has no remotes")]
+    [InlineData("{}", "", "has no accounts")]
     [InlineData("", "boom", "boom")]
     [InlineData("", "unable to decrypt configuration", "click Refresh")]
     [InlineData(null, "", "rclone.exe was not found")]
@@ -1175,18 +1301,6 @@ public class UiTextTests
             Assert.StartsWith("From-Env (", ((ThemedDropDown)Of(fresh, "cbSourceRemote")).SelectedText);
         }));
 
-    [Fact]
-    public void StartupPruning_KeepsAMountThatNamesAnEnvironmentRemote() =>
-        WithEnvironment("RCLONE_CONFIG_PRUNE-ENV_TYPE", "local", () =>
-        {
-            var gone = new Mount { RemoteName = "gone" };
-
-            var orphans = MainForm.OrphanedMounts(new[] { new Mount { RemoteName = "Prune-Env" }, gone },
-                new[] { new RcloneRemote { Name = "r" } });
-
-            Assert.Equal(new[] { gone }, orphans);
-        });
-
     // A wrapper whose underlying remote is gone would reach whatever takes that name next.
     [Theory]
     [InlineData("crypt", "remote", "gone:secret")]
@@ -1204,7 +1318,7 @@ public class UiTextTests
         var error = Assert.Throws<InvalidOperationException>(() => RunCheck(form, new JobSpec { SourceRemote = "r", DestRemote = "wrap" }));
         Call(form, "RefreshRemotesAsync");
 
-        Assert.Equal("Not run: remote \"wrap\" uses \"gone\", which is not in rclone's configuration.", error.Message);
+        Assert.Equal("Not run: account \"wrap\" uses \"gone\", which is not in rclone's configuration.", error.Message);
         Assert.Equal("wrap", job.SourceRemote); // the job is kept: its own remote is still there
         Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
     });
@@ -1294,6 +1408,606 @@ public class UiTextTests
         Assert.StartsWith("Not run", error.Message);
     });
 
+    private static JobRun CheckedRun(MainForm form, JobSpec spec)
+    {
+        var run = new JobRun { Spec = spec, DisplayName = "nightly" };
+        Call(form, "CheckRunRemotesAsync", run);
+        return run;
+    }
+
+    private static string[] NotApplied(List<ActivityEntry> log) => log
+        .Where(e => e.Level == ActivityLevel.Warn && e.Message.Contains("permanent delete not applied"))
+        .Select(e => e.Message).ToArray();
+
+    private static string TypedDump(string name, string type) => $"{{\"{name}\":{{\"type\":\"{type}\"}}}}";
+
+    // Remote names have two letters or more: rclone reads "r:" as drive R:.
+    private static JobSpec HardSync(string dest, params string[] extra) => new()
+    {
+        Operation = TransferOperation.Sync, SourcePath = @"C:\a", DestRemote = dest, HardDelete = true, ExtraArgs = extra,
+    };
+
+    private static readonly string[] Stale = { "--mega-hard-delete" }; // as a retried run still holds them
+
+    [Fact]
+    public void PreRunCheck_AddsTheFlag() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "mega"));
+
+        var run = CheckedRun(form, HardSync("mg"));
+
+        Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+        Assert.Empty(NotApplied(log));
+    });
+
+    // Even one that still holds flags from an earlier run.
+    [Fact]
+    public void PreRunCheck_LeavesARunWithoutTheChoiceAlone() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "mega"));
+
+        var run = CheckedRun(form, HardSync("mg") with { HardDelete = false, HardDeleteArgs = Stale });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.Empty(NotApplied(log));
+    });
+
+    // What "Run for real" asked is binding: the list read just before the run adds no flag nobody was warned about.
+    [Theory]
+    [InlineData("dropbox", false)] // asked nothing about permanent delete: no flag, even though mg is MEGA now
+    [InlineData("mega", true)]
+    public void RunForReal_GetsOnlyTheFlagsItWarnedAbout(string typeWhenAsked, bool flagged) => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "mega"));
+        var queue = IdleQueue();
+        Set(form, "jobQueue", queue);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "mg", Type = typeWhenAsked } });
+        var preview = queue.Enqueue(HardSync("mg") with { Operation = TransferOperation.Copy, DryRun = true }, "nightly", "job1");
+        preview.State = JobRunState.Completed;
+        preview.FinishedUtc = DateTime.UtcNow;
+        var asked = new List<string>();
+        Set(form, "confirmRunForReal", new Func<string, DialogResult>(m => { asked.Add(m); return DialogResult.Yes; }));
+
+        Call(form, "RunPreviewForReal", preview.Id);
+        var run = queue.Snapshot().Single(r => r.Id != preview.Id);
+        Call(form, "CheckRunRemotesAsync", run);
+
+        Assert.Equal(flagged, asked.Count == 1);
+        Assert.Equal(flagged ? new[] { "--mega-hard-delete" } : Array.Empty<string>(), run.Spec.HardDeleteArgs);
+        if (!flagged)
+            Assert.Equal("'nightly': permanent delete not applied to mg (mega); files on that service are deleted the normal way.",
+                Assert.Single(NotApplied(log)));
+    });
+
+    // Retry asks nothing: the run it repeats was asked, and its choice goes with it.
+    [Fact]
+    public void Retry_CarriesThePermanentDeleteChoice() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(TypedDump("mg", "mega"));
+        var queue = IdleQueue();
+        var failed = queue.Enqueue(HardSync("mg") with { HardDeleteAsked = new[] { "--mega-hard-delete" } }, "nightly", "job1");
+        failed.State = JobRunState.Failed;
+
+        var again = queue.Retry(failed.Id)!;
+        Call(form, "CheckRunRemotesAsync", again);
+
+        Assert.True(again.Spec.HardDelete);
+        Assert.Equal(new[] { "--mega-hard-delete" }, again.Spec.HardDeleteArgs);
+    });
+
+    [Fact]
+    public void PreRunCheck_ReplacesStaleFlags() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("mg", "dropbox"));
+
+        var run = CheckedRun(form, HardSync("mg") with { HardDeleteArgs = Stale });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to mg (dropbox); files on that service are deleted the normal way.",
+            Assert.Single(NotApplied(log)));
+    });
+
+    [Fact]
+    public void PreRunCheck_NamesEachServiceItMisses() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("{\"db\":{\"type\":\"dropbox\"},\"bx\":{\"type\":\"box\"}}");
+
+        CheckedRun(form, HardSync("bx") with { Operation = TransferOperation.Move, SourceRemote = "db" });
+
+        Assert.Equal("'nightly': permanent delete not applied to db (dropbox), bx (box); "
+            + "files on those services are deleted the normal way.", Assert.Single(NotApplied(log)));
+    });
+
+    // The mega part does delete for good, so the warning must speak of the other service only.
+    [Fact]
+    public void PreRunCheck_OfAMixedUnion_WarnsOnlyForTheServiceWithoutTheOption() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("{\"un\":{\"type\":\"union\",\"upstreams\":\"mg: db:\"},"
+            + "\"mg\":{\"type\":\"mega\"},\"db\":{\"type\":\"dropbox\"}}");
+
+        var run = CheckedRun(form, HardSync("un"));
+
+        Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to un (dropbox); files on that service are deleted the normal way.",
+            Assert.Single(NotApplied(log)));
+    });
+
+    [Theory]
+    [InlineData("--password-command", "x")] // the app cannot read the config, the run brings its own way in
+    [InlineData("--config", "other.conf")] // the list says nothing about that file
+    public void PreRunCheck_WithoutAList_AddsNothingAndWarns(string flag, string value) => Sta(() =>
+    {
+        var (form, log) = RemoteShell("", "boom");
+
+        var run = CheckedRun(form, HardSync("mg", flag, value) with { HardDeleteArgs = Stale });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to mg (type could not be determined); "
+            + "files on that service are deleted the normal way.", Assert.Single(NotApplied(log)));
+    });
+
+    // A run that needs no list still gets its flags worked out afresh.
+    [Fact]
+    public void PreRunCheck_WithNothingToLookUp_StillSetsTheFlags() => Sta(() =>
+    {
+        var form = RemoteShell("").Form;
+        Set(form, "configService", null!);
+
+        Assert.Equal(new[] { "--b2-hard-delete" },
+            CheckedRun(form, HardSync(":b2") with { HardDeleteArgs = Stale }).Spec.HardDeleteArgs);
+        Assert.Empty(CheckedRun(form, HardSync("") with { DestPath = @"C:\b", HardDeleteArgs = Stale }).Spec.HardDeleteArgs);
+    });
+
+    [Fact]
+    public void PreRunCheck_LocalAndSftp_DoNotWarn() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(TypedDump("sf", "sftp"));
+
+        var run = CheckedRun(form, HardSync("sf") with { Operation = TransferOperation.Move });
+
+        Assert.Empty(run.Spec.HardDeleteArgs);
+        Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
+    });
+
+    // With rclone's config path only guessed, a --config naming the guess may well be another file.
+    [Fact]
+    public void PreRunCheck_WithTheConfigPathUnknown_AddsNothingForANamedConfig() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("");
+        var exe = FakeRclone(TypedDump("mg", "mega"), "");
+        File.WriteAllText(exe, "@echo off\r\nif \"%1 %2\"==\"config file\" exit /b 1\r\ntype \"%~dp0out.txt\"\r\n");
+        Set(form, "configService", new RcloneConfigService(exe));
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            var run = CheckedRun(form, HardSync("mg", "--config", SettingsService.DefaultRcloneConfigPath));
+
+            Assert.Empty(run.Spec.HardDeleteArgs);
+            Assert.Single(NotApplied(log));
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
+    // A run with a flag in it may delete for good on a part whose type is unknown: it may be that type.
+    [Theory]
+    [InlineData("mg: ut:", "un (type could not be determined); files on that service may still be deleted for good.")]
+    [InlineData("mg: db: ut:", "un (dropbox), un (type could not be determined); files on un (dropbox) are deleted the normal way; "
+        + "files on un (type could not be determined) may still be deleted for good.")]
+    public void PreRunCheck_WithAFlagAndAnUnknownPart_SaysItMayStillBeDeleted(string upstreams, string rest) => Sta(() =>
+    {
+        var (form, log) = RemoteShell($"{{\"un\":{{\"type\":\"union\",\"upstreams\":\"{upstreams}\"}},"
+            + "\"mg\":{\"type\":\"mega\"},\"db\":{\"type\":\"dropbox\"},\"ut\":{\"type\":\"\"}}");
+
+        var run = CheckedRun(form, HardSync("un"));
+
+        Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+        Assert.Equal("'nightly': permanent delete not applied to " + rest, Assert.Single(NotApplied(log)));
+    });
+
+    // A run is an explicit action: it asks rclone where its config is before judging a --config.
+    [Fact]
+    public void PreRunCheck_AsksForTheConfigPath_BeforeJudgingANamedConfig() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("");
+        var exe = FakeRclone(TypedDump("mg", "mega"), "");
+        var real = Path.Combine(Path.GetDirectoryName(exe)!, "real.conf");
+        File.WriteAllText(exe, "@echo off\r\nif \"%1 %2\"==\"config file\" (echo " + real + "& exit /b 0)\r\ntype \"%~dp0out.txt\"\r\n");
+        Set(form, "configService", new RcloneConfigService(exe));
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            var run = CheckedRun(form, HardSync("mg", "--config", real));
+
+            Assert.Equal(new[] { "--mega-hard-delete" }, run.Spec.HardDeleteArgs);
+            Assert.Empty(NotApplied(log));
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
+    // The window follows the run: no flag for a --config while rclone's path is unknown. It redraws on
+    // every keystroke, on the UI thread, so it must never start rclone to find out.
+    [Fact]
+    public void TransferDialog_WithTheConfigPathUnknown_OffersNoPermanentDelete_AndNeverStartsRclone() => Sta(() =>
+    {
+        var exe = FakeRclone("", "");
+        File.WriteAllText(exe, "@echo off\r\necho %*>>\"%~dp0calls.log\"\r\nexit /b 1\r\n");
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            using var dialog = new TransferDialog(new[] { new RcloneRemote { Name = "mg", Type = "mega" } }, null, "", "");
+            var text = (TextBox)Of(dialog, "txtExtraFlags");
+            var box = (CheckBox)Of(dialog, "chkHardDelete");
+            Assert.True(box.Enabled);
+
+            text.Text = "--config \"" + SettingsService.DefaultRcloneConfigPath + "\"";
+            text.Text += " --fast-list";
+            text.Text += " --transfers 8";
+
+            Assert.False(box.Enabled);
+            Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(exe)!, "calls.log")), "rclone was started");
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
+    // A remote gone from the list, or only similar to one in it, changes no mount: it is said once each time.
+    [Fact]
+    public void MountsOfAMissingRemote_AreKept_AndReportedOncePerDisappearance() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("r", "work backup"));
+        var mounts = (List<Mount>)Get(form, "mounts")!;
+        mounts.AddRange(new[]
+        {
+            new Mount { RemoteName = "r", DriveLetter = "R:" },
+            new Mount { RemoteName = "work", DriveLetter = "W:" },
+            new Mount { RemoteName = "gone", DriveLetter = "X:" },
+        });
+        void Read(params string[] names)
+        {
+            Set(form, "configService", new RcloneConfigService(FakeRclone(Dump(names), "")));
+            Call(form, "RefreshRemotesAsync");
+        }
+        string[] Warnings() => log.Where(e => e.Level == ActivityLevel.Warn).Select(e => e.Message).ToArray();
+
+        Call(form, "RefreshRemotesAsync");
+        Call(form, "RefreshRemotesAsync");
+
+        var first = Assert.Single(Warnings());
+        Assert.Contains("W: (\"work\"), X: (\"gone\")", first);
+        Assert.DoesNotContain("R:", first);
+        Assert.Equal(new[] { "r", "work", "gone" }, mounts.Select(m => m.RemoteName));
+
+        Read();                      // an empty list proves nothing
+        Read("r", "work backup");
+        Assert.Single(Warnings());
+
+        Read("r", "work", "gone");   // back
+        Read("r", "work");           // and one gone again
+        Assert.Equal(2, Warnings().Length);
+        Assert.Contains("X: (\"gone\")", Warnings()[1]);
+        Assert.DoesNotContain("W:", Warnings()[1]);
+        Assert.Equal(3, mounts.Count);
+    });
+
+    [Fact]
+    public void AnEmptyRemoteList_ReportsNoMount() => Sta(() =>
+    {
+        var (form, log) = RemoteShell("{}");
+        ((List<Mount>)Get(form, "mounts")!).Add(new Mount { RemoteName = "gone", DriveLetter = "X:" });
+
+        Call(form, "RefreshRemotesAsync");
+
+        Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
+    });
+
+    // Judged by the guessed path, a mount whose --config names the app's real file would pass for another file's.
+    [Fact]
+    public void Refresh_AfterAFailedConfigLookup_AsksAgainBeforeJudgingMounts() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("r"));
+        var exe = FakeRclone(Dump("r"), "");
+        var dir = Path.GetDirectoryName(exe)!;
+        var real = Path.Combine(dir, "real.conf");
+        // "config file" fails the first time and answers after that.
+        File.WriteAllText(exe, "@echo off\r\nif not \"%1 %2\"==\"config file\" (type \"%~dp0out.txt\" & exit /b 0)\r\n"
+            + "if not exist \"%~dp0asked\" (echo x>\"%~dp0asked\" & exit /b 1)\r\necho " + real + "\r\n");
+        Set(form, "configService", new RcloneConfigService(exe));
+        ((List<Mount>)Get(form, "mounts")!).Add(
+            new Mount { RemoteName = "gone", DriveLetter = "X:", ExtraFlags = $"--config \"{real}\"" });
+        SettingsService.SetRcloneExePath(exe);
+        try
+        {
+            Assert.NotEqual(real, SettingsService.ResolveRcloneConfigPath());
+
+            Call(form, "RefreshRemotesAsync");
+
+            Assert.Contains("X: (\"gone\")", Assert.Single(log, e => e.Level == ActivityLevel.Warn).Message);
+        }
+        finally { SettingsService.SetRcloneExePath(null); }
+    });
+
+    // Rows are listed by remote, so a mount of a remote outside the list needs a rail entry of its own.
+    [Fact]
+    public void MountOfAMissingRemote_HasARow_ThatSaysWhatToDo() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("r"));
+        var lost = new Mount { RemoteName = "gone", DriveLetter = "X:", AutoMount = true };
+        ((List<Mount>)Get(form, "mounts")!).AddRange(new[] { new Mount { RemoteName = "r", DriveLetter = "R:" }, lost });
+        Set(form, "mountService", new RcloneMountService("no-rclone.exe"));
+        Set(form, "detachedMountIds", new HashSet<string>());
+        var status = new Label();
+        Set(form, "lblStatus", status);
+        var rail = (Control)Get(form, "railList")!;
+        string[] Rail() => rail.Controls.OfType<RemoteRow>().Select(r => r.Remote!.Name).ToArray();
+        DriveRow[] Rows() => ((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>().ToArray();
+
+        Call(form, "RefreshRemotesAsync");
+
+        Assert.Equal(new[] { "r", "gone" }, Rail());
+        Assert.Equal("0 of 2 drives connected", status.Text);
+        Assert.Equal("Off", Assert.Single(Rows()).State.Word);
+
+        Set(form, "selectedRemoteName", "gone");
+        Call(form, "DoRefreshMountList");
+
+        var row = Assert.Single(Rows());
+        Assert.Same(lost, row.Mount);
+        Assert.Equal("Account missing", row.State.Word);
+        Assert.Contains("not in rclone configuration", row.AccessibleName);
+        Assert.False(((Button)Get(form, "addMountBtn")!).Enabled);
+
+        lost.RemoteName = "r"; // the user picked a remote
+        Call(form, "DoRefreshMountList");
+
+        Assert.Equal(new[] { "r" }, Rail());
+        Assert.All(Rows(), r => Assert.Equal("Off", r.State.Word));
+    });
+
+    // A drive whose auto-mount failed must not look like one that is merely waiting.
+    [Fact]
+    public void FailedAutoMount_ShowsFailed_UntilAStartWorksOrTheUserUnmounts() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("work"));
+        var used = DriveInfo.GetDrives().Select(d => char.ToUpperInvariant(d.Name[0])).ToHashSet();
+        var mount = new Mount { RemoteName = "work", DriveLetter = "ZYXWVUTSRQ".First(c => !used.Contains(c)) + ":", AutoMount = true };
+        ((List<Mount>)Get(form, "mounts")!).Add(mount);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "work", Type = "local" } });
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        Set(form, "winFspInfo", RuntimeHelpers.GetUninitializedObject(Field("winFspInfo").FieldType));
+        using var broken = new RcloneMountService("no-rclone.exe");
+        Set(form, "mountService", broken);
+        Set(form, "selectedRemoteName", "work");
+        DriveRow Row()
+        {
+            Call(form, "DoRefreshMountList");
+            return Assert.Single(((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>());
+        }
+        Assert.Equal("Off", Row().State.Word);
+
+        Call(form, "AutoMountOnStartupAsync");
+
+        Assert.Contains(log, e => e.Level == ActivityLevel.Error && e.Message.StartsWith("Could not connect work"));
+        Assert.Equal(("Couldn't connect", DriveTone.Critical), (Row().State.Word, Row().State.Tone));
+
+        Call(form, "KeepUnmounted", mount);
+        Assert.Equal("Off", Row().State.Word);
+
+        mount.MountFailed = true;
+        using var working = new RcloneMountService(FakeRclone("", ""));
+        Set(form, "mountService", working);
+        Call(form, "StartRcloneAsync", mount);
+        Assert.False(mount.MountFailed);
+    });
+
+    // The rows stay when there is no list to judge by, without blaming the mounts.
+    [Fact]
+    public void MountsHaveRows_WithoutAnyRemote() => Sta(() =>
+    {
+        var (form, _) = RemoteShell("{}");
+        ((List<Mount>)Get(form, "mounts")!).Add(new Mount { RemoteName = "gone", DriveLetter = "X:" });
+        Set(form, "detachedMountIds", new HashSet<string>());
+
+        Call(form, "RefreshRemotesAsync");
+
+        var row = Assert.Single(((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>());
+        Assert.Equal("Off", row.State.Word);
+    });
+
+    [Fact]
+    public void TrayEntry_OfAMissingRemote_SaysWhatToDo() => Sta(() =>
+    {
+        var form = Shell();
+        var menu = new ContextMenuStrip();
+        Set(form, "trayMenu", menu);
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r" } });
+        ((List<Mount>)Get(form, "mounts")!).AddRange(new[]
+        {
+            new Mount { RemoteName = "r", DriveLetter = "" }, new Mount { RemoteName = "gone", DriveLetter = "" },
+        });
+
+        Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+
+        var entries = menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Text!.StartsWith("r ") || i.Text.StartsWith("gone ")).ToArray();
+        Assert.EndsWith("(Off)", entries[0].Text);
+        Assert.EndsWith("(Account missing)", entries[1].Text);
+        Assert.Equal(new[] { "Edit drive…" }, entries[1].DropDownItems.Cast<ToolStripItem>().Select(i => i.Text));
+        Assert.True(entries[1].DropDownItems[0].Enabled);
+    });
+
+    // The app renamed the remote in its own config: a mount that reads another file keeps its name.
+    [Fact]
+    public void RenamingARemote_LeavesAMountThatNamesAnotherConfig() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("new"));
+        var plain = new Mount { RemoteName = "old", DriveLetter = "X:" };
+        var own = new Mount { RemoteName = "old", DriveLetter = "Y:", ExtraFlags = "--config other.conf" };
+        ((List<Mount>)Get(form, "mounts")!).AddRange(new[] { plain, own });
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>()); // read by the save
+
+        Call(form, "ApplyRemoteRenameAsync", "old", "new");
+
+        Assert.Equal(("new", "old"), (plain.RemoteName, own.RemoteName));
+    });
+
+    // rclone finds these outside the list, so neither the notice, the row nor the tray calls them blocked.
+    [Fact]
+    public void MountsOfRemotesOutsideTheList_AreNotShownAsBlocked() =>
+        WithEnvironment("RCLONE_CONFIG_SHOWN-ENV_TYPE", "local", () => Sta(() =>
+        {
+            var (form, log) = RemoteShell(Dump("r"));
+            ((List<Mount>)Get(form, "mounts")!).AddRange(new[]
+            {
+                new Mount { RemoteName = "Shown-Env", DriveLetter = "" },
+                new Mount { RemoteName = "elsewhere", DriveLetter = "", ExtraFlags = "--config other.conf" },
+            });
+            Set(form, "detachedMountIds", new HashSet<string>());
+            var menu = new ContextMenuStrip();
+            Set(form, "trayMenu", menu);
+
+            Call(form, "RefreshRemotesAsync");
+
+            Assert.DoesNotContain(log, e => e.Level == ActivityLevel.Warn);
+            foreach (var name in new[] { "Shown-Env", "elsewhere" })
+            {
+                Set(form, "selectedRemoteName", name);
+                Call(form, "DoRefreshMountList");
+                var row = Assert.Single(((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>());
+                Assert.Equal(name, row.Mount.RemoteName);
+                Assert.Equal("Off", row.State.Word);
+            }
+            Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+            var entries = menu.Items.OfType<ToolStripMenuItem>()
+                .Where(i => i.Text!.StartsWith("Shown-Env ") || i.Text.StartsWith("elsewhere ")).ToArray();
+            Assert.Equal(new[] { "Shown-Env →   (Off)", "elsewhere →   (Off)" }, entries.Select(i => i.Text));
+            Assert.All(entries, i => Assert.Equal("Connect", Assert.Single(i.DropDownItems.Cast<ToolStripItem>()).Text));
+        }));
+
+    // An unmount can hang for seconds: list reads, which job checks need, must not wait for it.
+    [Fact]
+    public void DeletingARemote_UnmountsAfterTheChange_AndKeepsMountsOfAnotherConfig() => Sta(() =>
+    {
+        var (form, log) = RemoteShell(Dump("keep"));
+        var mounted = new Mount { RemoteName = "r", DriveLetter = "X:" };
+        var own = new Mount { RemoteName = "r", DriveLetter = "Y:", ExtraFlags = "--config other.conf" };
+        var mounts = (List<Mount>)Get(form, "mounts")!;
+        mounts.AddRange(new[] { mounted, own });
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r" }, new RcloneRemote { Name = "keep" } });
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        // An rclone that accepts the quit request and then does not exit: the unmount waits for it.
+        var rc = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        rc.Start();
+        var answered = Task.Run(async () =>
+        {
+            using var client = await rc.AcceptTcpClientAsync();
+            var stream = client.GetStream();
+            await stream.ReadAtLeastAsync(new byte[4096], 1);
+            await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray());
+        });
+        using var service = new RcloneMountService("no-rclone.exe");
+        CliMountTests.PretendMounted(service, mounted, ((System.Net.IPEndPoint)rc.LocalEndpoint).Port);
+        Set(form, "mountService", service);
+        Set(form, "selectedRemoteName", "r");
+        Call(form, "DoRefreshMountList");
+        IEnumerable<Mount> Rows() => ((Control)Get(form, "driveTiles")!).Controls.OfType<DriveRow>().Select(r => r.Mount);
+        Assert.Contains(mounted, Rows());
+        try
+        {
+            var delete = Begin(form, "DeleteRemoteAndItsMountsAsync", "r");
+            var context = SynchronizationContext.Current;
+            PumpUntil(() => !service.IsMounted(mounted)); // the unmount has begun
+            PumpUntil(() => !Rows().Contains(mounted));   // no removed row is left to click meanwhile
+            SynchronizationContext.SetSynchronizationContext(context);
+
+            Assert.False(delete.IsCompleted, "the unmount was meant to still be waiting");
+            Assert.Equal(0, (int)Get(form, "remoteWritesActive")!);
+            Assert.Equal(new[] { own }, mounts);
+            Finish(delete);
+
+            Assert.Equal(new[] { own }, mounts);
+            Assert.DoesNotContain(log, e => e.Message.Contains("blocked"));
+        }
+        finally { rc.Stop(); }
+    });
+
+    // The mounts have left the list by then: unsaved they would come back, and their drives would stay up unlisted.
+    [Fact]
+    public void DeletingARemote_WhoseJobUpdateThrows_StillSavesAndUnmounts() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("keep"));
+        var mounted = new Mount { RemoteName = "r", DriveLetter = "X:" };
+        var kept = new Mount { RemoteName = "keep", DriveLetter = "Y:" };
+        var mounts = (List<Mount>)Get(form, "mounts")!;
+        mounts.AddRange(new[] { mounted, kept });
+        Set(form, "remotes", new[] { new RcloneRemote { Name = "r" }, new RcloneRemote { Name = "keep" } });
+        Set(form, "detachedMountIds", new HashSet<string>());
+        Set(form, "configuredDriveLetters", new Dictionary<string, string>());
+        var queue = IdleQueue();
+        queue.Enqueue(new JobSpec { SourceRemote = "r" }, "queued", "");
+        queue.RunsChanged += () => throw new InvalidOperationException("step failed");
+        Set(form, "jobQueue", queue);
+        using var service = new RcloneMountService("no-rclone.exe");
+        CliMountTests.PretendMounted(service, mounted);
+        Set(form, "mountService", service);
+
+        var error = Assert.Throws<InvalidOperationException>(() => Call(form, "DeleteRemoteAndItsMountsAsync", "r"));
+
+        Assert.Equal("step failed", error.Message);
+        var saved = File.ReadAllText(SettingsService.CurrentSettingsPath);
+        Assert.Contains(kept.Id, saved);
+        Assert.DoesNotContain(mounted.Id, saved);
+        Assert.False(service.IsMounted(mounted));
+    });
+
+    [Fact]
+    public void DeleteRemoteMessage_LeavesOutMountsThatNameAnotherConfig()
+    {
+        var own = new Mount { RemoteName = "r", ExtraFlags = "--config other.conf" };
+
+        Assert.DoesNotContain("drives use", MainForm.DeleteRemoteMessage("r", new[] { own }, Array.Empty<TransferJob>()));
+        Assert.Contains("drives use", MainForm.DeleteRemoteMessage("r",
+            new[] { own, new Mount { RemoteName = "r" } }, Array.Empty<TransferJob>()));
+    }
+
+    [Fact]
+    public void ServiceSearch_StillFiltersAfterTheListIsRebuilt() => Sta(() =>
+    {
+        var (form, _) = RemoteShell(Dump("alpha", "beta"));
+        Call(form, "RefreshRemotesAsync");
+        var rail = (Control)Get(form, "railList")!;
+        string[] Shown() => rail.Controls.OfType<RemoteRow>().Where(r => r.Visible).Select(r => r.Remote!.Name).ToArray();
+        Call(form, "FilterRail", "alp");
+        Assert.Equal(new[] { "alpha" }, Shown());
+
+        Call(form, "RebuildRail");
+
+        Assert.Equal(new[] { "alpha" }, Shown());
+        Assert.Equal(2, rail.Controls.OfType<RemoteRow>().Count());
+    });
+
+    // Nothing is preselected for a lost remote; one that rclone can find stays selected.
+    [Theory]
+    [InlineData("gone", "", false)]
+    [InlineData("R", "", false)] // differs from "r" only in case
+    [InlineData("r", "", true)]
+    [InlineData("Dlg-Env", "", true)]
+    [InlineData("elsewhere", "--config other.conf", true)]
+    public void EditMountDialog_KeepsAUsableRemote_AndPreselectsNoOther(string remote, string flags, bool selected) =>
+        WithEnvironment("RCLONE_CONFIG_DLG-ENV_TYPE", "local", () => Sta(() =>
+        {
+            var form = Shell();
+            Set(form, "remotes", new[] { new RcloneRemote { Name = "r", Type = "local" } });
+            var mount = new Mount { RemoteName = remote, DriveLetter = "X:", ExtraFlags = flags };
+            var offered = (IReadOnlyList<RcloneRemote>)typeof(MainForm).GetMethod("RemotesToEdit", Private)!
+                .Invoke(form, new object[] { mount })!;
+
+            using var dialog = new AddMountForm(offered, mount, new[] { mount });
+
+            var box = (ThemedDropDown)typeof(AddMountForm).GetField("cbRemote", Private)!.GetValue(dialog)!;
+            if (selected) Assert.StartsWith(remote, box.SelectedText);
+            else Assert.Equal(-1, box.SelectedIndex);
+        }));
+
     // "r", and "wrap" with one setting; "inner" is an alias of "gone".
     private static string Wrapped(string type, string key, string value) =>
         System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, Dictionary<string, string>>
@@ -1303,11 +2017,11 @@ public class UiTextTests
             ["wrap"] = new() { ["type"] = type, [key] = value },
         });
 
-    private static string Dump(params string[] names) =>
+    internal static string Dump(params string[] names) =>
         "{" + string.Join(",", names.Select(n => $"\"{n}\":{{\"type\":\"local\"}}")) + "}";
 
     // A batch file standing in for rclone.exe: prints `stdout`, or fails with `stderr`, and records its arguments.
-    private static string FakeRclone(string stdout, string stderr)
+    internal static string FakeRclone(string stdout, string stderr)
     {
         var dir = Directory.CreateTempSubdirectory("rm-fake-rclone-").FullName;
         File.WriteAllText(Path.Combine(dir, "out.txt"), stdout);
@@ -1334,13 +2048,15 @@ public class UiTextTests
     private static void RunCheck(MainForm form, JobSpec spec) =>
         Call(form, "CheckRunRemotesAsync", new JobRun { Spec = spec });
 
-    private static void PumpUntil(Func<bool> done)
+    internal static void PumpUntil(Func<bool> done)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
+        var context = SynchronizationContext.Current; // restored as in Finish: DoEvents drops it
         while (!done())
         {
             Assert.True(DateTime.UtcNow < deadline, "timed out");
             Application.DoEvents();
+            SynchronizationContext.SetSynchronizationContext(context);
             Thread.Sleep(5);
         }
     }
@@ -1355,7 +2071,7 @@ public class UiTextTests
 
     // MainForm's own constructor loads settings, adds a tray icon and auto-mounts. Run only the
     // Form base constructor, then call single tab builders with just the fields they read.
-    private static MainForm Shell()
+    internal static MainForm Shell()
     {
         var form = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
         typeof(Form).GetConstructor(Type.EmptyTypes)!.Invoke(form, null);
@@ -1364,6 +2080,7 @@ public class UiTextTests
         Set(form, "mounts", new List<Mount>());
         Set(form, "jobs", new List<TransferJob>());
         Set(form, "remotes", Array.Empty<RcloneRemote>());
+        Set(form, "retryCts", new Dictionary<string, CancellationTokenSource>()); // a list read ends remounts
         Set(form, "transferHistory", new List<TransferHistoryEntry>());
         Set(form, "lastTransfers", Array.Empty<TransferInfo>());
         Set(form, "oauthProviderTypes", new HashSet<string>());
@@ -1372,22 +2089,26 @@ public class UiTextTests
 
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static FieldInfo Field(string name) => typeof(MainForm).GetField(name, Private)!;
-    private static void Set(MainForm form, string name, object value) => Field(name).SetValue(form, value);
-    private static object? Get(MainForm form, string name) => Field(name).GetValue(form);
-    private static void Call(MainForm form, string name, params object?[] args) =>
+    internal static void Set(MainForm form, string name, object value) => Field(name).SetValue(form, value);
+    internal static object? Get(MainForm form, string name) => Field(name).GetValue(form);
+    internal static void Call(MainForm form, string name, params object?[] args) =>
         Finish(typeof(MainForm).GetMethod(name, Private)!.Invoke(form, args) as Task);
 
     // Some actions save settings (redirected by TestIsolation). Wait for the action and its saves,
     // so none is still running when a later test controls the save gate.
-    private static void Finish(Task? action)
+    internal static void Finish(Task? action)
     {
         var saveGate = (SemaphoreSlim)typeof(SettingsService)
             .GetField("saveGate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
         var deadline = DateTime.UtcNow.AddSeconds(10);
+        // DoEvents leaves the base context behind. The next call must resume on this thread, as in the app:
+        // a repaint on a pool thread can deadlock on the controls of this one.
+        var context = SynchronizationContext.Current;
         while (action is { IsCompleted: false } || saveGate.CurrentCount == 0)
         {
             Assert.True(DateTime.UtcNow < deadline, "the action or its save did not finish");
             Application.DoEvents();
+            SynchronizationContext.SetSynchronizationContext(context);
             Thread.Sleep(5);
         }
         action?.GetAwaiter().GetResult();
@@ -1412,7 +2133,7 @@ public class UiTextTests
         Assert.All(labels, l => Assert.False(l.UseMnemonic, l.Text));
     }
 
-    private static void Sta(Action body)
+    internal static void Sta(Action body)
     {
         Exception? failure = null;
         var thread = new Thread(() =>

@@ -1,6 +1,6 @@
-# Regenerates src/RcloneMount/app.ico with a rounded-square design carrying
-# "rcM" white text on a blue gradient. Run manually whenever the icon design
-# changes; the app's <ApplicationIcon> pulls the resulting file at build time.
+# Regenerates src/RcloneMount/app.ico: a white "transfer cloud" on a blue tile.
+# Blue #4C8DF7 to #1D4ED8; frames of 24 px and under use a simpler drawing. Run manually after a design change;
+# the build embeds the resulting file as the exe icon and as a resource.
 #
 # ICO format: 6-byte header + 16-byte directory entry per frame + PNG payloads.
 # We emit multi-resolution frames so Explorer / taskbar / tray each pick a
@@ -12,94 +12,81 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $outPath  = Join-Path $repoRoot 'src/RcloneMount/app.ico'
 $sizes    = 16, 20, 24, 32, 40, 48, 64, 128, 256
 
+function Get-Color([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
+
+# Same arguments as an SVG <rect> with rx.
+function New-RoundedRect([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
+    $d = $r * 2
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddArc($x, $y, $d, $d, 180, 90)
+    $path.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $path.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90)
+    $path.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    return $path
+}
+
+# Shapes in each SVG's own coordinates: Box is the viewBox, Tile and Pill are
+# x, y, width, height, radius; Circles are cx, cy, r; Arrows are x, y pairs.
+$large = @{
+    Box     = 512
+    Tile    = 16, 16, 480, 480, 112
+    Circles = (172, 262, 88), (270, 212, 122), (366, 286, 76)
+    Pill    = 72, 262, 380, 138, 69
+    # The SVG's translate(0,6) is already added to the y values.
+    Arrows  = (204,196, 262,262, 226,262, 226,352, 182,352, 182,262, 146,262),
+              (318,368, 260,302, 296,302, 296,212, 340,212, 340,302, 376,302)
+}
+$small = @{
+    Box     = 16
+    Tile    = 0, 0, 16, 16, 3.5
+    Circles = (5.5, 8, 3), (8.5, 6.5, 4)
+    Pill    = 1.5, 7.5, 13, 5.5, 2.75
+    Arrows  = (6,6, 8,8.5, 7,8.5, 7,12, 5,12, 5,8.5, 4,8.5),
+              (10,12.5, 8,10, 9,10, 9,6.5, 11,6.5, 11,10, 12,10)
+}
+
 function New-IconFrame([int]$size) {
+    $art = if ($size -le 24) { $small } else { $large }
     $bmp = New-Object System.Drawing.Bitmap $size, $size
     $g   = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode     = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    $g.PixelOffsetMode   = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $g.SmoothingMode   = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
+    $g.ScaleTransform($size / $art.Box, $size / $art.Box)
 
-    # Corner radius scales with size — ~18% keeps the same visual roundness at
-    # every resolution instead of looking chunkier at large sizes.
-    $radius = [int][math]::Max(2, [math]::Round($size * 0.18))
-    $rect   = New-Object System.Drawing.RectangleF 0, 0, $size, $size
+    $deep = Get-Color '#1D4ED8'
+    $x, $y, $w, $h, $r = $art.Tile
+    $rect = New-Object System.Drawing.RectangleF $x, $y, $w, $h
+    $gradient = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (Get-Color '#4C8DF7'), $deep, 90
+    # Without the flip, antialiased edge pixels wrap round to the other gradient colour.
+    $gradient.WrapMode = [System.Drawing.Drawing2D.WrapMode]::TileFlipXY
+    $tile = New-RoundedRect $x $y $w $h $r
+    $g.FillPath($gradient, $tile)
+    $tile.Dispose()
+    $gradient.Dispose()
 
-    # Rounded-square path (four arcs + close). Manual construction because
-    # System.Drawing.Drawing2D.GraphicsPath has no built-in rounded rect.
-    $d = $radius * 2
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.AddArc($rect.X, $rect.Y, $d, $d, 180, 90)
-    $path.AddArc($rect.Right - $d, $rect.Y, $d, $d, 270, 90)
-    $path.AddArc($rect.Right - $d, $rect.Bottom - $d, $d, $d, 0, 90)
-    $path.AddArc($rect.X, $rect.Bottom - $d, $d, $d, 90, 90)
-    $path.CloseFigure()
-
-    # Blue gradient (top → bottom) picked to match the brand accent used
-    # elsewhere in the app (Theme.Accent territory).
-    $top    = [System.Drawing.Color]::FromArgb(255, 74, 144, 226)
-    $bottom = [System.Drawing.Color]::FromArgb(255, 30,  80, 165)
-    $brush  = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, $top, $bottom, 90
-    $g.FillPath($brush, $path)
-    $brush.Dispose()
-
-    # Faint inner highlight along the top edge — cheap depth cue so the tile
-    # doesn't look like a flat sticker at large sizes.
-    if ($size -ge 32) {
-        $highlightRect = New-Object System.Drawing.RectangleF 0, 0, $size, ($size * 0.45)
-        $highlightTop    = [System.Drawing.Color]::FromArgb(70, 255, 255, 255)
-        $highlightBottom = [System.Drawing.Color]::FromArgb(0,  255, 255, 255)
-        $hBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush $highlightRect, $highlightTop, $highlightBottom, 90
-        $g.SetClip($path)
-        $g.FillRectangle($hBrush, $highlightRect)
-        $g.ResetClip()
-        $hBrush.Dispose()
+    $white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
+    foreach ($c in $art.Circles) {
+        $cx, $cy, $cr = $c
+        $g.FillEllipse($white, [float]($cx - $cr), [float]($cy - $cr), [float]($cr * 2), [float]($cr * 2))
     }
+    $x, $y, $w, $h, $r = $art.Pill
+    $pill = New-RoundedRect $x $y $w $h $r
+    $g.FillPath($white, $pill)
+    $pill.Dispose()
+    $white.Dispose()
 
-    # Outline — thin at every size, subtle enough not to compete with the text.
-    $penWidth = [math]::Max(1, $size / 48.0)
-    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 20, 55, 120)), $penWidth
-    $g.DrawPath($pen, $path)
-    $pen.Dispose()
-
-    # Below ~24 px three glyphs turn to mush, so the tiny frames fall back to a
-    # single bold "M" that still reads at a taskbar glance. Larger frames draw
-    # the "rc/M" monogram — "rc" small on top, "M" large below — which reads
-    # as a proper mark rather than three cramped letters on one line.
-    $textBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
-    $format = New-Object System.Drawing.StringFormat
-    $format.Alignment     = [System.Drawing.StringAlignment]::Center
-    $format.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $format.FormatFlags   = [System.Drawing.StringFormatFlags]::NoWrap
-
-    if ($size -lt 24) {
-        $fontSize = [math]::Max(4, $size * 0.68)
-        $font = New-Object System.Drawing.Font 'Segoe UI', $fontSize, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
-        $textRect = New-Object System.Drawing.RectangleF 0, ($size * 0.03), $size, $size
-        $g.DrawString('M', $font, $textBrush, $textRect, $format)
-        $font.Dispose()
-    } else {
-        # "rc" on the top third, "M" on the bottom two-thirds. Sizes chosen so
-        # the two rows share the same visual weight — the M is bigger because
-        # a single glyph needs to "answer" a two-letter row above it.
-        $rcSize = [math]::Max(6, $size * 0.30)
-        $mSize  = [math]::Max(8, $size * 0.58)
-        $rcFont = New-Object System.Drawing.Font 'Segoe UI', $rcSize, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
-        $mFont  = New-Object System.Drawing.Font 'Segoe UI', $mSize,  ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
-
-        $rcRect = New-Object System.Drawing.RectangleF 0, ($size * 0.06), $size, ($size * 0.38)
-        $mRect  = New-Object System.Drawing.RectangleF 0, ($size * 0.36), $size, ($size * 0.62)
-        $g.DrawString('rc', $rcFont, $textBrush, $rcRect, $format)
-        $g.DrawString('M',  $mFont,  $textBrush, $mRect,  $format)
-        $rcFont.Dispose()
-        $mFont.Dispose()
+    $ink = New-Object System.Drawing.SolidBrush $deep
+    foreach ($arrow in $art.Arrows) {
+        $points = for ($i = 0; $i -lt $arrow.Count; $i += 2) {
+            New-Object System.Drawing.PointF $arrow[$i], $arrow[($i + 1)]
+        }
+        $g.FillPolygon($ink, [System.Drawing.PointF[]]$points)
     }
-    $textBrush.Dispose()
-    $format.Dispose()
+    $ink.Dispose()
 
     $g.Dispose()
-    $path.Dispose()
     return $bmp
 }
 

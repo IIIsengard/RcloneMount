@@ -1,3 +1,4 @@
+using System.Reflection;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -27,30 +28,26 @@ namespace RcloneMount
         private LatestRelease? latestRclone;
         private LatestRelease? latestWinFsp;
         private RcloneConfigService? configService;
+        internal RcloneConfigService? ConfigService => configService; // for the Add drive panel's folder list
         private RcloneMountService? mountService;
         private RcloneJobService? jobService;
         private JobQueueService? jobQueue;
         private readonly List<TransferJob> jobs = new();
         private RcloneMount.Services.RcloneStatsPoller? statsPoller;
         private System.Windows.Forms.Timer? statsTimer;
-        private double aggregateBytesPerSecond;
         private double aggregateDownBytesPerSecond;
         private double aggregateUpBytesPerSecond;
-        private string statusCenterText = "↕ 0 B/s";
 
         // Lifetime cumulative totals — persisted across sessions.
         private Services.TransferTotals lifetimeTotals = new();
         private DateTime lastTotalsSaveUtc;
         private static readonly TimeSpan TotalsSaveInterval = TimeSpan.FromSeconds(30);
         private string statusRightText = "";
-        private Panel? tabTransfers;
         private ListBox? historyList;
         private Label? historyEmpty;
         private Label? historyHeader;
-        private Label? activeHeader;
         private FlowLayoutPanel? jobsFlow;
         private Label? jobsEmpty;
-        private Label? jobsHeaderLabel;
         private Button? btnAddJob;
         private FlowLayoutPanel? queueFlow;
         private Label? queueEmpty;
@@ -88,31 +85,19 @@ namespace RcloneMount
         // assigned by BuildMountsTab (a non-constructor method); same pattern as the
         // other tab extractions.
         private FlowLayoutPanel railList = null!;
-        private Label railCountLabel = null!;
         private Panel detailScroll = null!;
         private FlowLayoutPanel detailStack = null!;
         private Panel detailHeader = null!;
         private Panel detailBadge = null!;
         private Label detailTitleLabel = null!;
         private Label detailSubtitleLabel = null!;
-        private LinkLabel clientIdWarning = null!;
-        private Button detailReconnectRemoteBtn = null!;
+        private KeyNotice clientIdWarning = null!;
         private Button detailEditRemoteBtn = null!;
-        private Button detailDeleteRemoteBtn = null!;
-        private Button detailDuplicateRemoteBtn = null!;
         private Button detailTestRemoteBtn = null!;
         // Provider types whose schema exposes a `token` option — i.e. OAuth backends.
         // Populated by LoadProvidersAsync so BuildMountsTab can show/hide the Reconnect
         // button per-selection without hitting rclone on every rail click.
         private readonly HashSet<string> oauthProviderTypes = new(StringComparer.OrdinalIgnoreCase);
-        private Panel settingsCard = null!;
-        private Panel settingsCardBody = null!;
-        private Action<bool> settingsCardSetExpanded = null!;
-        private Panel mountsCard = null!;
-        private Panel mountsCardBody = null!;
-        private FlowLayoutPanel mountsListFlow = null!;
-        private Button addMountBtn = null!;
-        private Label emptyStateLabel = null!;
         private Button toolbarAddRemoteBtn = null!;
         private Button toolbarRefreshBtn = null!;
         private Button toolbarAdvancedBtn = null!;
@@ -175,7 +160,7 @@ namespace RcloneMount
         private readonly Dictionary<string, CancellationTokenSource> retryCts = new();
         private static readonly int[] RetryDelaysMs = { 2000, 5000, 15000, 30000, 60000 };
 
-        private readonly Label lblStatus;
+        private Label lblStatus = null!;
 
         // One shared ToolTip for the rail's icon buttons. Using a per-button ToolTip lets
         // the previous button's tip linger when the mouse slides onto a neighbour, since
@@ -212,193 +197,45 @@ namespace RcloneMount
             BackColor = Theme.SurfaceBase;
             ForeColor = Theme.TextPrimary;
 
-            // Mockup-style pill tabs. Three panels stacked in a content host; the pill bar
-            // toggles visibility. This replaces the native TabControl chrome (which is impossible
-            // to theme in dark mode).
-            var tabHost = new Panel { Location = new Point(LayoutMetrics.TabPadding, LayoutMetrics.TabPadding), Size = new Size(LayoutMetrics.TabHostWidth, 578), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, BackColor = Theme.SurfaceBase };
+            // The left column (MainForm.Navigation.cs) switches the pages in the host to its right.
+            // Plain panels: the native TabControl's chrome cannot be themed in dark mode.
+            var nav = new Panel { Dock = DockStyle.Left, Width = LayoutMetrics.NavWidth, BackColor = Theme.SurfaceSunken };
+            var pageX = LayoutMetrics.NavWidth + LayoutMetrics.TabPadding;
+            var contentHost = new Panel { Location = new Point(pageX, LayoutMetrics.TabPadding), Size = new Size(LayoutMetrics.TabHostWidth, 578), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, BackColor = Theme.SurfaceBase };
+            BuildNavigation(nav, contentHost);
+            Panel Page(AppPage page) => pages[page].Page;
 
-            var pillBar = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Theme.SurfaceRaised };
-            var pillBarBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Theme.BorderSubtle };
-            pillBar.Controls.Add(pillBarBorder);
+            BuildDrivesPage(Page(AppPage.Drives));
+            BuildTransfersTab(Page(AppPage.Transfers));
+            BuildJobsTab(Page(AppPage.Jobs));
+            BuildMountsTab(Page(AppPage.Accounts));
+            BuildLogTab(Page(AppPage.Log));
+            BuildSettingsTab(Page(AppPage.Settings));
+            BuildAboutTab(Page(AppPage.About));
+            ShowPage(AppPage.Drives);
 
-            // Brand: app icon + name on the left.
-            var brand = new Panel { Location = new Point(14, 8), Size = new Size(180, 30), BackColor = Color.Transparent };
-            var brandIcon = new Panel { Location = new Point(0, 3), Size = new Size(24, 24), BackColor = Color.Transparent };
-            brandIcon.Paint += (_, e) =>
-            {
-                e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                e.Graphics.DrawIcon(AppIcon.Get(), new Rectangle(0, 0, 24, 24));
-            };
-            var brandName = new Label { Text = "RcloneMount", Location = new Point(32, 6), AutoSize = true, Font = new Font(Font.FontFamily, 10f, FontStyle.Bold), ForeColor = Theme.TextPrimary, BackColor = Color.Transparent };
-            brand.Controls.Add(brandIcon);
-            brand.Controls.Add(brandName);
-            pillBar.Controls.Add(brand);
+            BuildStatusStrip(pageX);
 
-            var pillGroup = new FlowLayoutPanel
-            {
-                Location = new Point(210, 9),
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                BackColor = Theme.SurfaceSunken,
-                Padding = new Padding(3),
-                FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false
-            };
-            pillBar.Resize += (_, _) =>
-            {
-                if (pillGroup.Width > 0)
-                    pillGroup.Location = new Point((pillBar.Width - pillGroup.Width) / 2, 9);
-            };
-            pillGroup.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawRectangle(pen, 0, 0, pillGroup.Width - 1, pillGroup.Height - 1);
-            };
-
-            var pillMounts    = MakePillTab("Mounts",    isActive: true);
-            var pillLog       = MakePillTab("Log",       isActive: false);
-            var pillTransfers = MakePillTab("Transfers", isActive: false);
-            var pillJobs      = MakePillTab("Jobs",      isActive: false);
-            var pillSettings  = MakePillTab("Settings",  isActive: false);
-            var pillAbout     = MakePillTab("About",     isActive: false);
-            pillGroup.Controls.Add(pillMounts);
-            pillGroup.Controls.Add(pillTransfers);
-            pillGroup.Controls.Add(pillJobs);
-            pillGroup.Controls.Add(pillLog);
-            pillGroup.Controls.Add(pillSettings);
-            pillGroup.Controls.Add(pillAbout);
-            pillBar.Controls.Add(pillGroup);
-
-            var contentHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
-            var tabMounts    = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
-            var tabLog       = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false };
-            var tabTransfers = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false };
-            var tabJobs      = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false };
-            var tabPrereq    = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false, AutoScroll = true };
-            var tabAbout     = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Visible = false, AutoScroll = true };
-            contentHost.Controls.Add(tabMounts);
-            contentHost.Controls.Add(tabLog);
-            contentHost.Controls.Add(tabTransfers);
-            contentHost.Controls.Add(tabJobs);
-            contentHost.Controls.Add(tabPrereq);
-            contentHost.Controls.Add(tabAbout);
-            this.tabTransfers = tabTransfers;
-
-            tabHost.Controls.Add(contentHost);
-            tabHost.Controls.Add(pillBar);
-
-            void SwitchTab(int index)
-            {
-                tabMounts.Visible    = index == 0;
-                tabLog.Visible       = index == 1;
-                tabTransfers.Visible = index == 2;
-                tabJobs.Visible      = index == 5;
-                tabPrereq.Visible    = index == 3;
-                tabAbout.Visible     = index == 4;
-                SetPillActive(pillMounts,    index == 0);
-                SetPillActive(pillLog,       index == 1);
-                SetPillActive(pillTransfers, index == 2);
-                SetPillActive(pillJobs,      index == 5);
-                SetPillActive(pillSettings,  index == 3);
-                SetPillActive(pillAbout,     index == 4);
-            }
-            pillMounts.Click    += (_, _) => { SwitchTab(0); contentHost.Focus(); };
-            pillLog.Click       += (_, _) => { SwitchTab(1); contentHost.Focus(); ScrollLogToEnd(); };
-            pillTransfers.Click += (_, _) => { SwitchTab(2); contentHost.Focus(); };
-            pillJobs.Click      += (_, _) => { SwitchTab(5); contentHost.Focus(); };
-            pillSettings.Click  += (_, _) => { SwitchTab(3); contentHost.Focus(); RefreshBackupsList(); };
-            pillAbout.Click     += (_, _) => { SwitchTab(4); contentHost.Focus(); };
-
-            // ── Transfers tab ─────────────────────────
-            BuildTransfersTab(tabTransfers);
-
-            // ── Jobs tab (saved templates) ────────────
-            BuildJobsTab(tabJobs);
-
-            // ── Mounts tab (master-detail) ─────────────────────────
-            BuildMountsTab(tabMounts);
-
-            // ── Log tab ────────────────────────────────────────────
-            BuildLogTab(tabLog);
-
-            // ── Settings tab (sectioned) ───────────────────────────
-            BuildSettingsTab(tabPrereq);
-
-            // ── About tab ──────────────────────────────────────────
-            BuildAboutTab(tabAbout);
-
-            // Status strip is a single label that paints three text regions itself — left
-            // (mount count), center (transfer rate), right (app version). Overlaying separate
-            // labels turned out to be fragile with Anchor+Location math, so we owner-draw.
-            lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(12, 605), Size = new Size(990, 24), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120, 0) };
-            statusRightText = $"RcloneMount v{AppVersion}";
-            lblStatus.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawLine(pen, 0, 0, lblStatus.Width, 0);
-
-                // Status dot: green when all mounts running, amber if partial, gray if none.
-                var (dotColor, dotTint) = ComputeStatusDot();
-                var dot = new Rectangle(12, (lblStatus.Height - 8) / 2, 8, 8);
-                using (var tint = new SolidBrush(dotTint))
-                    e.Graphics.FillEllipse(tint, Rectangle.Inflate(dot, 3, 3));
-                using (var solid = new SolidBrush(dotColor))
-                    e.Graphics.FillEllipse(solid, dot);
-
-                // Center + right regions painted here so the strip stays a single label —
-                // left region is handled by lblStatus's own Text/TextAlign.
-                var centerRect = new Rectangle(0, 0, lblStatus.Width, lblStatus.Height);
-                var rateColor = aggregateBytesPerSecond > 0 ? Theme.Good : lblStatus.ForeColor;
-                TextRenderer.DrawText(e.Graphics, statusCenterText, lblStatus.Font, centerRect, rateColor,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
-                var rightRect = new Rectangle(0, 0, lblStatus.Width - 12, lblStatus.Height);
-                TextRenderer.DrawText(e.Graphics, statusRightText, lblStatus.Font, rightRect, lblStatus.ForeColor,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            };
-            var btnQuit = new Button
-            {
-                Text = "Quit",
-                Location = new Point(1010, 605),
-                Size = new Size(98, 24),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-                FlatStyle = FlatStyle.Flat,
-                UseVisualStyleBackColor = false,
-                BackColor = Theme.SurfaceRaised,
-                ForeColor = Theme.TextSecondary,
-                Cursor = Cursors.Hand
-            };
-            btnQuit.FlatAppearance.BorderSize = 0;
-            btnQuit.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
-            btnQuit.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
-            btnQuit.Click += (_, _) => { exitFromTray = true; Close(); };
-
-            ApplyThemeToSettingsTab(tabPrereq);
+            ApplyThemeToSettingsTab(Page(AppPage.Settings));
             NativeTheme.ApplyTitleBarTheme(this);
             NativeTheme.ApplyDarkChromeIfDark(txtLog);
+            NativeTheme.ApplyDarkChromeIfDark(driveList);
             NativeTheme.ApplyDarkChromeIfDark(railList);
             NativeTheme.ApplyDarkChromeIfDark(detailScroll);
-            NativeTheme.ApplyDarkChromeIfDark(tabPrereq);
-            NativeTheme.ApplyDarkChromeIfDark(tabAbout);
+            NativeTheme.ApplyDarkChromeIfDark(Page(AppPage.Settings));
+            NativeTheme.ApplyDarkChromeIfDark(Page(AppPage.About));
 
-            // Double-buffer the mount-area containers so the multi-refresh sequence during
-            // startup (initial paint → post-rclone-detect rebuild → repair pass → per-mount
-            // auto-mount refreshes) blends into a single frame instead of flashing 3-4×.
-            // Also the cards themselves + their bodies: switching services rebuilds the
-            // settings-card body (dispose+recreate all children) and reconciles the
-            // mounts-card children — buffering those containers turns the churn into a
-            // single frame.
-            EnableDoubleBuffering(mountsCardBody);
-            EnableDoubleBuffering(mountsCard);
-            EnableDoubleBuffering(settingsCardBody);
-            EnableDoubleBuffering(settingsCard);
+            // Double-buffer the list containers so the multi-refresh sequence during startup (initial
+            // paint → post-rclone-detect rebuild → per-mount auto-mount refreshes) blends into a
+            // single frame instead of flashing 3-4×.
+            EnableDoubleBuffering(driveTiles);
             EnableDoubleBuffering(detailScroll);
             EnableDoubleBuffering(detailStack);
             EnableDoubleBuffering(railList);
-            Controls.Add(tabHost);
+            EnableDoubleBuffering(driveList);
+            Controls.Add(nav); // first: Tab starts in the column
+            Controls.Add(contentHost);
             Controls.Add(lblStatus);
-            Controls.Add(btnQuit);
 
             RoundedButtons.Apply(this);
 
@@ -406,7 +243,7 @@ namespace RcloneMount
             trayMenu.Opening += TrayMenu_Opening;
             trayIcon = new NotifyIcon
             {
-                Icon = AppIcon.Get(),
+                Icon = AppIcon.Get(SystemInformation.SmallIconSize.Width),
                 Text = "RcloneMount",
                 ContextMenuStrip = trayMenu,
                 Visible = true
@@ -429,6 +266,60 @@ namespace RcloneMount
                 loadKickoffScheduled = true;
                 BeginInvoke(new Action(() => MainForm_Load(this, EventArgs.Empty)));
             }
+        }
+
+        // Status strip is a single label that paints two text regions itself — left
+        // (mount count) and right (app version). Overlaying separate
+        // labels turned out to be fragile with Anchor+Location math, so we owner-draw.
+        // It sits under the pages, as wide as they are, with Quit inside its right end.
+        private void BuildStatusStrip(int pageX)
+        {
+            const int quitWidth = 98;
+            lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(pageX, 605), Size = new Size(LayoutMetrics.TabHostWidth, LayoutMetrics.StatusStripHeight), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120 + quitWidth, 0) };
+            statusRightText = $"RcloneMount v{AppVersion}";
+            lblStatus.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(pen, 0, 0, lblStatus.Width, 0);
+
+                // Status dot: green when all mounts running, amber if partial, gray if none.
+                // No text, no dot: the Drives page says it itself.
+                if (lblStatus.Text.Length > 0)
+                {
+                    var (dotColor, dotTint) = ComputeStatusDot();
+                    var dot = new Rectangle(12, (lblStatus.Height - 8) / 2, 8, 8);
+                    using (var tint = new SolidBrush(dotTint))
+                        e.Graphics.FillEllipse(tint, Rectangle.Inflate(dot, 3, 3));
+                    using (var solid = new SolidBrush(dotColor))
+                        e.Graphics.FillEllipse(solid, dot);
+                }
+
+                // The right region is painted here so the strip stays a single label —
+                // left region is handled by lblStatus's own Text/TextAlign.
+                var rightRect = new Rectangle(0, 0, lblStatus.Width - quitWidth - 12, lblStatus.Height);
+                TextRenderer.DrawText(e.Graphics, statusRightText, lblStatus.Font, rightRect, lblStatus.ForeColor,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            };
+            // Below the strip's top rule.
+            var btnQuit = new Button
+            {
+                Text = "Quit",
+                Location = new Point(lblStatus.Width - quitWidth, 1),
+                Size = new Size(quitWidth, lblStatus.Height - 1),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                BackColor = Theme.SurfaceRaised,
+                ForeColor = Theme.TextSecondary,
+                Cursor = Cursors.Hand
+            };
+            btnQuit.FlatAppearance.BorderSize = 0;
+            btnQuit.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
+            btnQuit.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
+            btnQuit.Click += (_, _) => { exitFromTray = true; Close(); };
+            lblStatus.Controls.Add(btnQuit);
+            // Opening or leaving the Drives page changes what the strip says.
+            if (pages is not null) pages[AppPage.Drives].Page.VisibleChanged += (_, _) => UpdateStatusBar();
         }
 
         private void ChkStartWithWindows_CheckedChanged(object? sender, EventArgs e)
@@ -479,7 +370,7 @@ namespace RcloneMount
                 MessageBox.Show(
                     $"Your settings file could not be read, so RcloneMount started with empty settings.\n\n" +
                     $"The unreadable file was kept as:\n{bad}\n\n" +
-                    "To get your mounts and jobs back, open the Settings tab and use \"Restore Selected\" to pick a backup.",
+                    "To get your drives and jobs back, open the Settings tab and use \"Restore selected\" to pick a backup.",
                     "Settings could not be loaded", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else if (SettingsService.LoadReadError is { } err)
@@ -495,6 +386,7 @@ namespace RcloneMount
             checkForUpdatesOnStartup = settings.CheckForUpdatesOnStartup;
             autoInstallUpdates = settings.AutoInstallUpdates;
             notificationsEnabled = settings.NotificationsEnabled;
+            googleKeyNoticeLaterUtc = settings.GoogleKeyNoticeLaterUtc;
             firstRunSetupDone = settings.FirstRunSetupDone;
             themePreferenceOverride = string.IsNullOrWhiteSpace(settings.ThemePreference) ? "Auto" : settings.ThemePreference;
             HookSystemThemeChanges();
@@ -558,7 +450,7 @@ namespace RcloneMount
             winFspInfo = WinFspLocator.Locate();
             if (winFspInfo is null)
             {
-                lblWinFspInstalled.Text = "WinFsp NOT installed — mounts will fail.";
+                lblWinFspInstalled.Text = "WinFsp NOT installed — drives cannot connect.";
                 lblWinFspInstalled.ForeColor = Theme.Critical;
             }
             else
@@ -681,6 +573,7 @@ namespace RcloneMount
                 }
                 jobService = null;
                 remotes = Array.Empty<RcloneRemote>();
+                remoteListRead = remoteReadFailed = false; // the next rclone starts with no read behind it
                 RebuildRail();
                 SetStatus("rclone not detected.");
                 UpdateActionButtons();
@@ -700,10 +593,9 @@ namespace RcloneMount
             mountService.MountExited += MountService_MountExited;
             StartStatsPolling();
 
-            // Repair prunes mounts whose remote is gone; an unread (e.g. still locked) config
-            // would make every mount look orphaned and delete them all from settings.json.
-            if (await RefreshRemotesAsync())
-                await RepairMountRemoteNamesAsync();
+            // An unread (e.g. still locked) config builds no rail, and saved mounts still need their rows.
+            if (!await RefreshRemotesAsync())
+                RebuildRail();
             UpdateActionButtons();
             // Fire-and-forget: seeds the OAuth-type index so the Reconnect button appears
             // on first rail selection without needing the user to open Add/Edit first.
@@ -739,49 +631,56 @@ namespace RcloneMount
             BeginInvoke(new Action(() =>
             {
                 var mount = mounts.FirstOrDefault(m => m.Id == e.MountId);
-                var label = mount is null ? e.MountId : $"{mount.RemoteName}:{mount.RemotePath} at {mount.DriveLetter}";
                 // Process is gone — flip back to the user's configured letter so the
                 // row shows their intent, not the fallback we happened to grab. The
                 // retry loop will resolve a fresh letter on its own next attempt.
                 if (mount is not null) RestoreConfiguredDriveLetter(mount);
                 RefreshMountList();
+                if (mount is null)
+                {
+                    // A deleted remote's mounts leave the list before their rclone has exited: nothing to remount or report.
+                    if (e.WasIntentional) SetStatus("Disconnected a removed drive.");
+                    return;
+                }
+                var label = $"{mount.RemoteName}:{mount.RemotePath} at {mount.DriveLetter}";
                 if (e.WasIntentional)
                 {
-                    SetStatus($"Unmounted {label}.");
+                    SetStatus($"Disconnected {label}.");
                 }
                 else
                 {
-                    lblStatus.Text = $"Mount {label} exited unexpectedly (code {e.ExitCode}).";
-                    activityLog.Warn($"Mount {label} exited unexpectedly (code {e.ExitCode}).");
+                    lblStatus.Text = $"Drive {label} stopped unexpectedly (code {e.ExitCode}).";
+                    activityLog.Warn($"Drive {label} stopped unexpectedly (code {e.ExitCode}).");
                 }
 
                 // UnmountedByUser: a crash that arrives after the user's own unmount needs no remount or popup.
-                if (e.WasIntentional || e.ExitCode == 0 || mount?.UnmountedByUser == true)
+                if (e.WasIntentional || e.ExitCode == 0 || mount.UnmountedByUser)
                     return;
 
-                if (mount is not null && mount.AutoMount)
+                mount.MountFailed = true; // painted by the refresh queued above
+                mount.FailureReason = DriveListModel.OutputReason(e.RecentOutput);
+                mount.RcloneOutput = e.RecentOutput;
+                if (mount.AutoMount)
                 {
-                    Notify("Mount dropped",
-                        $"{mount.RemoteName} → {mount.DriveLetter} exited. Attempting to remount...",
+                    Notify("Drive stopped",
+                        $"{mount.RemoteName} → {mount.DriveLetter} stopped. {MountStartError(mount) ?? "Reconnecting..."}",
                         ToolTipIcon.Warning);
                     ScheduleRetry(mount);
                     return;
                 }
 
-                var tail = e.RecentOutput.Count == 0
-                    ? "(no output captured)"
-                    : string.Join(Environment.NewLine, e.RecentOutput);
+                var tail = e.RecentOutput.Count == 0 ? "(no output captured)" : DriveListModel.OutputText(e.RecentOutput);
 
                 // Always fire a tray balloon so the user knows even when the window is
                 // hidden. Only pop the modal log dialog when the window is actually
                 // visible — otherwise a modal on an invisible form is disorienting.
-                Notify("Mount failed",
+                Notify("Could not connect",
                     $"{label} exited unexpectedly (code {e.ExitCode}).",
                     ToolTipIcon.Error, 5000);
 
                 if (Visible && WindowState != FormWindowState.Minimized)
                 {
-                    using var box = new MountLogForm($"Mount failed (exit {e.ExitCode})", label, tail);
+                    using var box = new MountLogForm($"Drive stopped (exit {e.ExitCode})", label, tail);
                     box.ShowDialog(this);
                 }
             }));
@@ -822,7 +721,8 @@ namespace RcloneMount
 
                 savedRclonePath = info.ExecutablePath;
                 await SaveSettingsAsync();
-                await RefreshRemotesAsync();
+                if (!await RefreshRemotesAsync())
+                    RebuildRail(); // an unread config still updates what the Drives page offers
             }
             catch (Exception ex)
             {
@@ -855,6 +755,7 @@ namespace RcloneMount
                     CheckForUpdatesOnStartup = checkForUpdatesOnStartup,
                     AutoInstallUpdates = autoInstallUpdates,
                     NotificationsEnabled = notificationsEnabled,
+                    GoogleKeyNoticeLaterUtc = googleKeyNoticeLaterUtc,
                     FirstRunSetupDone = firstRunSetupDone,
                     ThemePreference = themePreferenceOverride,
                     BackupsFolderOverride = backupsFolderOverride,
@@ -891,7 +792,7 @@ namespace RcloneMount
         // Rebuilds the backup dropdown on the Settings tab. Called when the user opens
         // the tab; no need to keep it live-updated on every save.
         // Helpers used by the master-detail layout above.
-        private Button MakeToolbarButton(string text, bool primary)
+        private Button MakeToolbarButton(string text)
         {
             var b = new Button
             {
@@ -904,165 +805,28 @@ namespace RcloneMount
                 Cursor = Cursors.Hand
             };
             b.FlatAppearance.BorderSize = 1;
-            if (primary)
-            {
-                b.BackColor = Theme.Accent;
-                b.ForeColor = Theme.TextOnAccent;
-                b.FlatAppearance.BorderColor = Theme.Accent;
-                b.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-                b.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
-            }
-            else
-            {
-                b.BackColor = Theme.SurfaceRaised;
-                b.ForeColor = Theme.TextPrimary;
-                b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
-                b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
-                b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
-            }
+            b.BackColor = Theme.SurfaceRaised;
+            b.ForeColor = Theme.TextPrimary;
+            b.FlatAppearance.BorderColor = Theme.BorderEmphasis;
+            b.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
+            b.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
             return b;
         }
 
-        private Panel MakeCard(string title, string subtitle)
+        private NavButton MakePillTab(string text, bool isActive)
         {
-            var card = new Panel
-            {
-                BackColor = Theme.SurfaceRaised,
-                Margin = new Padding(0, 12, 0, 0),
-                Width = 800,
-                Height = 100
-            };
-            // fake border via child border panels; keeps corners visible on all DPI
-            card.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-            };
-
-            var header = new Panel { Dock = DockStyle.Top, Height = 42, BackColor = Theme.SurfaceRaised };
-            var headerBorder = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Theme.BorderSubtle };
-            var lblTitle = new Label
-            {
-                Text = title,
-                Location = new Point(14, 14),
-                AutoSize = true,
-                Font = new Font(Font.FontFamily, 9.5f, FontStyle.Bold),
-                ForeColor = Theme.TextPrimary
-            };
-            var lblSubtitle = new Label
-            {
-                Text = subtitle,
-                Location = new Point(14 + TextRenderer.MeasureText(title, new Font(Font.FontFamily, 9.5f, FontStyle.Bold)).Width + 10, 15),
-                AutoSize = true,
-                Font = new Font(Font.FontFamily, 8.25f),
-                ForeColor = Theme.TextTertiary
-            };
-            header.Controls.Add(lblTitle);
-            header.Controls.Add(lblSubtitle);
-            header.Controls.Add(headerBorder);
-
-            var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceRaised, Padding = new Padding(0, 4, 0, 4) };
-            card.Controls.Add(body);
-            card.Controls.Add(header);
-            card.Tag = body;
-            return card;
-        }
-
-        // Bolts a chevron + click-to-toggle behavior onto a card built by MakeCard. Returns a
-        // setter delegate: pass true to expand (show body), false to collapse (header only).
-        // Card starts collapsed. Rendered chevron is a small right-arrow when collapsed and
-        // down-arrow when expanded.
-        private Action<bool> MakeCollapsible(Panel card)
-        {
-            var body = (Panel)card.Tag!;
-            var header = card.Controls.OfType<Panel>().First(p => p.Dock == DockStyle.Top);
-
-            const int headerHeight = 42;
-            const int rightPadding = 14;
-            var chevron = new Label
-            {
-                Text = "▶", // ▶
-                AutoSize = false,
-                Size = new Size(20, headerHeight),
-                Font = new Font(Font.FontFamily, 8f),
-                ForeColor = Theme.TextSecondary,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand
-            };
-            void PositionChevron() =>
-                chevron.Location = new Point(header.Width - chevron.Width - rightPadding, 0);
-            header.Controls.Add(chevron);
-            PositionChevron();
-            header.Resize += (_, _) => PositionChevron();
-
-            var expanded = false;
-            var collapsedHeight = headerHeight + 2;
-            var expandedHeight  = card.Height;
-
-            int MeasureBodyContentHeight()
-            {
-                var maxBottom = 0;
-                foreach (Control c in body.Controls)
-                    if (c.Visible) maxBottom = Math.Max(maxBottom, c.Bottom);
-                return maxBottom;
-            }
-
-            void Apply(bool wantExpanded)
-            {
-                expanded = wantExpanded;
-                chevron.Text = expanded ? "▼" : "▶"; // ▼ / ▶
-                body.Visible = expanded;
-                if (expanded)
-                {
-                    // Measure the body's actual content on expand — the snapshot may be
-                    // stale if the card was rebuilt while collapsed (body is DockStyle.Fill,
-                    // so its own SizeChanged only tracks the card's height, not the content).
-                    var contentBottom = MeasureBodyContentHeight();
-                    if (contentBottom > 0)
-                        expandedHeight = headerHeight + contentBottom + body.Padding.Bottom + 4;
-                    card.Height = expandedHeight;
-                }
-                else
-                {
-                    if (body.Visible) expandedHeight = card.Height;
-                    card.Height = collapsedHeight;
-                }
-            }
-
-            // Snapshot the "natural" height whenever the body resizes while expanded — that
-            // way rebuilds with more/fewer rows still restore to the right size next expand.
-            body.SizeChanged += (_, _) =>
-            {
-                if (expanded) expandedHeight = card.Height;
-            };
-
-            void Toggle(object? _, EventArgs __) => Apply(!expanded);
-            header.Click += Toggle;
-            // Wire every header Label (title, subtitle, chevron) to toggle. The chevron is
-            // itself a Label, so we skip the explicit chevron.Click subscription to avoid
-            // firing Toggle twice per click — which caused an expand-then-collapse "flash".
-            foreach (Control c in header.Controls)
-                if (c is Label) c.Click += Toggle;
-
-            Apply(false);
-            return Apply;
-        }
-
-        private Button MakePillTab(string text, bool isActive)
-        {
-            var b = new Button
+            var b = new NavButton
             {
                 Text = text,
-                Size = new Size(88, 24),
                 FlatStyle = FlatStyle.Flat,
                 UseVisualStyleBackColor = false,
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 8.75f, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.Hand,
-                Margin = new Padding(0, 0, 2, 0),
-                TabStop = false,
+                Margin = new Padding(0, 0, 0, 2),
             };
+            // One item of the left column: its width inside the column's 8 px sides, its height from the text.
+            b.Size = new Size(LayoutMetrics.NavWidth - 16, Math.Max(30, TextRenderer.MeasureText("Ag", b.Font).Height + 12));
             b.FlatAppearance.BorderSize = 0;
             SetPillActive(b, isActive);
             return b;
@@ -1070,12 +834,12 @@ namespace RcloneMount
 
         private void SetPillActive(Button pill, bool active)
         {
+            pill.AccessibleDescription = active ? "Current tab" : null;
+            if (pill is NavButton item) item.Current = active;
             if (active)
             {
-                // Use RailActiveBg (a tinted step above raised surface) so the active pill
-                // reads clearly against SurfaceSunken in both themes. In dark mode the
-                // SurfaceRaised-vs-SurfaceSunken gap is too small on its own.
-                pill.BackColor = Theme.IsDark ? Theme.RailActiveBg : Theme.SurfaceRaised;
+                // The accent tint reads against SurfaceSunken in both themes.
+                pill.BackColor = Theme.AccentTint;
                 pill.ForeColor = Theme.TextPrimary;
                 pill.Font = new Font(pill.Font, FontStyle.Bold);
                 pill.FlatAppearance.MouseOverBackColor = pill.BackColor;
@@ -1093,7 +857,7 @@ namespace RcloneMount
 
         // Live theme swap: snapshot palette before/after, build a color remap, walk the entire
         // control tree replacing any occurrence of an old palette color with the corresponding
-        // new one. Custom-painted controls (RemoteRow, MountRow, cards, chips, pill tabs) read
+        // new one. Custom-painted controls (RemoteRow, DriveRow, chips, pill tabs) read
         // Theme.X inside their OnPaint methods so they update automatically on Invalidate.
         // A themed replacement for GroupBox: opaque bordered panel with a bold title label
         // near the top-left. Same coordinate system as GroupBox so child Location values
@@ -1172,7 +936,7 @@ namespace RcloneMount
 
         private Button MakeIconButton(string glyph, string tooltip)
         {
-            var b = new Button
+            var b = new NavButton
             {
                 Text = glyph,
                 Size = new Size(28, 26),
@@ -1183,7 +947,6 @@ namespace RcloneMount
                 Font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 11f, FontStyle.Regular),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 4, 0),
-                TabStop = false,
                 FlatAppearance = { BorderSize = 0 }
             };
             b.FlatAppearance.MouseOverBackColor = Theme.RailHoverBg;
@@ -1228,59 +991,52 @@ namespace RcloneMount
             catch { }
         }
 
-        // Mounts whose RemoteName still resolves to a known remote — orphaned mounts
-        // (left behind after the user deleted the remote) don't render in the rail or
-        // detail pane, so counting them would give a status bar that doesn't match
-        // what's on screen.
-        private System.Collections.Generic.List<Models.Mount> LiveMounts()
-        {
-            var knownRemotes = new System.Collections.Generic.HashSet<string>(
-                remotes.Select(r => r.Name), StringComparer.Ordinal);
-            return mounts.Where(m => knownRemotes.Contains(m.RemoteName)).ToList();
-        }
-
         private (Color color, Color tint) ComputeStatusDot()
         {
-            var live = LiveMounts();
-            if (live.Count == 0 || mountService is null)
+            if (mounts.Count == 0 || mountService is null)
                 return (Theme.Idle, Theme.IdleTint);
-            var running = live.Count(m => mountService.IsMounted(m));
-            if (running == live.Count) return (Theme.Good, Theme.GoodTint);
+            var running = ConnectedDrives();
+            if (running == mounts.Count) return (Theme.Good, Theme.GoodTint);
             if (running == 0)          return (Theme.Idle, Theme.IdleTint);
             return (Theme.Warn, Theme.WarnTint);
         }
+
+        // A drive that stopped answering is not connected. No disk check here: the paint handler calls it.
+        private int ConnectedDrives() =>
+            mounts.Count(m => mountService!.IsMounted(m) && !detachedMountIds.Contains(m.Id));
 
         private void UpdateStatusBar()
         {
             if (lblStatus is null) return;
 
             string leftText;
-            var live = LiveMounts();
-            if (mountService is null || live.Count == 0)
-                leftText = "No mounts configured";
+            if (pages is not null && currentPage == AppPage.Drives)
+                leftText = ""; // the page's subtitle counts the drives
+            else if (mountService is null || mounts.Count == 0)
+                leftText = "No drives yet";
             else
             {
-                var running = live.Count(m => mountService.IsMounted(m));
-                leftText = $"{running} of {live.Count} mount{(live.Count == 1 ? "" : "s")}";
+                var running = ConnectedDrives();
+                leftText = $"{running} of {mounts.Count} drive{(mounts.Count == 1 ? "" : "s")} connected";
             }
             lblStatus.Text = leftText;
-            // When any direction has meaningful movement (≥ 1 KB/s to avoid twitchy 0),
-            // show ↓ down / ↑ up split. Otherwise fall back to the aggregate indicator.
-            var hasSplit = aggregateDownBytesPerSecond >= 1024 || aggregateUpBytesPerSecond >= 1024;
-            statusCenterText = hasSplit
-                ? $"↓ {Services.RcloneStatsPoller.FormatRate(aggregateDownBytesPerSecond)}   ↑ {Services.RcloneStatsPoller.FormatRate(aggregateUpBytesPerSecond)}"
-                : $"↕ {Services.RcloneStatsPoller.FormatRate(aggregateBytesPerSecond)}";
+            ShowSpeeds();
             statusRightText  = $"RcloneMount v{AppVersion}";
             lblStatus.Invalidate();
         }
 
-        private static string AppVersion
+        // The version with its build stamp and short commit, e.g. "1.1.0-local.202612111530 (07f8f4c)":
+        // the bare assembly number is the same for every build of a version.
+        private static string AppVersion => FormatVersion(typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+        internal static string FormatVersion(string? informational)
         {
-            get
-            {
-                var v = typeof(Program).Assembly.GetName().Version;
-                return v is null ? "?" : $"{v.Major}.{v.Minor}.{v.Build}";
-            }
+            if (string.IsNullOrWhiteSpace(informational)) return "?";
+            var plus = informational.IndexOf('+');
+            if (plus < 0) return informational;
+            var commit = informational[(plus + 1)..];
+            return $"{informational[..plus]} ({commit[..Math.Min(7, commit.Length)]})";
         }
 
         // Named so we can unsubscribe cleanly on close; anonymous lambdas can't be

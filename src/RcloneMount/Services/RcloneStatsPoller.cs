@@ -16,9 +16,8 @@ namespace RcloneMount.Services
     public sealed class AggregateStats
     {
         public double BytesPerSecond { get; init; }
-        // Direction-split live rates. When rclone's `transferring[]` doesn't tag a
-        // group, that transfer's speed falls into DownBytesPerSecond as a best-effort
-        // default (mount activity is mostly reads).
+        // Direction-split live rates. A transfer whose direction rclone does not say
+        // counts as DownBytesPerSecond (mount activity is mostly reads).
         public double DownBytesPerSecond { get; init; }
         public double UpBytesPerSecond { get; init; }
         public long CumulativeBytes { get; init; }
@@ -74,6 +73,7 @@ namespace RcloneMount.Services
         public long TransferredBytes { get; init; }
         public double BytesPerSecond { get; init; }
         public double? EtaSeconds { get; init; }
+        public bool? IsUpload { get; init; } // null: rclone did not say
     }
 
     public sealed class RcloneStatsPoller : IDisposable
@@ -267,8 +267,7 @@ namespace RcloneMount.Services
             public bool Errors { get; init; }
             public bool RcResponded { get; init; }
             public IReadOnlyList<TransferInfo> Transferring { get; init; }
-            // Direction-split from summing per-transfer `speed` grouped by the transfer's
-            // `group` field. See ClassifyDirection for the heuristic.
+            // Direction-split from summing per-transfer `speed`. See IsUpload.
             public double DownSpeed { get; init; }
             public double UpSpeed { get; init; }
             // Raw entries pulled from core/transferred this tick. Not yet dedup'd
@@ -278,19 +277,18 @@ namespace RcloneMount.Services
             public int? UploadsPending { get; init; } // null: vfs/stats failed this tick
         }
 
-        // Splits a rclone `transferring[]` item into up/down using the `group` tag if
-        // present. rclone tags VFS reads as `vfs/...read...` and write-backs as
-        // `vfs/...upload...` / `write-back`. Unknown groups default to down since a
-        // mount's dominant workload is reading.
-        private static (bool isUp, bool isDown) ClassifyDirection(string? group)
+        // The direction of a core/stats or core/transferred item of a mount; null when rclone does not say.
+        // A mount tags no `group`. srcFs and dstFs say it: a VFS read has only a source, a streamed upload
+        // only a destination. A cache write-back has both, and its cache end is an on-the-fly ":local" one.
+        internal static bool? IsUpload(JsonElement item)
         {
-            if (string.IsNullOrWhiteSpace(group)) return (false, true);
-            var g = group.ToLowerInvariant();
-            var up = g.Contains("upload") || g.Contains("write") || g.Contains("put");
-            var down = g.Contains("download") || g.Contains("read") || g.Contains("fetch") || g.Contains("get");
-            if (up && !down) return (true, false);
-            if (down && !up) return (false, true);
-            return (false, true); // ambiguous → treat as down
+            string? Fs(string key) =>
+                item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var (source, target) = (Fs("srcFs"), Fs("dstFs"));
+            if (source is null) return target is null ? null : true;
+            if (target is null) return false;
+            var fromCache = source.StartsWith(":local", StringComparison.Ordinal);
+            return fromCache == target.StartsWith(":local", StringComparison.Ordinal) ? null : fromCache;
         }
 
         private static async Task<PerMountSample> SampleOneAsync(Mount mount, int port, CancellationToken ct)
@@ -314,13 +312,13 @@ namespace RcloneMount.Services
                     foreach (var it in tr.EnumerateArray())
                     {
                         var sp = it.TryGetProperty("speed", out var spEl) && spEl.ValueKind == JsonValueKind.Number ? spEl.GetDouble() : 0;
-                        var group = it.TryGetProperty("group", out var gEl) && gEl.ValueKind == JsonValueKind.String ? gEl.GetString() : null;
-                        var (isUp, isDown) = ClassifyDirection(group);
-                        if (isUp) upSpeed += sp; else if (isDown) downSpeed += sp;
+                        var isUp = IsUpload(it);
+                        if (isUp == true) upSpeed += sp; else downSpeed += sp;
 
                         transfers.Add(new TransferInfo
                         {
                             DriveLetter = mount.DriveLetter,
+                            IsUpload = isUp,
                             RemoteName = mount.RemoteName,
                             FileName = it.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
                             TotalBytes = it.TryGetProperty("size", out var sz) && sz.ValueKind == JsonValueKind.Number ? sz.GetInt64() : 0,
@@ -366,8 +364,6 @@ namespace RcloneMount.Services
                     var bytes = it.TryGetProperty("bytes", out var byEl) && byEl.ValueKind == JsonValueKind.Number ? byEl.GetInt64() : 0;
                     var name  = it.TryGetProperty("name",  out var nEl)  && nEl.ValueKind  == JsonValueKind.String ? nEl.GetString() ?? "" : "";
                     var error = it.TryGetProperty("error", out var eEl)  && eEl.ValueKind  == JsonValueKind.String ? eEl.GetString() ?? "" : "";
-                    var group = it.TryGetProperty("group", out var gEl)  && gEl.ValueKind  == JsonValueKind.String ? gEl.GetString() : null;
-                    var (isUp, isDown) = ClassifyDirection(group);
                     long? durationMs = null;
                     if (startedAt is not null)
                         durationMs = (long)Math.Max(0, (completedAt.Value - startedAt.Value).TotalMilliseconds);
@@ -382,7 +378,7 @@ namespace RcloneMount.Services
                         TransferredBytes = bytes,
                         DurationMs = durationMs,
                         Error = error,
-                        Direction = isUp ? "up" : isDown ? "down" : "",
+                        Direction = IsUpload(it) switch { true => "up", false => "down", _ => "" },
                     });
                 }
                 return list;

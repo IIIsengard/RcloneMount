@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Forms;
 
@@ -29,10 +30,10 @@ namespace RcloneMount.UI
             && string.IsNullOrWhiteSpace(MinAge)
             && string.IsNullOrWhiteSpace(MaxAge);
 
-        // Returns extra rclone args + an optional temp file path the caller should
-        // delete after the job finishes. Temp file is used for the include/exclude
-        // list because it survives special chars (spaces, quotes) that quoting on
-        // the argv would otherwise mangle.
+        // Returns extra rclone args + the filter file they name, if any. A file is used for the
+        // include/exclude list because it survives special chars (spaces, quotes) that quoting on
+        // the argv would otherwise mangle. It is named by its content and left in %TEMP%: Retry and
+        // Run for real start the same args again, so deleting it after a run would break them.
         public (List<string> Args, string? TempFilterFile) EmitArgs()
         {
             var args = new List<string>();
@@ -43,8 +44,11 @@ namespace RcloneMount.UI
                 var normalised = NormaliseFilterLines(PatternsText);
                 if (normalised.Length > 0)
                 {
-                    tempFile = Path.Combine(Path.GetTempPath(), $"rclonemount-filter-{Guid.NewGuid():N}.txt");
-                    File.WriteAllText(tempFile, normalised, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalised)));
+                    tempFile = Path.Combine(Path.GetTempPath(), $"rclonemount-filter-{hash[..32]}.txt");
+                    // Left alone when already right: a running rclone may be reading it.
+                    if (!File.Exists(tempFile) || File.ReadAllText(tempFile) != normalised)
+                        File.WriteAllText(tempFile, normalised, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
                     args.Add("--filter-from");
                     args.Add(tempFile);
                 }
@@ -149,10 +153,11 @@ namespace RcloneMount.UI
                 AutoSize = true,
                 ForeColor = Theme.TextTertiary,
             };
+            var patternsTop = lblHelp.Top + lblHelp.PreferredHeight + 6; // below the help at any font size
             txtPatterns = new TextBox
             {
-                Location = new Point(16, 56),
-                Size = new Size(528, 220),
+                Location = new Point(16, patternsTop),
+                Size = new Size(528, 278 - patternsTop),
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
                 AcceptsReturn = true,
@@ -172,7 +177,7 @@ namespace RcloneMount.UI
             var lblMaxAge = new Label { Text = "Max:", Location = new Point(240, 378), AutoSize = true };
             txtMaxAge = new TextBox { Location = new Point(300, 375), Width = 140, Text = seed.MaxAge, PlaceholderText = "e.g. 7d" };
 
-            btnClear = new Button { Text = "Clear all", Location = new Point(16, 435), Size = new Size(90, 30) };
+            btnClear = new GlyphButton { Text = "Clear all", Location = new Point(16, 435), Size = new Size(90, 30) };
             btnClear.Click += (_, _) =>
             {
                 txtPatterns.Text = "";
@@ -180,7 +185,7 @@ namespace RcloneMount.UI
                 txtMinAge.Text = "";  txtMaxAge.Text = "";
             };
 
-            btnOk = new Button { Text = "OK", Location = new Point(360, 435), Size = new Size(90, 30), DialogResult = DialogResult.OK };
+            btnOk = new GlyphButton { Text = "OK", Primary = true, Location = new Point(360, 435), Size = new Size(90, 30), DialogResult = DialogResult.OK };
             btnOk.Click += (_, _) =>
             {
                 Result = new FilterRules
@@ -192,7 +197,7 @@ namespace RcloneMount.UI
                     MaxAge = txtMaxAge.Text?.Trim() ?? "",
                 };
             };
-            btnCancel = new Button { Text = "Cancel", Location = new Point(460, 435), Size = new Size(90, 30), DialogResult = DialogResult.Cancel };
+            btnCancel = new GlyphButton { Text = "Cancel", Location = new Point(460, 435), Size = new Size(90, 30), DialogResult = DialogResult.Cancel };
             AcceptButton = btnOk;
             CancelButton = btnCancel;
 
@@ -204,8 +209,7 @@ namespace RcloneMount.UI
                 btnClear, btnOk, btnCancel,
             });
 
-            DialogTheme.Apply(this);
-            RoundedButtons.Apply(this);
+            DialogTheme.ApplyPanel(this);
         }
     }
 }

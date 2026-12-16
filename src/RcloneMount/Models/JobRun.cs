@@ -26,7 +26,9 @@ namespace RcloneMount.Models
         public string JobId { get; init; } = "";
         public string DisplayName { get; init; } = "";
 
-        public JobSpec Spec { get; internal set; } = new(); // replaced only when a remote is renamed
+        public JobSpec Spec { get; internal set; } = new(); // replaced on a remote rename and by the check before a run
+
+        public bool Scheduled { get; init; } // started by its schedule, not by hand
 
         // The saved job this run came from was deleted: it must not be retried.
         public bool JobDeleted { get; internal set; }
@@ -42,6 +44,13 @@ namespace RcloneMount.Models
         // read the same.
         public string? Outcome { get; set; }
         public string? LastError { get; set; }
+        public string? ErrorDetail { get; set; } // the end of rclone's output, for the Details window
+
+        // The files this run has handled or, as a dry-run, would handle. For the card's list.
+        public RunActivity Activity { get; } = new();
+
+        public bool RanForReal { get; internal set; } // a preview whose real run has been queued
+        public bool CanRunForReal => Spec.DryRun && State == JobRunState.Completed && !JobDeleted && !RanForReal;
 
         // Latest progress snapshot pushed by RcloneJobService. Null until the
         // run flips to Running. UI reads this per redraw.

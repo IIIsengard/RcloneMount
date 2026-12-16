@@ -24,6 +24,8 @@ namespace RcloneMount.Models
 
         public bool DryRun { get; set; }
         public bool ServerSideAcrossConfigs { get; set; }
+        // Copy / sync / move only: delete for good, skipping the service's recycle bin.
+        public bool HardDelete { get; set; }
 
         // Check / cryptcheck only. Persisted alongside the transfer flags so a
         // saved check job re-runs with the same coverage / speed trade-off.
@@ -57,6 +59,9 @@ namespace RcloneMount.Models
         // "mon,wed 21:30", "every 6h"; 24-hour local time). Empty = manual only. In-process —
         // needs the app to be running when the time hits.
         public string Schedule { get; set; } = string.Empty;
+        // True while the schedule is switched off from the Jobs page: the scheduler skips the job,
+        // a manual run still works. Meaningless (kept false) without a Schedule.
+        public bool SchedulePaused { get; set; }
         // Watermark used to avoid firing twice per interval; the scheduler updates
         // this when it kicks a run off.
         public DateTime? LastScheduledFireUtc { get; set; }

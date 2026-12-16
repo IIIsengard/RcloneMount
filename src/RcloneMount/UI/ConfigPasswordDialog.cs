@@ -27,7 +27,7 @@ namespace RcloneMount.UI
             var font = new Font(SystemFonts.MessageBoxFont!.FontFamily, 9.5f);
             var lblMessage = new Label
             {
-                Text = "Your rclone.conf is encrypted. Enter its password so mounts and scheduled jobs can run. " +
+                Text = "Your rclone.conf is encrypted. Enter its password so drives and scheduled jobs can run. " +
                        "RcloneMount keeps it protected for your Windows account.",
                 Location = new Point(20, 18),
                 Size = new Size(ClientSize.Width - 40, 54),
@@ -75,11 +75,11 @@ namespace RcloneMount.UI
             Controls.AddRange(new Control[] { lblMessage, lblPassword, txtPassword, btnOk, btnCancel });
 
             DialogTheme.Apply(this);
-            btnOk.BackColor = Theme.Accent;
+            btnOk.BackColor = Theme.AccentFill;
             btnOk.ForeColor = Theme.TextOnAccent;
-            btnOk.FlatAppearance.BorderColor = Theme.Accent;
-            btnOk.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-            btnOk.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
+            btnOk.FlatAppearance.BorderColor = Theme.AccentFill;
+            btnOk.FlatAppearance.MouseOverBackColor = Theme.AccentFillHover;
+            btnOk.FlatAppearance.MouseDownBackColor = Theme.AccentFillHover;
             ActiveControl = txtPassword;
         }
     }

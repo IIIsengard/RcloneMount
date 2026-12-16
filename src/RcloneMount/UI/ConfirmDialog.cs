@@ -72,13 +72,15 @@ namespace RcloneMount.UI
             btnCancel.Location  = new Point(ClientSize.Width - btnCancel.Width - 16, ClientSize.Height - 46);
             btnConfirm.Location = new Point(btnCancel.Left - btnConfirm.Width - 8, ClientSize.Height - 46);
 
-            AcceptButton = btnConfirm;
+            // Enter answers No to a question that loses data. The focused button answers Enter itself, so it moves too.
+            AcceptButton = destructive ? btnCancel : btnConfirm;
             CancelButton = btnCancel;
 
             Controls.Add(iconPanel);
             Controls.Add(lblMessage);
             Controls.Add(btnConfirm);
             Controls.Add(btnCancel);
+            ActiveControl = (Control)AcceptButton;
 
             DialogTheme.Apply(this);
 
@@ -89,11 +91,11 @@ namespace RcloneMount.UI
             }
             else
             {
-                btnConfirm.BackColor = Theme.Accent;
+                btnConfirm.BackColor = Theme.AccentFill;
                 btnConfirm.ForeColor = Theme.TextOnAccent;
-                btnConfirm.FlatAppearance.BorderColor = Theme.Accent;
-                btnConfirm.FlatAppearance.MouseOverBackColor = Theme.AccentHover;
-                btnConfirm.FlatAppearance.MouseDownBackColor = Theme.AccentHover;
+                btnConfirm.FlatAppearance.BorderColor = Theme.AccentFill;
+                btnConfirm.FlatAppearance.MouseOverBackColor = Theme.AccentFillHover;
+                btnConfirm.FlatAppearance.MouseDownBackColor = Theme.AccentFillHover;
             }
         }
 
@@ -101,7 +103,7 @@ namespace RcloneMount.UI
         internal static void StyleDestructive(Button b)
         {
             b.BackColor = Theme.Warn;
-            b.ForeColor = Color.White;
+            b.ForeColor = Theme.TextOnWarn;
             b.FlatAppearance.BorderColor = Theme.Warn;
             b.FlatAppearance.MouseOverBackColor = DarkenBy(Theme.Warn, 0.10f);
             b.FlatAppearance.MouseDownBackColor = DarkenBy(Theme.Warn, 0.18f);
