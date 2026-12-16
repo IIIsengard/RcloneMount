@@ -19,6 +19,8 @@ public class ConnectWizardFormTests
     private const string FtpNote = "FTP often fails behind firewalls and sends passwords unencrypted. If the server offers SSH, use SFTP instead.";
     private const string KeyRefused = "The server refused this key. Add the public key below to ~/.ssh/authorized_keys on the server, then test again.";
     private const string EncryptedPem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIE\n-----END ENCRYPTED PRIVATE KEY-----\n";
+    private const string HostKeyChanged = "The server's identity changed during the test. Someone may be intercepting the connection. "
+        + "Check the address and port with the server's owner. This server is not tested again in this window.";
     private const string PublicLine = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExampleExample me@pc";
 
     private sealed class FakeBackend : IConnectBackend
@@ -572,8 +574,7 @@ public class ConnectWizardFormTests
     });
 
     [Theory]
-    [InlineData("ssh: handshake failed: knownhosts: key mismatch",
-        "The server's identity changed since the first connection. Do not continue unless you expect this. Remove the account and add it again to trust the new identity.")]
+    [InlineData("ssh: handshake failed: knownhosts: key mismatch", HostKeyChanged)]
     [InlineData("ssh: unable to authenticate", "The server refused this user name or password. Check them, then test again.")]
     [InlineData("\nboom\nsecond line", "Sign-in failed: boom")]
     public void OtherFailures_SayWhatToDo(string error, string expected) => Sta(() =>
@@ -585,6 +586,38 @@ public class ConnectWizardFormTests
 
         Assert.Equal(expected, Result(f));
         Assert.False(Box(f, "txtPublicKey").Visible);
+    });
+
+    // A new test would make the account again and trust whatever key the server offers then.
+    [Fact]
+    public void AnIdentityChange_RefusesAnotherTest_UntilTheHostOrPortChanges() => Sta(() =>
+    {
+        var b = new FakeBackend { Error = "ssh: handshake failed: knownhosts: key mismatch" };
+        using var f = Open(b);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        Assert.Equal(HostKeyChanged, Result(f));
+        var calls = b.Calls.Count;
+        b.Error = null;
+
+        // The same server, however it is written, and whatever else changes.
+        foreach (var (host, port) in new[] { ("portal3.example.com", "22"), ("PORTAL3.example.com ", "022") })
+        {
+            Box(f, "txtHost").Text = host;
+            Box(f, "txtPort").Text = port;
+            Box(f, "txtUser").Text += "x";
+            Box(f, "txtName").Text = "portal3";
+            Click(f, "btnTest");
+            Assert.Equal(calls, b.Calls.Count); // nothing made, nothing tested
+            Assert.Equal(HostKeyChanged, Result(f));
+            Assert.Equal(Theme.Critical, Of<Label>(f, "lblResult").ForeColor);
+            Assert.False(Btn(f, "btnNext").Enabled);
+        }
+
+        Box(f, "txtPort").Text = "2222";
+        TestSignIn(f);
+        Assert.Equal("Connected in 42 ms", Result(f));
     });
 
     [Fact]

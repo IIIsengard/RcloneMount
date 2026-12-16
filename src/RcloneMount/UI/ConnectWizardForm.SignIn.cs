@@ -17,6 +17,8 @@ namespace RcloneMount.UI
     public sealed partial class ConnectWizardForm
     {
         private const string FtpNote = "FTP often fails behind firewalls and sends passwords unencrypted. If the server offers SSH, use SFTP instead.";
+        private const string HostKeyChanged = "The server's identity changed during the test. Someone may be intercepting the connection. "
+            + "Check the address and port with the server's owner. This server is not tested again in this window.";
 
         // Step 1: what kind of server.
         private readonly RadioButton rdoSftp = new() { Text = "A server over SSH (SFTP)", AutoSize = true, Checked = true };
@@ -58,6 +60,8 @@ namespace RcloneMount.UI
         private Task? signIn;
         private CancellationTokenSource? testCts;
         private bool testing;
+        // "host:port" of servers whose identity changed: a new test would make the account again and trust any key.
+        private readonly HashSet<string> distrusted = new(StringComparer.OrdinalIgnoreCase);
 
         // ---- step 1: what kind of server ----
 
@@ -246,8 +250,17 @@ namespace RcloneMount.UI
                 ShowResult(problem, Theme.Critical);
                 return;
             }
+            if (distrusted.Contains(Endpoint(State.Host.Trim(), State.PortText.Trim())))
+            {
+                ShowResult(HostKeyChanged, Theme.Critical);
+                return;
+            }
             signIn = TestAsync();
         }
+
+        // One spelling per server: "022" is port 22. Only for an endpoint that SignInProblem passed.
+        private static string Endpoint(string host, string port) =>
+            host + ":" + int.Parse(port, NumberStyles.Integer, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
 
         private async Task TestAsync()
         {
@@ -317,8 +330,8 @@ namespace RcloneMount.UI
                     ShowResult($"Cannot reach {host} on port {port}. Check the address, the port and your connection.", Theme.Critical);
                     return;
                 case SftpFailure.HostKeyChanged:
-                    ShowResult("The server's identity changed since the first connection. Do not continue unless you expect this. "
-                        + "Remove the account and add it again to trust the new identity.", Theme.Critical);
+                    distrusted.Add(Endpoint(host, port));
+                    ShowResult(HostKeyChanged, Theme.Critical);
                     return;
                 default:
                     ShowResult("Sign-in failed: " + TransferCard.SafeError(FirstLine(error), 150), Theme.Critical);
