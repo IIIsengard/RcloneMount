@@ -85,12 +85,39 @@ public class ConnectWizardFormTests
         }
     }
 
-    private static ConnectWizardForm Open(FakeBackend backend, string[]? taken = null, WizardStep start = WizardStep.Kind,
-        string? existing = null, float scale = 1f)
+    // The server's folders and the dry run, as the app hands them to the window.
+    private sealed class Server
     {
-        var f = new ConnectWizardForm(backend, taken ?? Array.Empty<string>(),
-            (_, _, _) => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>()),
-            (_, _) => Task.FromResult(new WizardPreviewResult(0, 0)), new[] { "X:" }, start, existing);
+        public List<(string Account, string Path)> Listed { get; } = new();
+        public List<JobSpec> Previewed { get; } = new();
+        public List<CancellationToken> Tokens { get; } = new();
+        public string[] Folders { get; set; } = { "public_html", "logs" };
+        public WizardPreviewResult Result { get; set; } = new(0, 0);
+        public Exception? PreviewError { get; set; }
+        public TaskCompletionSource? PreviewGate { get; set; } // holds the dry run until it is set or cancelled
+
+        public Task<IReadOnlyList<string>> List(string account, string path, CancellationToken ct)
+        {
+            Listed.Add((account, path));
+            return Task.FromResult<IReadOnlyList<string>>(path.Length == 0 ? Folders : Array.Empty<string>());
+        }
+
+        public async Task<WizardPreviewResult> Preview(JobSpec spec, CancellationToken ct)
+        {
+            Previewed.Add(spec);
+            Tokens.Add(ct);
+            if (PreviewGate != null) await PreviewGate.Task.WaitAsync(ct);
+            if (PreviewError != null) throw PreviewError;
+            return Result;
+        }
+    }
+
+    private static ConnectWizardForm Open(FakeBackend backend, string[]? taken = null, WizardStep start = WizardStep.Kind,
+        string? existing = null, float scale = 1f, Server? server = null, string[]? letters = null)
+    {
+        server ??= new Server();
+        var f = new ConnectWizardForm(backend, taken ?? Array.Empty<string>(), server.List, server.Preview,
+            letters ?? new[] { "X:" }, start, existing);
         if (scale != 1f) f.Font = new Font(f.Font.FontFamily, f.Font.Size * scale);
         f.StartPosition = FormStartPosition.Manual; // Visible is only true on a shown window
         f.Location = new Point(-4000, -4000);
@@ -780,8 +807,8 @@ public class ConnectWizardFormTests
         Assert.False(e.Cancel);
         Assert.Equal(WizardOutcome.Cancelled, f.Outcome);
         Assert.Equal("portal3", f.CreatedAccount);
+        Assert.Equal("delete:portal3", b.Calls[^1]); // started at once: the process may end before the next message
         Settle();
-        Assert.Equal("delete:portal3", b.Calls[^1]); // still tried
         b.DeleteGate.SetResult();
         Wait(f, "closing");
         Assert.Null(f.CreatedAccount); // the delete got through after all
@@ -824,6 +851,435 @@ public class ConnectWizardFormTests
         Assert.False(Of<LinkLabel>(f, "lnkFullForm").Enabled);
         b.DeleteGate.SetResult();
         Wait(f, "closing");
+        Assert.True(f.IsDisposed);
+    });
+
+    // ---- steps 3 to 5: server folder, what should happen, check and finish ----
+
+    private const string HomeRefused = "Pick a folder on the server. Syncing into the home folder can delete other files there.";
+
+    private static Label Lbl(ConnectWizardForm f, string field) => Of<Label>(f, field);
+    private static string Step(ConnectWizardForm f) => Lbl(f, "lblStep").Text;
+
+    // Opens the server's folder list as the user would, and picks a folder in it (null: the folder shown, home).
+    private static void PickServerFolder(ConnectWizardForm f, string? folder)
+    {
+        var picked = false;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        using var poll = new System.Windows.Forms.Timer { Interval = 20 };
+        poll.Tick += (_, _) =>
+        {
+            var dialog = Application.OpenForms.OfType<RemoteFolderDialog>().FirstOrDefault();
+            if (DateTime.UtcNow > deadline) { poll.Stop(); dialog?.Close(); return; }
+            if (dialog is null) return;
+            var use = (Button)typeof(RemoteFolderDialog).GetField("btnUse", Private)!.GetValue(dialog)!;
+            if (!use.Enabled) return; // still listing
+            poll.Stop();
+            if (folder is not null) ((ListBox)typeof(RemoteFolderDialog).GetField("lstFolders", Private)!.GetValue(dialog)!).SelectedItem = folder;
+            picked = true;
+            use.PerformClick();
+        };
+        poll.Start();
+        Click(f, "btnBrowseServer"); // modal: back when the dialog closes
+        Assert.True(picked, "the server's folders were not listed");
+    }
+
+    // From the folder step of an account that already exists.
+    private static ConnectWizardForm AtGoal(Server server, string? folder = "public_html", string[]? letters = null, FakeBackend? backend = null, float scale = 1f)
+    {
+        var f = Open(backend ?? new FakeBackend(), start: WizardStep.Folder, existing: "mine", server: server, letters: letters, scale: scale);
+        PickServerFolder(f, folder);
+        Click(f, "btnNext");
+        Assert.Equal("Step 4 of 5", Step(f));
+        return f;
+    }
+
+    private static void ToReview(ConnectWizardForm f, string goal, string? local = null)
+    {
+        Of<RadioButton>(f, goal).Checked = true;
+        if (local is not null) Box(f, "txtLocalFolder").Text = local;
+        Settle();
+        Click(f, "btnNext");
+        Assert.Equal("Step 5 of 5", Step(f));
+    }
+
+    private static void WaitPreview(ConnectWizardForm f)
+    {
+        Wait(f, "previewRun");
+        Settle();
+    }
+
+    [Fact]
+    public void FolderStep_NextStaysOffUntilAFolderIsPicked() => Sta(() =>
+    {
+        var server = new Server();
+        using var f = Open(new FakeBackend(), start: WizardStep.Folder, existing: "mine", server: server);
+        var box = Box(f, "txtServerFolder");
+
+        Assert.Equal("Pick the server folder", Lbl(f, "lblTitle").Text);
+        Assert.Contains("Choose the folder on the server this will use.", Descendants(f).Select(c => c.Text));
+        Assert.True(box.ReadOnly);
+        Assert.Equal("", box.Text);
+        Assert.IsType<GlyphButton>(Btn(f, "btnBrowseServer"));
+        Assert.False(Btn(f, "btnNext").Enabled);
+
+        PickServerFolder(f, "public_html");
+        Assert.Equal(("mine", ""), server.Listed[0]); // the account's folders, from its home folder
+        Assert.Equal("public_html", f.State.ServerFolder);
+        Assert.Equal("public_html", box.Text);
+        Assert.True(Btn(f, "btnNext").Enabled);
+
+        PickServerFolder(f, null); // the folder shown: home
+        Assert.Equal("", f.State.ServerFolder);
+        Assert.Equal("Home folder", box.Text);
+        Assert.True(Btn(f, "btnNext").Enabled); // fine for a drive or a copy
+    });
+
+    [Fact]
+    public void GoalStep_DriveNeedsALetter_CopyAndSyncNeedAnExistingLocalFolder() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var full = AtGoal(new Server(), letters: Array.Empty<string>());
+        Assert.True(Of<RadioButton>(full, "rdoDrive").Checked); // nothing is copied: the safe first choice
+        Assert.False(Btn(full, "btnNext").Enabled);
+        Assert.True(Lbl(full, "lblGoalError").Visible);
+        Assert.Equal("No drive letter is free. Disconnect a drive first.", Lbl(full, "lblGoalError").Text);
+
+        using var f = AtGoal(new Server(), letters: new[] { "X:", "Y:" });
+        var texts = Descendants(f).Select(c => c.Text).ToArray();
+        foreach (var text in new[] { "Open as a drive", "Copy a folder to the server once", "Keep a folder on the server in sync with this PC" })
+            Assert.Contains(text, texts);
+        var letters = Of<ThemedDropDown>(f, "cbDriveLetter");
+        var folder = Box(f, "txtLocalFolder");
+        var error = Lbl(f, "lblGoalError");
+        Assert.True(letters.Visible);
+        Assert.False(folder.Visible);
+        Assert.Equal(new object[] { "X:", "Y:" }, letters.Items);
+        Assert.Equal("X:", f.State.DriveLetter);
+        Assert.True(Btn(f, "btnNext").Enabled);
+        letters.SelectedIndex = 1;
+        Assert.Equal("Y:", f.State.DriveLetter);
+
+        foreach (var (choice, goal) in new[] { ("rdoCopy", WizardGoal.CopyOnce), ("rdoSync", WizardGoal.KeepInSync) })
+        {
+            Of<RadioButton>(f, choice).Checked = true;
+            Settle();
+            Assert.Equal(goal, f.State.Goal);
+            Assert.False(letters.Visible);
+            Assert.True(folder.Visible);
+            Assert.True(Btn(f, "btnBrowseLocal").Visible);
+            folder.Text = "";
+            Assert.False(Btn(f, "btnNext").Enabled);
+            Assert.False(error.Visible); // nothing typed yet: nothing to complain about
+            folder.Text = Path.Combine(local.Root, "gone");
+            Assert.False(Btn(f, "btnNext").Enabled);
+            Assert.True(error.Visible);
+            Assert.Equal("This folder does not exist on this PC.", error.Text);
+            Assert.Equal(Theme.Critical, error.ForeColor);
+            folder.Text = "."; // read against whatever folder the app runs in
+            Assert.False(Btn(f, "btnNext").Enabled);
+            Assert.Equal("Enter the folder's full path, or use Browse.", error.Text);
+            folder.Text = "\"" + local.Root + "\" "; // Explorer's "Copy as path"
+            Assert.Equal(local.Root, f.State.LocalFolder);
+            Assert.True(Btn(f, "btnNext").Enabled);
+            Assert.False(error.Visible);
+        }
+    });
+
+    [Fact]
+    public void GoalStep_KeepInSync_WithServerHomeFolder_ShowsFolderError_AndNextOff() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server(), folder: null); // home
+        var error = Lbl(f, "lblGoalError");
+
+        Of<RadioButton>(f, "rdoSync").Checked = true;
+        Box(f, "txtLocalFolder").Text = local.Root;
+        Settle();
+        Assert.True(error.Visible);
+        Assert.Equal(HomeRefused, error.Text);
+        Assert.Equal(Theme.Critical, error.ForeColor);
+        Assert.False(Btn(f, "btnNext").Enabled);
+
+        Of<RadioButton>(f, "rdoCopy").Checked = true; // a copy deletes nothing
+        Assert.False(error.Visible);
+        Assert.True(Btn(f, "btnNext").Enabled);
+
+        Of<RadioButton>(f, "rdoSync").Checked = true;
+        Click(f, "btnBack");
+        PickServerFolder(f, "public_html");
+        Click(f, "btnNext");
+        Assert.True(Of<RadioButton>(f, "rdoSync").Checked);
+        Assert.False(error.Visible);
+        Assert.True(Btn(f, "btnNext").Enabled);
+    });
+
+    [Theory]
+    [InlineData("rdoCopy", 7, 0, "Upload 7 files")]
+    [InlineData("rdoSync", 7, 2, "Upload 5 files, delete 2")]
+    [InlineData("rdoSync", 1, 0, "Upload 1 file")]
+    [InlineData("rdoSync", 2, 2, "Delete 2 files")]
+    public void Review_Copy_RunsPreviewAndNamesTheButton(string goal, int total, int deletes, string button) => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var server = new Server { Result = new(total, deletes) };
+        using var f = AtGoal(server);
+        ToReview(f, goal, local.Root);
+        WaitPreview(f);
+
+        var spec = Assert.Single(server.Previewed);
+        Assert.True(spec.DryRun);
+        Assert.Equal(goal == "rdoSync" ? TransferOperation.Sync : TransferOperation.Copy, spec.Operation);
+        Assert.Equal("", spec.SourceRemote); // this PC
+        Assert.Equal(local.Root, spec.SourcePath);
+        Assert.Equal("mine", spec.DestRemote);
+        Assert.Equal("public_html", spec.DestPath);
+        Assert.Equal(button, Btn(f, "btnNext").Text);
+        Assert.True(Btn(f, "btnNext").Enabled);
+        Assert.True(Btn(f, "btnBack").Enabled);
+        Assert.Equal("Upload to mine", Box(f, "txtJobName").Text);
+        Assert.True(Box(f, "txtJobName").Visible);
+        Assert.Contains(local.Root, Lbl(f, "lblSummary").Text);
+        Assert.Contains("public_html", Lbl(f, "lblSummary").Text);
+
+        var notice = Lbl(f, "lblDeleteNotice");
+        var warning = Lbl(f, "lblSyncWarning");
+        Assert.Equal(deletes > 0, notice.Visible);
+        Assert.Equal(deletes > 0, warning.Visible);
+        if (deletes > 0)
+        {
+            Assert.Equal("2 files on the server will be deleted", notice.Text);
+            Assert.Equal(Theme.Critical, notice.ForeColor);
+            Assert.Equal("Sync will DELETE files at mine:public_html that don't exist at the source.", warning.Text);
+        }
+    });
+
+    [Fact]
+    public void Review_NothingToDo_SaysSaveJob() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server { Result = new(0, 0) });
+        ToReview(f, "rdoSync", local.Root);
+        WaitPreview(f);
+
+        Assert.Equal("Save job", Btn(f, "btnNext").Text);
+        Assert.True(Btn(f, "btnNext").Enabled);
+        Assert.False(Lbl(f, "lblDeleteNotice").Visible);
+        Assert.Equal("Nothing to upload: the server already has these files.", Lbl(f, "lblPreview").Text);
+    });
+
+    [Fact]
+    public void Review_PreviewFails_ShowsTheError_AndOffersNoFinish() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var server = new Server { PreviewError = new InvalidOperationException("\ndirectory not found\nsecond line") };
+        using var f = AtGoal(server);
+        ToReview(f, "rdoCopy", local.Root);
+        WaitPreview(f);
+
+        var status = Lbl(f, "lblPreview");
+        Assert.Equal("Could not check what will change: directory not found\nPress Back, then Next, to try again.", status.Text);
+        Assert.Equal(Theme.Critical, status.ForeColor);
+        Assert.False(Btn(f, "btnNext").Enabled);
+        Assert.Equal("Next", Btn(f, "btnNext").Text);
+        Assert.True(Btn(f, "btnBack").Enabled);
+
+        server.PreviewError = new InvalidOperationException(new string('e', 400));
+        Click(f, "btnBack");
+        Assert.Equal("Step 4 of 5", Step(f));
+        Click(f, "btnNext");
+        WaitPreview(f);
+        Assert.StartsWith("Could not check what will change: " + new string('e', 150) + "…\n", status.Text);
+
+        server.PreviewError = null;
+        Click(f, "btnBack");
+        Click(f, "btnNext");
+        WaitPreview(f);
+        Assert.True(Btn(f, "btnNext").Enabled); // the second try works
+        Assert.Equal(3, server.Previewed.Count);
+    });
+
+    [Fact]
+    public void Review_Drive_FinishSetsResultMountWithRemotePathAndLetter() => Sta(() =>
+    {
+        var server = new Server();
+        var b = new FakeBackend();
+        var f = AtGoal(server, letters: new[] { "X:", "Y:" }, backend: b);
+        Of<ThemedDropDown>(f, "cbDriveLetter").SelectedIndex = 1;
+        ToReview(f, "rdoDrive");
+
+        Assert.Empty(server.Previewed); // nothing is copied, so nothing to preview
+        Assert.Equal("Connect drive Y:", Btn(f, "btnNext").Text);
+        Assert.True(Btn(f, "btnNext").Enabled);
+        Assert.False(Box(f, "txtJobName").Visible);
+        Assert.Contains("Y:", Lbl(f, "lblSummary").Text);
+        Assert.Contains("public_html", Lbl(f, "lblSummary").Text);
+
+        Click(f, "btnNext");
+        Wait(f, "closing");
+        Assert.Equal(WizardOutcome.Finished, f.Outcome);
+        Assert.Equal(DialogResult.OK, f.DialogResult);
+        Assert.True(f.IsDisposed);
+        var mount = f.ResultMount!;
+        Assert.Equal("mine", mount.RemoteName);
+        Assert.Equal("public_html", mount.RemotePath);
+        Assert.Equal("Y:", mount.DriveLetter);
+        Assert.False(mount.AutoMount);
+        Assert.Equal(new RcloneMount.Models.Mount().VfsCacheMode, mount.VfsCacheMode);
+        Assert.Null(f.ResultJob);
+        Assert.Null(f.ResultSavedJob);
+        Assert.Empty(b.Calls); // an account that existed is never touched
+    });
+
+    [Fact]
+    public void Finish_SetsOutcomeFinished_AndKeepsTheAccount() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var b = new FakeBackend();
+        var server = new Server { Result = new(3, 0) };
+        var f = Open(b, server: server);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        Click(f, "btnNext");
+        PickServerFolder(f, "public_html");
+        Assert.Equal(("portal3", ""), server.Listed[0]);
+        Click(f, "btnNext");
+        ToReview(f, "rdoCopy", local.Root);
+        WaitPreview(f);
+        Assert.Equal("Upload to portal3", Box(f, "txtJobName").Text);
+        Box(f, "txtJobName").Text = "  Site upload ";
+
+        Click(f, "btnNext");
+        Wait(f, "closing");
+        Assert.Equal(new[] { "create:portal3", "test:portal3" }, b.Calls); // no delete
+        Assert.Equal(WizardOutcome.Finished, f.Outcome);
+        Assert.Equal(DialogResult.OK, f.DialogResult);
+        Assert.Null(f.CreatedAccount); // kept: nothing is left to take back
+        Assert.True(f.IsDisposed);
+        Assert.Equal("Site upload", f.ResultSavedJob!.Name);
+        Assert.Equal("portal3", f.ResultJob!.DestRemote);
+    });
+
+    [Fact]
+    public void TheJobName_IsSuggestedFromTheAccount_AndFitsIn60Characters() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var name = new string('a', 64);
+        using var f = Open(new FakeBackend(), start: WizardStep.Folder, existing: name);
+        PickServerFolder(f, null);
+        Click(f, "btnNext");
+        ToReview(f, "rdoCopy", local.Root);
+        WaitPreview(f);
+
+        var job = Box(f, "txtJobName");
+        Assert.Equal(("Upload to " + name)[..60], job.Text);
+        job.Text = "";
+        Click(f, "btnNext");
+        Wait(f, "closing");
+        Assert.Equal(("Upload to " + name)[..60], f.ResultSavedJob!.Name); // a cleared name is not saved blank
+    });
+
+    [Fact]
+    public void BackAfterReview_CancelsPendingPreview() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var server = new Server { PreviewGate = new(), Result = new(4, 1) };
+        using var f = AtGoal(server);
+        ToReview(f, "rdoCopy", local.Root);
+
+        Assert.Equal("Checking what will change…", Lbl(f, "lblPreview").Text);
+        Assert.False(Btn(f, "btnNext").Enabled);
+        Assert.True(Btn(f, "btnBack").Enabled); // Back stops the check
+        Assert.True(Btn(f, "btnCancel").Enabled);
+        Click(f, "btnBack");
+        Assert.True(server.Tokens[0].IsCancellationRequested);
+        WaitPreview(f);
+        Assert.Equal("Step 4 of 5", Step(f));
+        Assert.Equal("Next", Btn(f, "btnNext").Text);
+        Assert.True(Btn(f, "btnNext").Enabled);
+
+        server.PreviewGate = null;
+        Of<RadioButton>(f, "rdoSync").Checked = true; // changed: checked again
+        Settle();
+        Click(f, "btnNext");
+        WaitPreview(f);
+        Assert.Equal(2, server.Previewed.Count);
+        Assert.Equal(TransferOperation.Sync, server.Previewed[1].Operation);
+        Assert.Equal("Upload 3 files, delete 1", Btn(f, "btnNext").Text);
+    });
+
+    [Fact]
+    public void BackFromReview_KeepsTheChosenGoal_WhereverTheFocusWas() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        using var f = AtGoal(new Server());
+        ToReview(f, "rdoSync", local.Root);
+        WaitPreview(f);
+        Box(f, "txtJobName").Focus();
+        Settle();
+
+        Click(f, "btnBack"); // the focused page hides and hands the focus on
+        Assert.True(Of<RadioButton>(f, "rdoSync").Checked);
+        Assert.Equal(WizardGoal.KeepInSync, f.State.Goal);
+    });
+
+    [Theory]
+    [InlineData("rdoCopy", TransferOperation.Copy, "Copy")]
+    [InlineData("rdoSync", TransferOperation.Sync, "Sync")]
+    public void ResultJob_UsesLocalSourceAndServerDestination_NotDryRun(string goal, TransferOperation op, string saved) => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var f = AtGoal(new Server { Result = new(2, 0) });
+        ToReview(f, goal, local.Root);
+        WaitPreview(f);
+        Click(f, "btnNext");
+        Wait(f, "closing");
+
+        var job = f.ResultJob!;
+        Assert.Equal(op, job.Operation);
+        Assert.False(job.DryRun);
+        Assert.Equal("", job.SourceRemote);
+        Assert.Equal(local.Root, job.SourcePath);
+        Assert.Equal("mine", job.DestRemote);
+        Assert.Equal("public_html", job.DestPath);
+
+        var savedJob = f.ResultSavedJob!;
+        Assert.Equal("Upload to mine", savedJob.Name);
+        Assert.Equal(saved, savedJob.Operation);
+        Assert.Equal("", savedJob.SourceRemote);
+        Assert.Equal(local.Root, savedJob.SourcePath);
+        Assert.Equal("mine", savedJob.DestRemote);
+        Assert.Equal("public_html", savedJob.DestPath);
+        Assert.False(savedJob.DryRun);
+        Assert.Equal("", savedJob.Schedule);
+        Assert.Equal("", savedJob.ExtraFlags);
+        Assert.Null(f.ResultMount);
+    });
+
+    [Fact]
+    public void CancelWhileThePreviewRuns_StopsIt_ThenRemovesTheAccountOnce() => Sta(() =>
+    {
+        using var local = new KeyDir();
+        var b = new FakeBackend();
+        var server = new Server { PreviewGate = new() };
+        var f = Open(b, server: server);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        Click(f, "btnNext");
+        PickServerFolder(f, "public_html");
+        Click(f, "btnNext");
+        ToReview(f, "rdoCopy", local.Root);
+
+        Click(f, "btnCancel");
+        Wait(f, "closing");
+        Assert.True(server.Tokens[0].IsCancellationRequested);
+        Wait(f, "previewRun"); // ends without an error reaching the user
+        Assert.Equal(new[] { "create:portal3", "test:portal3", "delete:portal3" }, b.Calls);
+        Assert.Equal(WizardOutcome.Cancelled, f.Outcome);
+        Assert.Null(f.ResultJob);
+        Assert.Null(f.ResultSavedJob);
         Assert.True(f.IsDisposed);
     });
 
@@ -901,5 +1357,37 @@ public class ConnectWizardFormTests
         AssertFits(f, $"pubfile-{scale}");
         Of<RadioButton>(f, "rdoPassword").Checked = true;
         AssertFits(f, $"password-{scale}");
+
+        var server = new Server { Result = new(7, 0) };
+        using var later = AtGoal(server, folder: "public_html", letters: new[] { "X:", "Y:" }, scale: scale);
+        Click(later, "btnBack");
+        AssertFits(later, $"folder-{scale}");
+        Click(later, "btnNext");
+        AssertFits(later, $"goal-drive-{scale}");
+        Of<RadioButton>(later, "rdoCopy").Checked = true;
+        Box(later, "txtLocalFolder").Text = Path.Combine(keys.Root, "gone");
+        AssertFits(later, $"goal-missing-{scale}");
+        ToReview(later, "rdoCopy", keys.Root);
+        WaitPreview(later);
+        AssertFits(later, $"review-copy-{scale}");
+        Click(later, "btnBack");
+        server.Result = new(7, 2);
+        ToReview(later, "rdoSync");
+        WaitPreview(later);
+        Assert.True(Of<Label>(later, "lblSyncWarning").Visible);
+        AssertFits(later, $"review-sync-{scale}");
+        Click(later, "btnBack");
+        server.PreviewError = new InvalidOperationException("couldn't list directory: " + new string('x', 300));
+        Click(later, "btnNext");
+        WaitPreview(later);
+        AssertFits(later, $"review-failed-{scale}");
+        Click(later, "btnBack");
+        ToReview(later, "rdoDrive");
+        AssertFits(later, $"review-drive-{scale}");
+
+        using var home = AtGoal(new Server(), folder: null, scale: scale);
+        Of<RadioButton>(home, "rdoSync").Checked = true;
+        Box(home, "txtLocalFolder").Text = keys.Root;
+        AssertFits(home, $"goal-sync-home-{scale}");
     }
 }

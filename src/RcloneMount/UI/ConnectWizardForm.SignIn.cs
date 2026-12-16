@@ -134,13 +134,7 @@ namespace RcloneMount.UI
             return signInGrid;
         }
 
-        private void AddRow(Control? caption, Control field)
-        {
-            var row = signInGrid.RowCount++;
-            signInGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            if (caption is not null) signInGrid.Controls.Add(caption, 0, row);
-            signInGrid.Controls.Add(field, 1, row);
-        }
+        private void AddRow(Control? caption, Control field) => AddRow(signInGrid, caption, field);
 
         private void SignInChanged(Control source)
         {

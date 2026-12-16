@@ -19,7 +19,7 @@ namespace RcloneMount.UI
 
         private readonly ConnectSession session;
         private readonly string[] takenNames;
-        // Kept for the folder, goal and review steps.
+        // For the folder, goal and review steps: an account's folders (account, path), the dry run, the free letters ("X:").
         private readonly Func<string, string, CancellationToken, Task<IReadOnlyList<string>>> listFolders;
         private readonly Func<JobSpec, CancellationToken, Task<WizardPreviewResult>> preview;
         private readonly string[] freeDriveLetters;
@@ -80,6 +80,9 @@ namespace RcloneMount.UI
             BuildFooter();
             pages[WizardStep.Kind] = BuildKindStep();
             pages[WizardStep.SignIn] = BuildSignInStep();
+            pages[WizardStep.Folder] = BuildFolderStep();
+            pages[WizardStep.Goal] = BuildGoalStep();
+            pages[WizardStep.Review] = BuildReviewStep();
             foreach (var page in pages.Values)
             {
                 page.Visible = false;
@@ -100,6 +103,8 @@ namespace RcloneMount.UI
         }
 
         // ---- shell ----
+
+        private string Account() => State.Account.Trim(); // as the sign-in made it
 
         private void BuildFooter()
         {
@@ -146,28 +151,40 @@ namespace RcloneMount.UI
             foreach (var (s, page) in pages) page.Visible = s == step;
             lblStep.Text = $"Step {(int)step + 1} of {StepCount}";
             lblTitle.Text = Title(step);
+            btnNext.Text = "Next";
+            if (step == WizardStep.Review) StartReview();
             UpdateButtons();
-            if (step == WizardStep.SignIn) ActiveControl = txtHost.Text.Length == 0 ? txtHost : btnTest;
-            else if (step == WizardStep.Kind) ActiveControl = rdoSftp.Checked ? rdoSftp : rdoFtp.Checked ? rdoFtp : rdoCloud;
+            Control focus = step switch
+            {
+                WizardStep.Kind => rdoSftp.Checked ? rdoSftp : rdoFtp.Checked ? rdoFtp : rdoCloud,
+                WizardStep.SignIn => txtHost.Text.Length == 0 ? txtHost : btnTest,
+                WizardStep.Folder => btnBrowseServer,
+                WizardStep.Goal => rdoDrive.Checked ? rdoDrive : rdoCopy.Checked ? rdoCopy : rdoSync,
+                _ => State.Goal == WizardGoal.Drive ? btnNext : txtJobName,
+            };
+            if (focus.Enabled) ActiveControl = focus;
         }
 
         private void Next()
         {
-            if (testing || closingStarted || !State.CanLeave(current, takenNames)) return;
+            if (testing || previewing || closingStarted || !State.CanLeave(current, takenNames)) return;
             if (current == WizardStep.Kind && rdoCloud.Checked) CloseWith(WizardOutcome.UseOtherProvider);
             else if (current == WizardStep.Kind && rdoFtp.Checked) CloseWith(WizardOutcome.UseFullForm); // FTP is set up there
-            else if (current < WizardStep.Review) ShowStep(current + 1);
+            else if (current == WizardStep.Review) { if (reviewReady) Finish(); }
+            else ShowStep(current + 1);
         }
 
         private void Back()
         {
-            if (!testing && !closingStarted && current > startStep) ShowStep(current - 1);
+            if (testing || closingStarted || current <= startStep) return;
+            StopPreview(); // Back also stops a check of what will change
+            ShowStep(current - 1);
         }
 
         private void UpdateButtons()
         {
             var busy = testing || closingStarted;
-            btnNext.Enabled = !busy && State.CanLeave(current, takenNames);
+            btnNext.Enabled = !busy && !previewing && State.CanLeave(current, takenNames) && (current != WizardStep.Review || reviewReady);
             btnBack.Enabled = !busy && current > startStep;
             btnCancel.Enabled = lnkFullForm.Enabled = !closingStarted;
             foreach (var page in pages.Values) page.Enabled = !busy;
@@ -185,16 +202,18 @@ namespace RcloneMount.UI
 
         // ---- leaving ----
 
-        private void CloseWith(WizardOutcome outcome) => closing ??= CloseAsync(outcome);
+        private void CloseWith(WizardOutcome outcome, bool yield = true) => closing ??= CloseAsync(outcome, yield);
 
-        private async Task CloseAsync(WizardOutcome outcome)
+        private async Task CloseAsync(WizardOutcome outcome, bool yield)
         {
             closingStarted = true;
             Outcome = outcome;
             UpdateButtons();
             testCts?.Cancel(); // first: the rollback waits for a running sign-in
+            previewCts?.Cancel();
             // Out of the WM_CLOSE that may have started this: a Close() inside it is undone by its e.Cancel.
-            await Task.Yield();
+            // An exit does not wait: the process may end before the next message.
+            if (yield) await Task.Yield();
             if (outcome != WizardOutcome.Finished) await session.RollbackAsync();
             CreatedAccount = session.CreatedName; // still set only if the delete failed
             if (released || IsDisposed) return;
@@ -204,18 +223,16 @@ namespace RcloneMount.UI
         }
 
         // The title bar's close and Alt+F4 take the account back first, then close again.
-        // Windows shutting down or the app exiting is never held up: the rollback is only tried.
+        // Windows shutting down or the app exiting is never held up: the rollback is only tried, and starts at once.
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (!canClose)
             {
-                CloseWith(WizardOutcome.Cancelled);
-                if (e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing or CloseReason.ApplicationExitCall)
-                {
-                    released = true;
-                    // The caller can name what may be left behind; a sign-in still running may be making it.
-                    CreatedAccount = session.CreatedName ?? (testing ? State.Account.Trim() : null);
-                }
+                var exit = e.CloseReason is CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing or CloseReason.ApplicationExitCall;
+                if (exit) released = true; // before the rollback: one that ends at once must not close inside this close
+                CloseWith(WizardOutcome.Cancelled, yield: !exit);
+                // The caller can name what may be left behind; a sign-in still running may be making it.
+                if (exit) CreatedAccount = session.CreatedName ?? (testing ? State.Account.Trim() : null);
                 else e.Cancel = true;
             }
             base.OnFormClosing(e);
@@ -244,12 +261,43 @@ namespace RcloneMount.UI
             return row;
         }
 
+        // A page of one column: lines of text, choices and grids, one under another.
+        private static TableLayoutPanel Stack(params Control[] items)
+        {
+            var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 1 };
+            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            stack.Controls.AddRange(items);
+            return stack;
+        }
+
+        // Captions on the left, fields taking the rest of the page's width.
+        private static TableLayoutPanel Grid()
+        {
+            var grid = new TableLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Padding.Empty };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            return grid;
+        }
+
+        private static void AddRow(TableLayoutPanel grid, Control? caption, Control field)
+        {
+            var row = grid.RowCount++;
+            grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            if (caption is not null) grid.Controls.Add(caption, 0, row);
+            grid.Controls.Add(field, 1, row);
+        }
+
+        // A line of text as wide as the page, wrapping.
+        private static Label Line(string text = "", bool visible = true) =>
+            new() { Text = text, AutoSize = true, UseMnemonic = false, Visible = visible, Margin = new Padding(0, 4, 0, 4) };
+
         private void ApplyColours()
         {
             lblStep.ForeColor = Theme.TextSecondary;
             foreach (var hint in hints) hint.ForeColor = Theme.TextSecondary;
             lblFtpNote.BackColor = Theme.WarnTint;
             lblKeyMessage.ForeColor = Theme.Critical;
+            lblGoalError.ForeColor = lblDeleteNotice.ForeColor = Theme.Critical;
             lnkFullForm.LinkColor = lnkFullForm.VisitedLinkColor = Theme.AccentHover;
             lnkFullForm.ActiveLinkColor = Theme.TextPrimary;
             lnkFullForm.DisabledLinkColor = Theme.TextSecondary;
@@ -271,7 +319,8 @@ namespace RcloneMount.UI
             body.Padding = new Padding(Px(20), 0, Px(20), Px(8));
             footer.Padding = new Padding(Px(20), Px(10), Px(20), Px(16));
             foreach (var b in new[] { btnBack, btnNext, btnCancel, btnTest }) b.MinimumSize = new Size(Px(90), Px(28));
-            foreach (var b in new[] { btnBrowseKey, btnCopyKey }) b.MinimumSize = new Size(0, Px(28));
+            foreach (var b in new[] { btnBrowseKey, btnCopyKey, btnBrowseServer, btnBrowseLocal }) b.MinimumSize = new Size(0, Px(28));
+            cbDriveLetter.Size = new Size(Px(120), Font.Height + Px(10));
             txtPort.Width = Px(70);
             txtPublicKey.Height = 3 * Font.Height + Px(8);
 
@@ -291,6 +340,8 @@ namespace RcloneMount.UI
             var captions = signInGrid.Controls.OfType<Label>().Where(l => signInGrid.GetColumn(l) == 0);
             var fieldWidth = content - captions.Max(l => l.PreferredWidth + l.Margin.Horizontal);
             lblKeyMessage.MaximumSize = lblResult.MaximumSize = new Size(fieldWidth, 0);
+            foreach (var line in new[] { lblFolderNote, lblGoalError, lblSummary, lblPreview, lblDeleteNotice, lblSyncWarning })
+                line.MaximumSize = new Size(content, 0);
         }
     }
 }

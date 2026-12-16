@@ -47,9 +47,29 @@ namespace RcloneMount.UI
 
         // A sync into the server's home folder can delete a website, so it is refused.
         public string? FolderError =>
-            Goal == WizardGoal.KeepInSync && ServerFolder is null or "" or "/"
+            Goal == WizardGoal.KeepInSync && AtOrAboveHome(ServerFolder)
                 ? "Pick a folder on the server. Syncing into the home folder can delete other files there."
                 : null;
+
+        // Every spelling of home ("", "/", "//", ".", "~/", "site/..") and the folders above it ("../.."). A path that
+        // goes up and then into a named folder ("../../var/www") ends somewhere else.
+        private static bool AtOrAboveHome(string? folder)
+        {
+            int depth = 0, lowest = 0;
+            foreach (var part in (folder ?? "").Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                depth = part switch { "." => depth, ".." => depth - 1, "~" when depth == 0 => 0, _ => depth + 1 };
+                lowest = Math.Min(lowest, depth);
+            }
+            return depth <= 0 && depth == lowest;
+        }
+
+        // null when the folder on this PC can be uploaded from. A relative path would be read against the app's folder.
+        public string? LocalFolderError =>
+            string.IsNullOrWhiteSpace(LocalFolder) ? "Choose the folder on this PC."
+            : !Path.IsPathFullyQualified(LocalFolder) ? "Enter the folder's full path, or use Browse."
+            : !Directory.Exists(LocalFolder) ? "This folder does not exist on this PC."
+            : null;
 
         public bool CanLeave(WizardStep step, IEnumerable<string> takenNames) => step switch
         {
@@ -61,7 +81,7 @@ namespace RcloneMount.UI
                 && SecretOk(),
             WizardStep.Folder => ServerFolder is not null,
             WizardStep.Goal => Goal is { } g && FolderError is null
-                && (g == WizardGoal.Drive ? !string.IsNullOrEmpty(DriveLetter) : Directory.Exists(LocalFolder)),
+                && (g == WizardGoal.Drive ? !string.IsNullOrEmpty(DriveLetter) : LocalFolderError is null),
             _ => true,
         };
 

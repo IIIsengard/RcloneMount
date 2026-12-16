@@ -100,6 +100,52 @@ public class ConnectWizardStateTests : IDisposable
         if (refused) Assert.Equal("Pick a folder on the server. Syncing into the home folder can delete other files there.", s.FolderError);
     }
 
+    // Every way of writing the home folder, and the folders above it, is refused for a sync.
+    [Theory]
+    [InlineData(" ")]
+    [InlineData("//")]
+    [InlineData(".")]
+    [InlineData("/.")]
+    [InlineData("./")]
+    [InlineData("~")]
+    [InlineData("~/")]
+    [InlineData(" / ")]
+    [InlineData("site/..")]
+    [InlineData("../..")]
+    public void FolderError_RefusesEverySpellingOfHome(string folder) =>
+        Assert.NotNull(new ConnectWizardState { Goal = WizardGoal.KeepInSync, ServerFolder = folder }.FolderError);
+
+    [Theory]
+    [InlineData("public_html")]
+    [InlineData("~/site")]
+    [InlineData("./site")]
+    [InlineData("site/~")]
+    [InlineData("../../var/www")]
+    public void FolderError_AcceptsAFolderInsideOrBesideHome(string folder) =>
+        Assert.Null(new ConnectWizardState { Goal = WizardGoal.KeepInSync, ServerFolder = folder }.FolderError);
+
+    [Fact]
+    public void CanLeave_Goal_RefusesALocalFolderThatIsNotAFullPath()
+    {
+        Assert.True(Directory.Exists(".")); // a relative path that exists: read against whatever folder the app runs in
+        var drive = Path.GetPathRoot(dir)!.TrimEnd('\\') + Path.GetFileName(dir); // "C:name": relative to that drive's current folder
+        foreach (var goal in new[] { WizardGoal.CopyOnce, WizardGoal.KeepInSync })
+            foreach (var relative in new[] { ".", "..", drive })
+            {
+                var s = new ConnectWizardState { Goal = goal, ServerFolder = "site", LocalFolder = relative };
+                Assert.False(s.CanLeave(WizardStep.Goal, None), $"{goal} {relative}");
+                Assert.Equal("Enter the folder's full path, or use Browse.", s.LocalFolderError);
+            }
+    }
+
+    [Fact]
+    public void LocalFolderError_SaysWhatIsMissing()
+    {
+        Assert.Equal("Choose the folder on this PC.", new ConnectWizardState { LocalFolder = " " }.LocalFolderError);
+        Assert.Equal("This folder does not exist on this PC.", new ConnectWizardState { LocalFolder = Path.Combine(dir, "gone") }.LocalFolderError);
+        Assert.Null(new ConnectWizardState { LocalFolder = dir }.LocalFolderError);
+    }
+
     [Theory]
     [InlineData(WizardGoal.CopyOnce)]
     [InlineData(WizardGoal.Drive)]
