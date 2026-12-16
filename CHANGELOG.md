@@ -9,6 +9,8 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
 ### Added
 - **Connect wizard.** "Add account" now takes you through a server over SSH step by step: sign in,
   pick the server folder, choose a drive, a one-time copy or a sync, then check and finish. The
