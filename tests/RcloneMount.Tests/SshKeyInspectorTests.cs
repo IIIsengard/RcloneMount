@@ -7,7 +7,7 @@ namespace RcloneMount.Tests;
 // Key files are judged by their first line, never by extension.
 public class SshKeyInspectorTests
 {
-    private const string PublicMsg = "This is the public half. Pick the file without `.pub`.";
+    private const string PublicMsg = "This is the public half. Pick the file without .pub at the end.";
     private const string PuttyMsg = "rclone cannot read PuTTY keys. In PuTTYgen use Conversions > Export OpenSSH key.";
     private const string NotKeyMsg = "This does not look like an SSH private key.";
 

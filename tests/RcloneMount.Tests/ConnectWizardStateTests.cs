@@ -118,6 +118,13 @@ public class ConnectWizardStateTests : IDisposable
     public void NameError_NullAccountIsEmpty() =>
         Assert.NotNull(new ConnectWizardState().NameError(None));
 
+    // rclone would read the name as a flag.
+    [Theory]
+    [InlineData("-x")]
+    [InlineData(" --1")]
+    public void NameError_RefusesALeadingDash(string name) =>
+        Assert.Equal("The name cannot start with -.", new ConnectWizardState { Account = name }.NameError(None));
+
     [Theory]
     [InlineData("", true)]
     [InlineData("/", true)]

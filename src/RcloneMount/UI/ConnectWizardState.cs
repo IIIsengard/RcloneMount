@@ -40,6 +40,7 @@ namespace RcloneMount.UI
             if (name.Length > MaxNameLength) return $"Use {MaxNameLength} characters or fewer.";
             if (!name.All(c => char.IsLetterOrDigit(c) || c is ' ' or '_' or '-' or '.'))
                 return "Use only letters, digits, spaces, _ - and .";
+            if (name[0] == '-') return "The name cannot start with -."; // rclone would read it as a flag
             if (takenNames.Contains(name, StringComparer.OrdinalIgnoreCase))
                 return $"An account named '{name}' already exists.";
             return RcloneRemote.DriveLetterError(name);

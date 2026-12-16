@@ -14,7 +14,7 @@ namespace RcloneMount.Tests;
 public class ConnectWizardFormTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-    private const string PublicMsg = "This is the public half. Pick the file without `.pub`.";
+    private const string PublicMsg = "This is the public half. Pick the file without .pub at the end.";
     private const string PuttyMsg = "rclone cannot read PuTTY keys. In PuTTYgen use Conversions > Export OpenSSH key.";
     private const string FtpNote = "FTP often fails behind firewalls and sends passwords unencrypted. If the server offers SSH, use SFTP instead.";
     private const string KeyRefused = "The server refused this key. Add the public key below to ~/.ssh/authorized_keys on the server, then test again.";
@@ -348,6 +348,8 @@ public class ConnectWizardFormTests
     [InlineData("q.example.com", "server|SERVER 2", "server 3")]
     [InlineData("a234567890123456789012345678901234567890123456789012345678901234567890", "", "server")]
     [InlineData("   ", "", "")]
+    [InlineData("::1", "", "1")] // "--1" would reach rclone as a flag
+    [InlineData("-web.example.com", "", "web")]
     public void TheSuggestedName_IsNeverOneTheRulesRefuse(string host, string taken, string expected) => Sta(() =>
     {
         var takenNames = taken.Split('|', StringSplitOptions.RemoveEmptyEntries);
@@ -629,6 +631,28 @@ public class ConnectWizardFormTests
         Assert.Equal("The account from the last test was removed, and making it again failed: config is locked", Result(f));
         Assert.False(Btn(f, "btnNext").Enabled);
         Assert.True(Btn(f, "btnTest").Enabled);
+    });
+
+    // Test again without an edit: only the new result counts.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARetestThatFails_TakesBackTheTestedLogin(bool remakeFails) => Sta(() =>
+    {
+        var b = new FakeBackend();
+        using var f = Open(b);
+        ToSignIn(f);
+        FillPassword(f);
+        TestSignIn(f);
+        Assert.True(Btn(f, "btnNext").Enabled);
+
+        if (remakeFails) b.CreateThrows = true; // the old account is removed, and none is made
+        else b.Error = "boom";
+        TestSignIn(f);
+
+        Assert.False(f.State.LoginTested);
+        Assert.False(Btn(f, "btnNext").Enabled);
+        Assert.Same(Btn(f, "btnTest"), f.AcceptButton);
     });
 
     [Fact]
@@ -1097,6 +1121,7 @@ public class ConnectWizardFormTests
         Assert.True(Lbl(f, "lblDeleteNotice").Visible);
         Assert.Equal("1 folder on the server will be deleted", Lbl(f, "lblDeleteNotice").Text);
         Assert.True(Lbl(f, "lblSyncWarning").Visible);
+        Assert.Equal("Sync will DELETE folders at mine:public_html that don't exist at the source.", Lbl(f, "lblSyncWarning").Text);
         Assert.False(Lbl(f, "lblPreview").Visible); // not "nothing to upload"
         Assert.Null(f.AcceptButton); // a delete: Enter does not finish it
     });

@@ -14,7 +14,7 @@ namespace RcloneMount.Services
     public static class SshKeyInspector
     {
         private const int MaxRead = 16384;
-        private const string PublicMsg = "This is the public half. Pick the file without `.pub`.";
+        private const string PublicMsg = "This is the public half. Pick the file without .pub at the end.";
         private const string PuttyMsg = "rclone cannot read PuTTY keys. In PuTTYgen use Conversions > Export OpenSSH key.";
         private const string NotKeyMsg = "This does not look like an SSH private key.";
 

@@ -336,7 +336,7 @@ Expected: "The server refused this key. Add the public key below to ~/.ssh/autho
 Result: ____
 
 **N2. Wrong key file.** Steps: on the sign-in step, use Browse… to pick the `.pub` file, then a PuTTY `.ppk` file, then any text file. Do not press Test.
-Expected, under the box, in this order: ``This is the public half. Pick the file without `.pub`.`` then "rclone cannot read PuTTY keys. In PuTTYgen use Conversions > Export OpenSSH key." then "This does not look like an SSH private key." Next stays off each time.
+Expected, under the box, in this order: "This is the public half. Pick the file without .pub at the end." then "rclone cannot read PuTTY keys. In PuTTYgen use Conversions > Export OpenSSH key." then "This does not look like an SSH private key." Next stays off each time.
 Result: ____
 
 **N3. Password sign-in.** Steps: choose "Password", enter it, press Enter.
@@ -372,7 +372,7 @@ Expected: "Checking what will change…", then in red "1 file on the server will
 Result: ____
 
 **N11. Sync that only removes an empty folder.** Steps: after a sync so both sides match, make an empty folder inside the server folder (`rclone mkdir NAME:test/empty` in "Terminal", with your names). Run the wizard again with sync to the same folders.
-Expected: in red "1 folder on the server will be deleted", the button says "Delete 1 folder", and Enter does nothing. The warning below it still speaks of deleting files. If some file is reported as an upload although nothing changed, note it.
+Expected: in red "1 folder on the server will be deleted", the button says "Delete 1 folder", and Enter does nothing. The warning below it starts "Sync will DELETE folders at". If some file is reported as an upload although nothing changed, note it.
 Result: ____
 
 **N12. Finish as a drive.** Steps: choose "Open as a drive", pick a free letter, Next, press "Connect drive X:".

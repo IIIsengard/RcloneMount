@@ -195,7 +195,7 @@ namespace RcloneMount.UI
             host = host.Trim();
             if (host.Length == 0) return "";
             var label = IPAddress.TryParse(host, out _) ? host.Replace(':', '-') : host.Split('.')[0];
-            label = new string(label.Where(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.').ToArray());
+            label = new string(label.Where(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.').ToArray()).TrimStart('-'); // "::1" is not "--1"
             bool Usable(string name) => new ConnectWizardState { Account = name }.NameError(takenNames) is null;
             var numberable = takenNames.Contains(label, StringComparer.OrdinalIgnoreCase) && label.Length <= 60; // "label 99" still fits
             var stem = Usable(label) || numberable ? label : "server";
@@ -257,6 +257,7 @@ namespace RcloneMount.UI
             var hadAccount = session.CreatedName is not null;
             using var cts = testCts = new CancellationTokenSource();
             testing = true;
+            State.LoginTested = false; // a retest without an edit counts only if it passes too
             keyBox.Visible = false;
             ShowResult("Testing sign-in…", Theme.TextSecondary);
             UpdateButtons();

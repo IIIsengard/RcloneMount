@@ -97,7 +97,7 @@ namespace RcloneMount.UI
                 lblDeleteNotice.Text = WizardPreview.DeleteNotice(deletes, folders) ?? "";
                 lblDeleteNotice.Visible = removes;
                 // The job window's sync warning, said here before anything is deleted.
-                lblSyncWarning.Text = $"Sync will DELETE files at {spec.DestSpec} that don't exist at the source.";
+                lblSyncWarning.Text = $"Sync will DELETE {(deletes == 0 ? "folders" : "files")} at {spec.DestSpec} that don't exist at the source.";
                 lblSyncWarning.Visible = removes && goal == WizardGoal.KeepInSync;
                 ShowPreview(found.Total == 0 ? "Nothing to upload: the server already has these files." : "", Theme.TextSecondary);
                 previewed = spec;
