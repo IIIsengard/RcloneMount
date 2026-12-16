@@ -50,7 +50,7 @@ namespace RcloneMount.UI
         public static bool Uses(TransferJob job, string account) =>
             Names(job.SourceRemote, account) || Names(job.DestRemote, account);
 
-        // "Sync, reads Photos · daily 02:00": what the job does with this account, and when.
+        // "Sync, reads Photos · every day at 02:00": what the job does with this account, and when.
         public static string JobSummary(TransferJob job, string account)
         {
             var reads = Names(job.SourceRemote, account);
@@ -67,8 +67,8 @@ namespace RcloneMount.UI
                     writes ? $"writes {Folder(job.DestPath)}" : "",
                 }.Where(p => p.Length > 0)),
             };
-            var when = string.IsNullOrWhiteSpace(job.Schedule) ? "manual"
-                : Schedule.TryParse(job.Schedule, out _, out _) ? job.Schedule.Trim() : "invalid schedule";
+            var when = !Schedule.TryParse(job.Schedule, out var parsed, out _) ? "invalid schedule"
+                : parsed is null ? "manual" : parsed.Phrase + (job.SchedulePaused ? " · Paused" : "");
             return $"{job.Operation}, {does} · {when}{(job.DryRun ? " · dry-run" : "")}";
         }
 

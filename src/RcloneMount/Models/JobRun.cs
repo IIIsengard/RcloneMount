@@ -46,6 +46,12 @@ namespace RcloneMount.Models
         public string? LastError { get; set; }
         public string? ErrorDetail { get; set; } // the end of rclone's output, for the Details window
 
+        // The files this run has handled or, as a dry-run, would handle. For the card's list.
+        public RunActivity Activity { get; } = new();
+
+        public bool RanForReal { get; internal set; } // a preview whose real run has been queued
+        public bool CanRunForReal => Spec.DryRun && State == JobRunState.Completed && !JobDeleted && !RanForReal;
+
         // Latest progress snapshot pushed by RcloneJobService. Null until the
         // run flips to Running. UI reads this per redraw.
         public JobProgress? Progress { get; set; }

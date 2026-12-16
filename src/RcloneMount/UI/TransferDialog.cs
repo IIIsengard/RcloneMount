@@ -146,7 +146,7 @@ namespace RcloneMount.UI
                 Anchor = Stretch, Margin = CellMargin, AccessibleName = "Source path",
                 Text = existingJob?.SourcePath ?? sourcePath ?? "",
             };
-            btnSourceBrowse = new Button { Text = "…", Anchor = AnchorStyles.Left, Margin = BrowseMargin, Visible = false, AccessibleName = "Browse for the source folder" };
+            btnSourceBrowse = new GlyphButton { Text = "…", Anchor = AnchorStyles.Left, Margin = BrowseMargin, Visible = false, AccessibleName = "Browse for the source folder" };
             btnSourceBrowse.Click += (_, _) => PickLocalFolder(txtSourcePath);
 
             cbOp = new ThemedDropDown { Anchor = Stretch, Margin = CellMargin, AccessibleName = "Operation" };
@@ -188,7 +188,7 @@ namespace RcloneMount.UI
                 : remotes.ToList().FindIndex(r => r.Name != seedSourceName) + 1;
 
             txtDestPath = new TextBox { Anchor = Stretch, Margin = CellMargin, AccessibleName = "Destination path", Text = existingJob?.DestPath ?? "" };
-            btnDestBrowse = new Button { Text = "…", Anchor = AnchorStyles.Left, Margin = BrowseMargin, Visible = false, AccessibleName = "Browse for the destination folder" };
+            btnDestBrowse = new GlyphButton { Text = "…", Anchor = AnchorStyles.Left, Margin = BrowseMargin, Visible = false, AccessibleName = "Browse for the destination folder" };
             btnDestBrowse.Click += (_, _) => PickLocalFolder(txtDestPath);
 
             // Files: what the filters leave in, with the button that changes it, right under the two paths.
@@ -201,7 +201,7 @@ namespace RcloneMount.UI
                 TextAlign = ContentAlignment.MiddleLeft,
                 AutoEllipsis = true,
             };
-            btnFilters = new Button { Text = "Filters…", Anchor = AnchorStyles.Left, Margin = Padding.Empty, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
+            btnFilters = new GlyphButton { Text = "Filters…", Anchor = AnchorStyles.Left, Margin = Padding.Empty, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             btnFilters.Click += (_, _) =>
             {
                 using var dlg = new FilterEditorDialog(filters);
@@ -268,17 +268,17 @@ namespace RcloneMount.UI
             // Two lines per missing side; it wraps, so a long name or message is never cut off.
             lblMissingRemote = new Label { AutoSize = true, UseMnemonic = false, Margin = new Padding(0, 6, 0, 2), Visible = false };
 
-            btnSave = new Button
+            btnSave = new GlyphButton
             {
                 Text = existingJob is null ? "Save" : "Update",
                 Visible = saveCallback is not null,
             };
             btnSave.Click += (_, _) => SaveJob();
-            btnStart = new Button { Text = "Start" };
+            btnStart = new GlyphButton { Text = "Start", Primary = true };
             btnStart.Click += (_, _) => StartAndClose(resync: false);
-            btnInitialise = new Button { Text = "Initialise (resync)", Visible = false };
+            btnInitialise = new GlyphButton { Text = "Initialise (resync)", Visible = false };
             btnInitialise.Click += (_, _) => StartAndClose(resync: true);
-            btnCancel = new Button { Text = "Close" };
+            btnCancel = new GlyphButton { Text = "Close" };
             btnCancel.Click += (_, _) => Close();
             AcceptButton = btnStart;
 
@@ -321,13 +321,18 @@ namespace RcloneMount.UI
                 buttonBar.Controls.Add(b, i, 0);
             }
 
+            buttonBar.Paint += (_, e) => // parts the buttons from the rows that scroll behind them
+            {
+                using var line = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(line, 0, 0, buttonBar.Width, 0);
+            };
+
             body = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; // scrolls only when the screen is too short
             body.Controls.Add(grid);
             Controls.Add(body);
             Controls.Add(buttonBar);
 
-            DialogTheme.Apply(this);
-            RoundedButtons.Apply(this);
+            DialogTheme.ApplyPanel(this);
             ApplyHintColours();
 
             cbOp.SelectedIndexChanged += (_, _) => SyncOptionVisibility();
@@ -727,32 +732,13 @@ namespace RcloneMount.UI
 
             var srcDisplay = FormatSpec(sourceRemote, sourcePath);
             var dstDisplay = FormatSpec(destRemote, txtDestPath.Text ?? "");
-            if (!isCheck && !isBisync && !chkDryRun.Checked)
+            if (!chkDryRun.Checked && RunWarning(op, resync, srcDisplay, dstDisplay) is { } warn)
             {
-                var warn = op switch
-                {
-                    TransferOperation.Sync => $"Sync will DELETE files at {dstDisplay} that don't exist at the source.\n\nContinue?",
-                    TransferOperation.Move => $"Move will DELETE files from the source ({srcDisplay}) after copying.\n\nContinue?",
-                    _ => null,
-                };
-                if (warn is not null)
-                {
-                    var ok = MessageBox.Show(this, warn, "Destructive operation", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                    if (ok != DialogResult.Yes) return;
-                }
-            }
-            if (isBisync && resync && !chkDryRun.Checked)
-            {
-                var msg = $"Initialise will run bisync with --resync between:\n\n" +
-                          $"  {srcDisplay}\n  {dstDisplay}\n\n" +
-                          "This may DELETE files on either side depending on rclone's resync policy. " +
-                          "Normally only needed the first time you bisync a pair, or after a broken state.\n\n" +
-                          "Continue?";
-                var ok = MessageBox.Show(this, msg, "Initialise bisync pair", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                var ok = MessageBox.Show(this, warn.Message, warn.Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
                 if (ok != DialogResult.Yes) return;
             }
 
-            var (extraArgs, tempFilterFile) = filters.EmitArgs();
+            var (extraArgs, _) = filters.EmitArgs();
             extraArgs.AddRange(RcloneMountService.SplitFlags(txtExtraFlags.Text ?? ""));
             int.TryParse((txtMaxDelete.Text ?? "").Trim(), out var maxDeletePct);
             var conflict = cbConflict.SelectedIndex > 0 && cbConflict.SelectedIndex < 5
@@ -776,7 +762,6 @@ namespace RcloneMount.UI
                 Resync = resync,
                 BwLimit = txtBwLimit.Text ?? "",
                 ExtraArgs = extraArgs,
-                CleanupTempFile = tempFilterFile,
             };
 
             var displayName = (txtName.Text ?? "").Trim();
@@ -870,6 +855,20 @@ namespace RcloneMount.UI
             if (remoteIndex >= remotes.Count) return null;
             return remotes[remoteIndex].Name;
         }
+
+        // What to ask before a real run that can delete files; null when it cannot.
+        internal static (string Title, string Message)? RunWarning(TransferOperation op, bool resync, string source, string dest) => op switch
+        {
+            TransferOperation.Sync => ("Destructive operation",
+                $"Sync will DELETE files at {dest} that don't exist at the source.\n\nContinue?"),
+            TransferOperation.Move => ("Destructive operation",
+                $"Move will DELETE files from the source ({source}) after copying.\n\nContinue?"),
+            TransferOperation.Bisync when resync => ("Initialise bisync pair",
+                $"Initialise will run bisync with --resync between:\n\n  {source}\n  {dest}\n\n" +
+                "This may DELETE files on either side depending on rclone's resync policy. " +
+                "Normally only needed the first time you bisync a pair, or after a broken state.\n\nContinue?"),
+            _ => null,
+        };
 
         private static string FormatSpec(string remoteName, string path)
         {

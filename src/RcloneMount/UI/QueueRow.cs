@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
@@ -118,8 +119,13 @@ namespace RcloneMount.UI
             if (filled is not null) y += 11;
             var status = lblStatus.Text.Length == 0 ? 0 : line;
             lblStatus.SetBounds(x, y, width, status);
-            Height = Math.Max(y + status, Math.Max(lblTile.Bottom, actions.Top + buttons.Height)) + Edge - 2;
+            y += status;
+            y += LayoutExtra(x, y, Math.Max(120, Width - x - Edge));
+            Height = Math.Max(y, Math.Max(lblTile.Bottom, actions.Top + buttons.Height)) + Edge - 2;
         }
+
+        // Anything a card shows under its status line; returns the height it took.
+        protected virtual int LayoutExtra(int x, int y, int width) => 0;
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -139,6 +145,17 @@ namespace RcloneMount.UI
             var line = DiagnosticBundle.RedactLogLine(string.Join(' ',
                 (text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)));
             return line.Length <= max ? line : line[..max] + "…";
+        }
+
+        // Says "Failed" once: rclone's "Failed to copy: …" takes the outcome's place and gets its exit code.
+        internal static string Failure(string outcome, string? error, string separator)
+        {
+            if (string.IsNullOrEmpty(error)) return outcome;
+            error = DriveListModel.WithoutLogPrefix(error);
+            if (!error.StartsWith("Failed", StringComparison.Ordinal)) return outcome + separator + error;
+            var code = outcome.StartsWith("Failed (", StringComparison.Ordinal) ? outcome["Failed".Length..] : "";
+            var colon = error.IndexOf(": ", StringComparison.Ordinal);
+            return colon < 0 ? error + code : error[..colon] + code + separator + error[(colon + 2)..];
         }
 
         internal static string Ago(DateTime utc, DateTime? nowUtc = null)
@@ -179,6 +196,17 @@ namespace RcloneMount.UI
         public event EventHandler? RetryRequested;
         public event EventHandler? RemoveRequested;
         public event EventHandler? DetailsRequested;
+        public event EventHandler? RunForRealRequested;
+        public event EventHandler? ExpandedChanged;
+
+        private const int ListRows = 8; // the list scrolls past this
+
+        private readonly Button btnRunForReal;
+        private readonly Button btnFiles;
+        private readonly ListBox files;
+        private bool? expanded; // null until clicked: open for a finished preview only
+        private bool open;
+        private string? waiting;
 
         private readonly Button btnCancel;
         private readonly Button btnRetry;
@@ -187,16 +215,36 @@ namespace RcloneMount.UI
 
         public QueueRow()
         {
+            btnRunForReal = AddButton("Run for real", () => RunForRealRequested?.Invoke(this, EventArgs.Empty));
+            btnFiles   = AddButton("Files ▾", () =>
+            {
+                expanded = !open;
+                Bind(Run, waiting);
+                ExpandedChanged?.Invoke(this, EventArgs.Empty);
+            });
             btnCancel  = AddButton("Cancel",  () => CancelRequested?.Invoke(this, EventArgs.Empty));
             btnRetry   = AddButton("Retry",   () => RetryRequested?.Invoke(this, EventArgs.Empty));
             btnDetails = AddButton("Details", () => DetailsRequested?.Invoke(this, EventArgs.Empty));
             btnRemove  = AddButton("Remove",  () => RemoveRequested?.Invoke(this, EventArgs.Empty));
+            files = new ListBox
+            {
+                Font = lblRoute.Font, // the card's small font: no second handle per card
+                BorderStyle = BorderStyle.None,
+                BackColor = Theme.SurfaceSunken,
+                ForeColor = Theme.TextPrimary,
+                IntegralHeight = false,
+                HorizontalScrollbar = true,
+                Visible = false,
+            };
+            Controls.Add(files);
+            NativeTheme.ApplyDarkChromeIfDark(files);
         }
 
         // waitingFor: the run a queued one starts after.
         public void Bind(JobRun run, string? waitingFor = null)
         {
             Run = run;
+            waiting = waitingFor;
             var name = string.IsNullOrWhiteSpace(run.DisplayName) ? "(unnamed run)" : run.DisplayName;
             var when = run.FinishedUtc is { } done ? " " + Ago(done) : "";
             lblName.Text = name + " · " + run.State switch
@@ -204,7 +252,7 @@ namespace RcloneMount.UI
                 JobRunState.Queued => "waiting",
                 JobRunState.Running => (run.StartedUtc is { } started ? "started " + Ago(started) : "running")
                     + (run.Scheduled ? " by its schedule" : ""),
-                JobRunState.Completed => "finished" + when,
+                JobRunState.Completed => (run.Spec.DryRun ? "previewed" : "finished") + when,
                 JobRunState.Failed => "failed" + when,
                 _ => "cancelled" + when,
             };
@@ -232,13 +280,25 @@ namespace RcloneMount.UI
                     + (p.TotalTransfers > 0 ? $"  ·  {p.TransfersDone:N0} of {p.TotalTransfers:N0} files" : "")
                     + TimeLeft(p.EtaSeconds)
                     + (p.Errors > 0 ? $"  ·  {p.Errors} errors" : ""),
+                JobRunState.Completed when s.DryRun => PreviewSummary(run),
+                JobRunState.Failed => SafeError(Failure(run.Outcome ?? "Failed", run.LastError, " — ")),
                 _ => SafeError(string.Join(" — ", new[] { run.Outcome, run.LastError }.Where(t => !string.IsNullOrEmpty(t)))),
             };
             lblStatus.ForeColor = run.State == JobRunState.Failed ? Theme.Critical : Theme.TextSecondary;
 
             btnCancel.Text = run.State == JobRunState.Running ? "Stop" : "Cancel";
+            var lines = FileLines(run);
+            var listable = lines.Count > 0 || run.State == JobRunState.Running;
+            open = listable && (expanded ?? (s.DryRun && run.State == JobRunState.Completed && lines.Count > 0));
+            if (open) Fill(lines.Count > 0 ? lines : new List<string> { "Nothing to list yet." });
+            files.Visible = open;
+            files.AccessibleName = $"Files in {name}";
+            btnFiles.Text = open ? "Files ▴" : "Files ▾";
+
             var buttons = new[]
             {
+                (Button: btnRunForReal, Shown: run.CanRunForReal),
+                (Button: btnFiles, Shown: listable),
                 (Button: btnCancel, Shown: run.State is JobRunState.Queued or JobRunState.Running),
                 (Button: btnRetry, Shown: run.State is JobRunState.Failed or JobRunState.Cancelled && !run.JobDeleted),
                 (Button: btnDetails, Shown: run.State == JobRunState.Failed),
@@ -249,8 +309,75 @@ namespace RcloneMount.UI
                 button.Visible = shown;
             foreach (var (b, _) in buttons)
                 b.AccessibleName = $"{b.Text} {name}";
+            btnFiles.AccessibleName = $"{(open ? "Hide" : "Show")} files of {name}";
 
             LayoutCard();
+        }
+
+        // Refilled only when something changed, so a list that is being read does not jump every second.
+        private void Fill(List<string> lines)
+        {
+            if (lines.SequenceEqual(files.Items.Cast<string>())) return;
+            var top = files.TopIndex;
+            var selected = files.SelectedIndex;
+            files.BeginUpdate();
+            files.Items.Clear();
+            files.Items.AddRange(lines.ToArray());
+            if (selected < files.Items.Count) files.SelectedIndex = selected;
+            if (top < files.Items.Count) files.TopIndex = top;
+            files.EndUpdate();
+        }
+
+        protected override int LayoutExtra(int x, int y, int width)
+        {
+            if (!open) return 0;
+            var height = Math.Min(files.Items.Count, ListRows) * files.ItemHeight + 4;
+            if (files.Items.Cast<string>().Any(t => TextRenderer.MeasureText(t, files.Font).Width > width))
+                height += SystemInformation.HorizontalScrollBarHeight;
+            files.SetBounds(x, y + 4, width, height);
+            return height + 4;
+        }
+
+        private static string PreviewSummary(JobRun run)
+        {
+            var n = run.Activity.PlannedTotal;
+            var found = n == 0 ? "Preview lists no file changes." : $"Preview: {n:N0} {(n == 1 ? "change" : "changes")}"
+                + (run.Activity.PlannedDeletes is var d && d > 0 ? $", {d:N0} to delete." : ".");
+            return found + (run.RanForReal ? " The real run has been queued." : " Nothing has been changed yet.");
+        }
+
+        // What is moving now, then what just finished; for a dry-run, what it would do.
+        private static List<string> FileLines(JobRun run)
+        {
+            var s = run.Spec;
+            var up = s.SourceRemote.Length == 0 && s.DestRemote.Length > 0;
+            var down = s.DestRemote.Length == 0 && s.SourceRemote.Length > 0;
+            var arrow = up ? "↑" : down ? "↓" : "•";
+            var copy = up ? "upload" : down ? "download" : "copy";
+            var lines = new List<string>();
+            if (s.DryRun)
+            {
+                var planned = run.Activity.Planned;
+                lines.AddRange(planned.Select(a => a.Verb switch
+                {
+                    "copy" => $"{arrow} {a.Path}  ·  would {copy}",
+                    "delete" => $"✕ {a.Path}  ·  would delete",
+                    _ => $"• {a.Path}  ·  would {a.Verb}",
+                }));
+                var more = run.Activity.PlannedTotal - planned.Count;
+                if (more > 0) lines.Add($"…and {more:N0} more");
+                return lines;
+            }
+            if (run.State == JobRunState.Running && run.Progress is { } p)
+            {
+                lines.AddRange(p.Transferring.Select(t => $"{arrow} {t.Name}  ·  {t.Percent}%"));
+                lines.AddRange(p.Checking.Select(n => $"… {n}  ·  checking"));
+                if (p.Deletes > 0) lines.Add($"{p.Deletes:N0} {(p.Deletes == 1 ? "file" : "files")} deleted so far");
+            }
+            lines.AddRange(run.Activity.Recent.Select(a => a.Verb == "Deleted"
+                ? $"✕ {a.Path}  ·  deleted"
+                : $"✓ {a.Path}  ·  {(a.Verb == "Copied" ? (up ? "uploaded" : down ? "downloaded" : "copied") : a.Verb.ToLowerInvariant())}"));
+            return lines;
         }
 
         // The whole error for the Details window, secrets removed.

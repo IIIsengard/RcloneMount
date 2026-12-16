@@ -9,6 +9,15 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ## [Unreleased]
 
+### Added
+- **Connect wizard.** "Add account" now takes you through a server over SSH step by step: sign in,
+  pick the server folder, choose a drive, a one-time copy or a sync, then check and finish. The
+  sign-in is tested before you can go on, and a wrong key file is named for what it is (the public
+  half, a PuTTY key, not a key). The server's host key is remembered from the first connection
+  (rclone 1.75 or later; with an older rclone the wizard says it is not).
+  Before a copy or sync runs, you see how many files it will upload and delete. Cancel removes an
+  account the wizard made. FTP and cloud services still use the full form.
+
 ### Changed
 - **Accounts page.** Each account says its state in words in the list. Its page shows its drives
   as tiles, the jobs that use it (click one to edit it there), and its settings on request
@@ -30,6 +39,12 @@ changes (e.g. `settings.json` shape changes that need a migration).
 - **One word for each thing.** The saved cloud login is an "account" and the drive letter is a
   "drive", on screen and in notifications. Mount and Unmount are now Connect and Disconnect, also
   in the tray menu. The command-line options (`--mount`, `--unmount`) are unchanged.
+- **Tidier screens.** The dialogs look like the Add drive panel, Log, Settings and About have titles,
+  labels are in sentence case, and only the "New" button on a page is filled. A new sign-in account
+  asks for a name only until Show advanced options is ticked. The app icon is blue.
+- The tray menu names a drive's state as the Drives page does ("Couldn't connect", not "Off"), the
+  Log page colours errors and warnings, a failed job says "Failed" once, and the Transfers page
+  shows more of the queue before it scrolls.
 - The side bar shows counts and the download and upload speed. Switches in Settings say On or Off.
   The tray menu follows dark mode, and the tray icon gets a dot while a drive needs attention.
 

@@ -98,15 +98,20 @@ public class DriveListModelTests
     }
 
     [Fact]
-    public void Failed_CutsALongReason_To90()
+    public void Failed_CutsALongReason_To300()
     {
         var shown = FailedDetail(new string('x', 5000));
 
-        Assert.Equal(new string('x', 89) + "…", shown);
-        Assert.Equal(new string('x', 90), FailedDetail(new string('x', 90)));
+        Assert.Equal(new string('x', 299) + "…", shown);
+        Assert.Equal(new string('x', 300), FailedDetail(new string('x', 300)));
         // Not through the middle of a two-char character.
-        Assert.Equal(new string('x', 88) + "…", FailedDetail(new string('x', 88) + "\U0001F600" + "yy"));
+        Assert.Equal(new string('x', 298) + "…", FailedDetail(new string('x', 298) + "\U0001F600" + "yy"));
     }
+
+    // The row cuts at its own edge when it paints; the model must not cut a line that fits a wide row.
+    [Fact]
+    public void Failed_KeepsAReasonThatFitsAWideRow() =>
+        Assert.Equal(new string('x', 150), FailedDetail(new string('x', 150)));
 
     [Fact]
     public void Retrying_SaysWhichTry()

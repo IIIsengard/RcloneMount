@@ -80,25 +80,28 @@ namespace RcloneMount.UI
                 Location = new Point(12, 332),
                 Size = new Size(528, 100),
                 Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-                BorderStyle = BorderStyle.FixedSingle,
                 TextAlign = ContentAlignment.TopLeft,
                 Padding = new Padding(6),
                 AutoEllipsis = true
             };
 
-            btnOk = new Button { Text = "Next", Location = new Point(360, 440), Size = new Size(85, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            lblDescription.Paint += (_, e) =>
+            {
+                using var line = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawRectangle(line, 0, 0, lblDescription.Width - 1, lblDescription.Height - 1);
+            };
+
+            btnOk = new GlyphButton { Text = "Next", Primary = true, Location = new Point(360, 440), Size = new Size(85, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
             btnOk.Click += (_, _) => AcceptSelection();
             btnOk.Enabled = false; // until a service is picked
-            btnCancel = new Button { Text = "Cancel", Location = new Point(455, 440), Size = new Size(85, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            btnCancel = new GlyphButton { Text = "Cancel", Location = new Point(455, 440), Size = new Size(85, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
 
             AcceptButton = btnOk;
             CancelButton = btnCancel;
 
             Controls.AddRange(new Control[] { lblSearch, txtSearch, lstProviders, lblDescription, btnOk, btnCancel });
 
-            DialogTheme.Apply(this);
-            RoundedButtons.Apply(this);
-            MainForm.ApplyEnabledStyling(btnOk); // the stock disabled paint is unreadable in dark mode
+            DialogTheme.ApplyPanel(this);
 
             Repopulate();
         }
@@ -238,7 +241,7 @@ namespace RcloneMount.UI
                 g.FillRectangle(bg, e.Bounds);
                 using var headerFont = new Font(Font.FontFamily, Font.Size - 0.5f, FontStyle.Bold);
                 var textRect = new Rectangle(e.Bounds.Left + 8, e.Bounds.Top, e.Bounds.Width - 16, e.Bounds.Height);
-                TextRenderer.DrawText(g, header.Title.ToUpperInvariant(), headerFont, textRect,
+                TextRenderer.DrawText(g, header.Title, headerFont, textRect,
                     Theme.TextSecondary,
                     TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.Bottom | TextFormatFlags.Left);
                 using var linePen = new Pen(Theme.TextSecondary) { DashStyle = DashStyle.Dot };
@@ -300,11 +303,11 @@ namespace RcloneMount.UI
                 // the generic cloud group where users won't think to look.
                 if (string.Equals(p.Name, "s3", StringComparison.OrdinalIgnoreCase))
                 {
-                    const string label = "Other S3 Compliant Server";
+                    const string label = "Other S3-compatible server";
                     const string description =
                         "Configure any S3-compatible storage endpoint not listed above. " +
                         "You'll need the endpoint URL, access key, and secret key from your provider.";
-                    var search = $"{p.Name} {p.Description} other s3 compliant";
+                    var search = $"{p.Name} {p.Description} other s3 compliant s3-compatible server";
                     return new PickerRow(p, GroupS3, label, description, p.Name ?? "", search, null);
                 }
 

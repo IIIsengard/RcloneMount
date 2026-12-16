@@ -95,8 +95,9 @@ namespace RcloneMount.UI
             var line = DiagnosticBundle.RedactLogLine(
                 string.Join(' ', (reason ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
             if (line.Length == 0) return "see Log";
-            if (line.Length <= 90) return line;
-            return line[..(char.IsHighSurrogate(line[88]) ? 88 : 89)] + "…";
+            // Only a bound on a huge message: the row cuts at its own edge when it paints.
+            if (line.Length <= 300) return line;
+            return line[..(char.IsHighSurrogate(line[298]) ? 298 : 299)] + "…";
         }
 
         private static readonly Regex LogPrefix = new(
@@ -109,8 +110,11 @@ namespace RcloneMount.UI
             var line = lines.LastOrDefault(l => l == RcloneConfigPassword.RefreshHint)
                 ?? lines.LastOrDefault(l => Problem.IsMatch(l))
                 ?? lines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
-            return line is null ? null : LogPrefix.Replace(line, "");
+            return line is null ? null : WithoutLogPrefix(line);
         }
+
+        // rclone starts its log lines with the date, the time and often the level.
+        internal static string WithoutLogPrefix(string line) => LogPrefix.Replace(line, "");
 
         // Output for a window: whole, but with secrets taken out.
         internal static string OutputText(IReadOnlyList<string> lines) =>

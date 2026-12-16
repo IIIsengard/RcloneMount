@@ -101,7 +101,7 @@ namespace RcloneMount
             brandCard.Controls.AddRange(new Control[] { brandIcon, brandName, brandVersion, brandTagline, lnkSupport });
 
             // ── License section ────────────────────────────────────
-            var hdrLicense = MakeSectionHeader("LICENSE", 132);
+            var hdrLicense = MakeSectionHeader("License", 132);
             var licenseCard = MakeSettingsCard("", new Point(12, 160), new Size(LayoutMetrics.CardFullWidth, 96), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             var lblLicense = MakeBody(
                 "RcloneMount is released under the MIT License.\n" +
@@ -114,7 +114,7 @@ namespace RcloneMount
             licenseCard.Controls.Add(lnkLicenseFile);
 
             // ── Third-party components section ─────────────────────
-            var hdrComponents = MakeSectionHeader("THIRD-PARTY COMPONENTS", 268);
+            var hdrComponents = MakeSectionHeader("Third-party components", 268);
             var componentsCard = MakeSettingsCard("", new Point(12, 296), new Size(LayoutMetrics.CardFullWidth, 240), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             var lblComponentsIntro = MakeBody(
                 "RcloneMount orchestrates two third-party tools that are installed separately on your " +
@@ -165,19 +165,19 @@ namespace RcloneMount
             });
 
             // ── Privacy section ────────────────────────────────────
-            var hdrPrivacy = MakeSectionHeader("PRIVACY", 548);
+            var hdrPrivacy = MakeSectionHeader("Privacy", 548);
             var privacyCard = MakeSettingsCard("", new Point(12, 576), new Size(LayoutMetrics.CardFullWidth, 90), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             var lblPrivacy = MakeBody(
                 "RcloneMount has no account, telemetry or analytics. Settings, logs and transfer totals stay on this PC. " +
                 "The app contacts the network only for updates: github.com and api.github.com (RcloneMount, rclone and WinFsp releases). " +
-                "It does this at startup if \"Check for Updates\" in Settings is on, when you click Check or Install, and by itself if " +
-                "\"Auto-Install Updates\" is on. These are ordinary HTTPS requests, so GitHub sees your IP address and the app name " +
+                "It does this at startup if \"Check for updates at startup\" in Settings is on, when you click Check or Install, and by itself if " +
+                "\"Auto-install updates\" is on. These are ordinary HTTPS requests, so GitHub sees your IP address and the app name " +
                 "(User-Agent). rclone talks only to the cloud providers you set up.",
                 new Point(15, 14), new Size(1040, 62), secondary: true);
             privacyCard.Controls.Add(lblPrivacy);
 
             // ── Support / diagnostics section ──────────────────────
-            var hdrSupport = MakeSectionHeader("SUPPORT & DIAGNOSTICS", 684);
+            var hdrSupport = MakeSectionHeader("Support & diagnostics", 684);
             var supportCard = MakeSettingsCard("", new Point(12, 712), new Size(LayoutMetrics.CardFullWidth, 116), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             var lblSupport = MakeBody(
                 "Export a diagnostic bundle to attach to a bug report. Includes the activity log, " +
@@ -206,7 +206,7 @@ namespace RcloneMount
             supportCard.Controls.Add(btnOpenLogsFolder);
 
             // ── Warranty / disclaimer section ──────────────────────
-            var hdrWarranty = MakeSectionHeader("WARRANTY", 840);
+            var hdrWarranty = MakeSectionHeader("Warranty", 840);
             var warrantyCard = MakeSettingsCard("", new Point(12, 868), new Size(LayoutMetrics.CardFullWidth, 82), AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right);
             var lblWarranty = MakeBody(
                 "This software is provided \"AS IS\", without warranty of any kind, express or implied. " +
@@ -226,6 +226,13 @@ namespace RcloneMount
             root.Controls.Add(supportCard);
             root.Controls.Add(hdrWarranty);
             root.Controls.Add(warrantyCard);
+
+            // The page title, as on the other pages; everything above was laid out from the top, so it moves down.
+            var title = new Label { Text = "About", AutoSize = true, Location = new Point(12, 4), Font = new Font(Font.FontFamily, 15f, FontStyle.Bold), ForeColor = Theme.TextPrimary };
+            var below = title.Top + TextRenderer.MeasureText("Ag", title.Font).Height;
+            foreach (Control c in root.Controls) c.Top += below;
+            root.Controls.Add(title);
+            root.Controls.SetChildIndex(title, 0);
         }
 
         private async void BtnExportDiagnostic_Click(object? sender, EventArgs e)

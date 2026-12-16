@@ -230,12 +230,9 @@ namespace RcloneMount.UI
             foreach (var secondary in Descendants(this).OfType<Label>().Where(l => l.Tag == SecondaryText).Append(note))
                 secondary.ForeColor = Theme.TextSecondary;
             lblError.ForeColor = Theme.Critical;
-            btnOk.BackColor = Theme.AccentFill;
-            btnOk.ForeColor = Theme.TextOnAccent;
-            btnOk.FlatAppearance.BorderColor = Theme.AccentFill;
-            btnOk.FlatAppearance.MouseOverBackColor = btnOk.FlatAppearance.MouseDownBackColor = Theme.AccentFillHover;
+            ((GlyphButton)btnOk).Primary = true;
             btnAdvanced.FlatAppearance.BorderSize = 0;
-            foreach (var button in Descendants(this).OfType<Button>())
+            foreach (var button in Descendants(this).OfType<Button>().Where(b => b is not GlyphButton))
                 MarkFocus(button);
             NativeTheme.ApplyDarkChromeIfDark(body);
 
@@ -481,10 +478,10 @@ namespace RcloneMount.UI
             return box;
         }
 
-        private static Button Flat(string text) => new()
+        private static GlyphButton Flat(string text) => new()
         {
             Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, UseMnemonic = false,
-            Padding = new Padding(6, 2, 6, 2), Margin = new Padding(6, 0, 0, 0),
+            Padding = new Padding(6, 2, 6, 2), Margin = new Padding(6, 0, 0, 0), RingOnFocus = true,
         };
 
         // A field that takes the width left over, with its button beside it.
@@ -508,7 +505,7 @@ namespace RcloneMount.UI
         private void MarkFocus(Button button) => button.Paint += (_, e) =>
         {
             if (!button.Focused) return;
-            using var pen = new Pen(button == btnOk ? Theme.TextOnAccent : Theme.Accent, 2);
+            using var pen = new Pen(Theme.Accent, 2);
             e.Graphics.DrawRectangle(pen, 2, 2, button.Width - 5, button.Height - 5);
         };
 

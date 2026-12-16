@@ -62,8 +62,11 @@ public class AccountsPageTests
     {
         static string Of(TransferJob job) => AccountListModel.JobSummary(job, "a");
 
-        Assert.Equal("Sync, reads Photos · daily 02:00",
+        Assert.Equal("Sync, reads Photos · every day at 02:00",
             Of(new TransferJob { Operation = "Sync", SourceRemote = "a", SourcePath = "/Photos/", DestRemote = "b", Schedule = "daily 02:00" }));
+        // The words of the Jobs page, not the saved text.
+        Assert.Equal("Copy, writes the whole account · Mon, Fri at 21:30",
+            Of(new TransferJob { Operation = "Copy", SourceRemote = "b", DestRemote = "a", Schedule = "mon,fri 21:30" }));
         Assert.Equal("Copy, writes the whole account · manual",
             Of(new TransferJob { Operation = "Copy", SourceRemote = "b", DestRemote = "a" }));
         Assert.Equal("Check, reads Music · manual · dry-run",

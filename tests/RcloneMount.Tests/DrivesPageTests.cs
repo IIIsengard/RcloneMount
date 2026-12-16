@@ -553,7 +553,7 @@ public class DrivesPageTests
 
         var wide = notice.Height;
         Assert.True(wide >= notice.Font.Height + notice.Padding.Vertical);
-        notice.Parent!.Width = 220;
+        notice.Parent!.Parent!.Width = 220; // the page: the notice sits in a gutter host
         Assert.True(notice.Height >= wide + notice.Font.Height, $"{wide} then {notice.Height}");
 
         // A shorter text than the old link's start: the link moves with it.
@@ -761,6 +761,47 @@ public class DrivesPageTests
         Assert.IsType<ThemedMenuRenderer>(menu.Renderer);
         var sub = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.HasDropDownItems);
         Assert.IsType<ThemedMenuRenderer>(sub.DropDown.Renderer);
+    });
+
+    // The tray says about a drive what the Drives page says, and offers what that page offers.
+    [Fact]
+    public void TrayMenu_UsesTheDrivesPageWords_AndActions() => Sta(() =>
+    {
+        var failed = Drive(Letters[0], "failed", failed: true);
+        var retrying = Drive(Letters[1], "retrying");
+        retrying.RetryAttempt = 2;
+        var off = Drive(Letters[2], "off");
+        var form = Shell();
+        ((List<Mount>)Get(form, "mounts")!).AddRange(new[] { failed, retrying, off });
+        using var menu = new ContextMenuStrip();
+        Set(form, "trayMenu", menu);
+
+        Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+
+        var entries = menu.Items.OfType<ToolStripMenuItem>().Where(i => i.HasDropDownItems)
+            .Select(i => $"{i.Text} | {string.Join(", ", i.DropDownItems.Cast<ToolStripItem>().Select(s => s.Text))}");
+        Assert.Equal(new[]
+        {
+            $"failed → {Letters[0]}  (Couldn't connect) | Try again",
+            $"retrying → {Letters[1]}  (Not responding) | Try again",
+            $"off → {Letters[2]}  (Off) | Connect",
+        }, entries);
+    });
+
+    [Fact]
+    public void TrayMenu_OfADriveThatStoppedResponding_OffersReconnect() => Sta(() =>
+    {
+        using var service = new RcloneMountService("rclone-not-started.exe");
+        var (form, mount, _) = Running(service);
+        ((HashSet<string>)Get(form, "detachedMountIds")!).Add(mount.Id);
+        using var menu = new ContextMenuStrip();
+        Set(form, "trayMenu", menu);
+
+        Call(form, "TrayMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+
+        var entry = menu.Items.OfType<ToolStripMenuItem>().Single(i => i.HasDropDownItems);
+        Assert.EndsWith("(Not responding)", entry.Text);
+        Assert.Equal(new[] { "Reconnect now", "Disconnect" }, entry.DropDownItems.Cast<ToolStripItem>().Select(s => s.Text));
     });
 
     [Fact]

@@ -162,6 +162,19 @@ namespace RcloneMount.Services
             return Enqueue(original.Spec, original.DisplayName, original.JobId);
         }
 
+        // Runs what a finished dry-run previewed, with the same settings. Once per preview.
+        public JobRun? RunForReal(string runId)
+        {
+            JobRun? preview;
+            lock (gate)
+            {
+                preview = runs.FirstOrDefault(r => r.Id == runId);
+                if (preview is null || !preview.CanRunForReal) return null;
+                preview.RanForReal = true;
+            }
+            return Enqueue(preview.Spec with { DryRun = false }, preview.DisplayName, preview.JobId);
+        }
+
         // Pump loop. Called after every Enqueue and after every run's completion.
         // Idempotent — multiple concurrent invocations only start what capacity
         // allows because the dequeue+state-flip is inside the gate.
@@ -202,7 +215,7 @@ namespace RcloneMount.Services
             try
             {
                 if (CheckBeforeRun is { } check) await check(run).ConfigureAwait(false);
-                result = await jobService.RunAsync(run.Spec, progress, run.Cts!.Token, run.DisplayName).ConfigureAwait(false);
+                result = await jobService.RunAsync(run.Spec, progress, run.Cts!.Token, run.DisplayName, run.Activity).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

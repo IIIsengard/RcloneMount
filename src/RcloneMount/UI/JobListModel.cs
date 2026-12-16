@@ -55,7 +55,11 @@ namespace RcloneMount.UI
             var ago = TransferCard.Ago(at, nowUtc);
             var kind = job.LastResultKind ?? "";
             if (kind.StartsWith("Failed", StringComparison.Ordinal))
-                return ($"{kind}, {ago}" + (string.IsNullOrEmpty(reason) ? "" : ": " + reason), JobTone.Critical);
+            {
+                // The time goes between what failed and why.
+                var why = TransferCard.Failure(kind, reason, "\n").Split('\n', 2);
+                return ($"{why[0]}, {ago}" + (why.Length < 2 ? "" : ": " + why[1]), JobTone.Critical);
+            }
             if (kind == "Cancelled") return ($"Cancelled {ago}", JobTone.Idle);
             return ($"Succeeded{(kind.Contains("dry-run") ? " (dry-run)" : "")} {ago}", JobTone.Good);
         }

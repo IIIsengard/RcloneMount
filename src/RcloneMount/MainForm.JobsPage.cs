@@ -35,7 +35,7 @@ namespace RcloneMount
 
             var header = new Panel { Dock = DockStyle.Top, Height = jobsSummary.Top + Line(jobsSummary.Font) + 12, BackColor = Theme.SurfaceBase };
             header.Controls.AddRange(new Control[] { title, jobsSummary, add });
-            header.Resize += (_, _) => add.Location = new Point(header.Width - add.Width, 4);
+            header.Resize += (_, _) => add.Location = new Point(header.Width - SystemInformation.VerticalScrollBarWidth - add.Width, 4);
 
             jobsFlow = new FlowLayoutPanel
             {

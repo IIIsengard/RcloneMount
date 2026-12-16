@@ -160,7 +160,7 @@ namespace RcloneMount
         private readonly Dictionary<string, CancellationTokenSource> retryCts = new();
         private static readonly int[] RetryDelaysMs = { 2000, 5000, 15000, 30000, 60000 };
 
-        private readonly Label lblStatus;
+        private Label lblStatus = null!;
 
         // One shared ToolTip for the rail's icon buttons. Using a per-button ToolTip lets
         // the previous button's tip linger when the mouse slides onto a neighbour, since
@@ -214,47 +214,7 @@ namespace RcloneMount
             BuildAboutTab(Page(AppPage.About));
             ShowPage(AppPage.Drives);
 
-            // Status strip is a single label that paints two text regions itself — left
-            // (mount count) and right (app version). Overlaying separate
-            // labels turned out to be fragile with Anchor+Location math, so we owner-draw.
-            // It and Quit sit under the pages, as wide as they are.
-            lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(pageX, 605), Size = new Size(LayoutMetrics.TabHostWidth - 106, 24), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120, 0) };
-            statusRightText = $"RcloneMount v{AppVersion}";
-            lblStatus.Paint += (_, e) =>
-            {
-                using var pen = new Pen(Theme.BorderSubtle);
-                e.Graphics.DrawLine(pen, 0, 0, lblStatus.Width, 0);
-
-                // Status dot: green when all mounts running, amber if partial, gray if none.
-                var (dotColor, dotTint) = ComputeStatusDot();
-                var dot = new Rectangle(12, (lblStatus.Height - 8) / 2, 8, 8);
-                using (var tint = new SolidBrush(dotTint))
-                    e.Graphics.FillEllipse(tint, Rectangle.Inflate(dot, 3, 3));
-                using (var solid = new SolidBrush(dotColor))
-                    e.Graphics.FillEllipse(solid, dot);
-
-                // The right region is painted here so the strip stays a single label —
-                // left region is handled by lblStatus's own Text/TextAlign.
-                var rightRect = new Rectangle(0, 0, lblStatus.Width - 12, lblStatus.Height);
-                TextRenderer.DrawText(e.Graphics, statusRightText, lblStatus.Font, rightRect, lblStatus.ForeColor,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            };
-            var btnQuit = new Button
-            {
-                Text = "Quit",
-                Location = new Point(pageX + LayoutMetrics.TabHostWidth - 98, 605),
-                Size = new Size(98, 24),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
-                FlatStyle = FlatStyle.Flat,
-                UseVisualStyleBackColor = false,
-                BackColor = Theme.SurfaceRaised,
-                ForeColor = Theme.TextSecondary,
-                Cursor = Cursors.Hand
-            };
-            btnQuit.FlatAppearance.BorderSize = 0;
-            btnQuit.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
-            btnQuit.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
-            btnQuit.Click += (_, _) => { exitFromTray = true; Close(); };
+            BuildStatusStrip(pageX);
 
             ApplyThemeToSettingsTab(Page(AppPage.Settings));
             NativeTheme.ApplyTitleBarTheme(this);
@@ -276,7 +236,6 @@ namespace RcloneMount
             Controls.Add(nav); // first: Tab starts in the column
             Controls.Add(contentHost);
             Controls.Add(lblStatus);
-            Controls.Add(btnQuit);
 
             RoundedButtons.Apply(this);
 
@@ -307,6 +266,60 @@ namespace RcloneMount
                 loadKickoffScheduled = true;
                 BeginInvoke(new Action(() => MainForm_Load(this, EventArgs.Empty)));
             }
+        }
+
+        // Status strip is a single label that paints two text regions itself — left
+        // (mount count) and right (app version). Overlaying separate
+        // labels turned out to be fragile with Anchor+Location math, so we owner-draw.
+        // It sits under the pages, as wide as they are, with Quit inside its right end.
+        private void BuildStatusStrip(int pageX)
+        {
+            const int quitWidth = 98;
+            lblStatus = new Label { Text = "", UseMnemonic = false, Location = new Point(pageX, 605), Size = new Size(LayoutMetrics.TabHostWidth, LayoutMetrics.StatusStripHeight), BorderStyle = BorderStyle.None, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right, BackColor = Theme.SurfaceRaised, ForeColor = Theme.TextSecondary, Padding = new Padding(28, 0, 120 + quitWidth, 0) };
+            statusRightText = $"RcloneMount v{AppVersion}";
+            lblStatus.Paint += (_, e) =>
+            {
+                using var pen = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(pen, 0, 0, lblStatus.Width, 0);
+
+                // Status dot: green when all mounts running, amber if partial, gray if none.
+                // No text, no dot: the Drives page says it itself.
+                if (lblStatus.Text.Length > 0)
+                {
+                    var (dotColor, dotTint) = ComputeStatusDot();
+                    var dot = new Rectangle(12, (lblStatus.Height - 8) / 2, 8, 8);
+                    using (var tint = new SolidBrush(dotTint))
+                        e.Graphics.FillEllipse(tint, Rectangle.Inflate(dot, 3, 3));
+                    using (var solid = new SolidBrush(dotColor))
+                        e.Graphics.FillEllipse(solid, dot);
+                }
+
+                // The right region is painted here so the strip stays a single label —
+                // left region is handled by lblStatus's own Text/TextAlign.
+                var rightRect = new Rectangle(0, 0, lblStatus.Width - quitWidth - 12, lblStatus.Height);
+                TextRenderer.DrawText(e.Graphics, statusRightText, lblStatus.Font, rightRect, lblStatus.ForeColor,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            };
+            // Below the strip's top rule.
+            var btnQuit = new Button
+            {
+                Text = "Quit",
+                Location = new Point(lblStatus.Width - quitWidth, 1),
+                Size = new Size(quitWidth, lblStatus.Height - 1),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Right,
+                FlatStyle = FlatStyle.Flat,
+                UseVisualStyleBackColor = false,
+                BackColor = Theme.SurfaceRaised,
+                ForeColor = Theme.TextSecondary,
+                Cursor = Cursors.Hand
+            };
+            btnQuit.FlatAppearance.BorderSize = 0;
+            btnQuit.FlatAppearance.MouseOverBackColor = Theme.SurfaceSunken;
+            btnQuit.FlatAppearance.MouseDownBackColor = Theme.SurfaceSunken;
+            btnQuit.Click += (_, _) => { exitFromTray = true; Close(); };
+            lblStatus.Controls.Add(btnQuit);
+            // Opening or leaving the Drives page changes what the strip says.
+            if (pages is not null) pages[AppPage.Drives].Page.VisibleChanged += (_, _) => UpdateStatusBar();
         }
 
         private void ChkStartWithWindows_CheckedChanged(object? sender, EventArgs e)
@@ -357,7 +370,7 @@ namespace RcloneMount
                 MessageBox.Show(
                     $"Your settings file could not be read, so RcloneMount started with empty settings.\n\n" +
                     $"The unreadable file was kept as:\n{bad}\n\n" +
-                    "To get your drives and jobs back, open the Settings tab and use \"Restore Selected\" to pick a backup.",
+                    "To get your drives and jobs back, open the Settings tab and use \"Restore selected\" to pick a backup.",
                     "Settings could not be loaded", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             else if (SettingsService.LoadReadError is { } err)
@@ -997,7 +1010,9 @@ namespace RcloneMount
             if (lblStatus is null) return;
 
             string leftText;
-            if (mountService is null || mounts.Count == 0)
+            if (pages is not null && currentPage == AppPage.Drives)
+                leftText = ""; // the page's subtitle counts the drives
+            else if (mountService is null || mounts.Count == 0)
                 leftText = "No drives yet";
             else
             {

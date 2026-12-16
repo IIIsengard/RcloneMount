@@ -29,7 +29,7 @@ public class QuickWinsTests
 
         var switches = Descendants(settings).OfType<ToggleButton>().Where(t => t.Switch).ToArray();
 
-        Assert.Equal(new[] { "Start with Windows", "Check for updates at startup", "Auto-Install Updates", "Notifications" },
+        Assert.Equal(new[] { "Start with Windows", "Check for updates at startup", "Auto-install updates", "Notifications" },
             switches.Select(t => t.Text));
         Assert.All(switches, t =>
         {
@@ -89,11 +89,11 @@ public class QuickWinsTests
         Point At(string text) => shown.First(c => c.Text == text).Location;
         Assert.Equal(new Point(860, 30), At("Change..."));
         Assert.Equal(new Point(1005, 70), At("Open"));
-        Assert.Equal(new Point(870, 24), At("Install Update"));
+        Assert.Equal(new Point(870, 24), At("Install update"));
         Assert.Equal(new Point(965, 34), At("Reset"));
         Assert.Equal(new Point(275, 16), At("Dark"));
-        Assert.Equal(new Point(165, 90), shown.Where(c => c.Text == "Download && Install").Last().Location);
-        Assert.Equal(796, page.Controls.OfType<Panel>().Last().Top);
+        Assert.Equal(new Point(165, 90), shown.Where(c => c.Text == "Download && install").Last().Location);
+        Assert.Equal(828, page.Controls.OfType<Panel>().Last().Top);
     });
 
     [Fact]

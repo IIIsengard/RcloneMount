@@ -16,6 +16,13 @@ namespace RcloneMount.UI
             NativeTheme.ApplyTitleBarTheme(form);
         }
 
+        // The Add drive panel's look, for the form dialogs: the same theme on the raised surface.
+        public static void ApplyPanel(Form form)
+        {
+            Apply(form);
+            form.BackColor = Theme.SurfaceRaised;
+        }
+
         public static void ApplyRecursive(Control parent)
         {
             foreach (Control c in parent.Controls)

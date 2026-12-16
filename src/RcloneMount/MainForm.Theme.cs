@@ -65,6 +65,7 @@ namespace RcloneMount
             SuspendLayout();
             RemapColorsRecursive(this, map);
             RemapOwnedForms(this, map); // an open dialog switches too
+            RecolourLog();
             NativeTheme.ApplyTitleBarTheme(this);
             ResumeLayout(true);
             Invalidate(true);

@@ -152,7 +152,7 @@ namespace RcloneMount
             var op = ParseOp(job.Operation);
             var isCheck = op is TransferOperation.Check or TransferOperation.CryptCheck;
             var isBisync = op is TransferOperation.Bisync;
-            var (extraArgs, tempFile) = new FilterRules
+            var (extraArgs, _) = new FilterRules
             {
                 PatternsText = job.FilterPatterns,
                 MinSize = job.FilterMinSize,
@@ -178,7 +178,6 @@ namespace RcloneMount
                 MaxDeletePct = isBisync ? job.MaxDeletePct : 0,
                 BwLimit = job.BwLimit,
                 ExtraArgs = extraArgs.Concat(RcloneMountService.SplitFlags(job.ExtraFlags ?? "")).ToList(),
-                CleanupTempFile = tempFile,
             };
         }
 

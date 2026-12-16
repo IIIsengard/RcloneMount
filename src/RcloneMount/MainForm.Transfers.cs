@@ -57,7 +57,7 @@ namespace RcloneMount
             header.Controls.AddRange(new Control[] { title, transferSummary, segments, btnNewTransfer });
             header.Resize += (_, _) =>
             {
-                btnNewTransfer.Location = new Point(header.Width - btnNewTransfer.Width, 4);
+                btnNewTransfer.Location = new Point(header.Width - SystemInformation.VerticalScrollBarWidth - btnNewTransfer.Width, 4);
                 segments.Location = new Point(btnNewTransfer.Left - 8 - segments.PreferredSize.Width, 4);
             };
 
@@ -140,7 +140,8 @@ namespace RcloneMount
             historyHost.Controls.Add(historyList);
             historyHost.Controls.Add(historyEmpty);
 
-            historyBlock = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase };
+            // The right padding ends the table where the cards end, left of the list's scrollbar gutter.
+            historyBlock = new Panel { Dock = DockStyle.Fill, BackColor = Theme.SurfaceBase, Padding = new Padding(0, 0, SystemInformation.VerticalScrollBarWidth, 0) };
             historyBlock.Controls.Add(historyHost);
             historyBlock.Controls.Add(columns);
             historyBlock.Controls.Add(historyHeader);
@@ -229,7 +230,7 @@ namespace RcloneMount
         // From Width, not ClientSize: the same whether or not the scrollbar shows yet.
         private int CardWidth() => Math.Max(300, queueFlow!.Width - SystemInformation.VerticalScrollBarWidth);
 
-        // The cards take what they need and leave the table a few rows.
+        // The cards take what they need and leave the table its headings and three rows.
         private void FitTransferCards()
         {
             if (queueHost is null || queueFlow is null || queueEmpty is null || historyBlock is null || transferBody is null || historyList is null) return;
@@ -239,9 +240,21 @@ namespace RcloneMount
             if (fill) return;
             var cards = queueFlow.Controls.Cast<Control>().Sum(c => c.Height + c.Margin.Vertical);
             if (cards == 0) cards = 4 * TextRenderer.MeasureText("Ag", queueEmpty.Font).Height;
-            // The two headings and two to five rows.
-            var table = 2 * (historyHeader?.Height ?? 0) + Math.Clamp(historyList.Items.Count, 2, 5) * historyList.ItemHeight;
-            queueHost.Height = Math.Min(cards, Math.Max(transferBody.Height / 3, transferBody.Height - table));
+            var table = 2 * (historyHeader?.Height ?? 0) + 3 * historyList.ItemHeight;
+            var room = Math.Max(transferBody.Height / 3, transferBody.Height - table);
+            if (cards > room)
+            {
+                // It scrolls either way: end the first screen under a whole card, not through the next thing.
+                int bottom = 0, whole = 0;
+                foreach (Control c in queueFlow.Controls)
+                {
+                    bottom += c.Height + c.Margin.Vertical;
+                    if (bottom > room) break;
+                    if (c is TransferCard) whole = bottom;
+                }
+                if (whole > 0) room = whole;
+            }
+            queueHost.Height = Math.Min(cards, room);
             queueHost.PerformLayout(); // set while the page is first laid out, the height does not reach the list
         }
 
@@ -438,7 +451,6 @@ namespace RcloneMount
                                 AutoSize = true,
                                 Font = new Font(Font.FontFamily, 8.75f, FontStyle.Bold),
                                 ForeColor = Theme.TextSecondary,
-                                Margin = new Padding(0, 8, 0, 6),
                             },
                         };
                         control.Tag = key;
@@ -453,7 +465,11 @@ namespace RcloneMount
                     {
                         case JobRun run: ((QueueRow)control).Bind(run, waitingFor); break;
                         case TransferInfo t: ((MountActivityRow)control).Bind(t); break;
-                        default: control.Text = (string)item; break;
+                        default:
+                            control.Text = (string)item;
+                            // The page header already leaves room above the first heading; more would cut a card.
+                            control.Margin = new Padding(0, i == 0 ? 0 : 8, 0, 6);
+                            break;
                     }
                     if (queueFlow.Controls.GetChildIndex(control) != i)
                         queueFlow.Controls.SetChildIndex(control, i);
@@ -479,12 +495,38 @@ namespace RcloneMount
             row.CancelRequested += (_, _) => jobQueue?.Cancel(r.Id);
             row.RetryRequested  += (_, _) => jobQueue?.Retry(r.Id);
             row.RemoveRequested += (_, _) => jobQueue?.Remove(r.Id);
+            row.RunForRealRequested += (_, _) => RunPreviewForReal(r.Id);
+            row.ExpandedChanged += (_, _) => FitTransferCards();
             row.DetailsRequested += (_, _) =>
             {
                 using var box = new MountLogForm("Transfer failed", r.DisplayName, QueueRow.FailureDetails(r));
                 box.ShowDialog(this);
             };
             return row;
+        }
+
+        // Set by tests: the real confirmation box is modal.
+        private Func<string, DialogResult>? confirmRunForReal = null;
+
+        // The "Run for real" button of a finished dry-run: asks what a real start would have asked.
+        private void RunPreviewForReal(string runId)
+        {
+            var run = jobQueue?.Snapshot().FirstOrDefault(r => r.Id == runId);
+            if (run is not { CanRunForReal: true }) return;
+            var s = run.Spec;
+            var deletes = run.Activity.PlannedDeletes;
+            var warn = TransferDialog.RunWarning(s.Operation, s.Resync, s.SourceSpec, s.DestSpec)
+                ?? (deletes > 0 ? ("Destructive operation", "This run will DELETE files.\n\nContinue?") : ((string, string)?)null);
+            if (warn is var (title, question))
+            {
+                var changes = run.Activity.PlannedTotal;
+                var message = $"The preview from {TransferCard.Ago(run.FinishedUtc ?? DateTime.UtcNow)} listed {changes:N0} "
+                    + $"{(changes == 1 ? "change" : "changes")}, {deletes:N0} to delete. Files may have changed since; "
+                    + $"the run uses what is there now.\n\n{question}";
+                if ((confirmRunForReal?.Invoke(message) ?? ConfirmDialog.Show(this, title, message, "Run")) != DialogResult.Yes)
+                    return;
+            }
+            jobQueue!.RunForReal(runId);
         }
 
         private MountActivityRow BuildMountRow(TransferInfo t)
@@ -665,7 +707,6 @@ namespace RcloneMount
             if (selected is not null) historyList.SelectedItem = selected;
             if (top < historyList.Items.Count) historyList.TopIndex = top;
             historyList.EndUpdate();
-            FitTransferCards(); // the table's share follows its row count
         }
 
         private const TextFormatFlags CellText = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis
@@ -713,7 +754,7 @@ namespace RcloneMount
                 ($"{arrow} {(t.FileName.Length == 0 ? "(unnamed)" : t.FileName)}", fg),
                 (HistorySource(t), sub),
                 (FormatBytes(t.SizeBytes), sub),
-                (failed ? "✕ Failed: " + TransferCard.SafeError(t.Error) : "✓ " + done, mark),
+                (failed ? "✕ " + TransferCard.Failure("Failed", TransferCard.SafeError(t.Error), ": ") : "✓ " + done, mark),
             };
             var cells = HistoryColumns(e.Bounds, list.Font);
             for (var i = 0; i < cells.Length; i++)
@@ -727,7 +768,9 @@ namespace RcloneMount
             var direction = t.Direction switch { "up" => "upload", "down" => "download", _ => "transfer" };
             var text = $"{name}, {direction}, {FormatBytes(t.SizeBytes)}, {FormatHistoryTime(t.CompletedAtUtc)}";
             if (HistorySource(t) is { Length: > 0 } source) text += ", " + source;
-            return string.IsNullOrEmpty(t.Error) ? text : $"{text}, failed: {TransferCard.SafeError(t.Error)}";
+            if (string.IsNullOrEmpty(t.Error)) return text;
+            var error = TransferCard.SafeError(t.Error);
+            return error.StartsWith("Failed", StringComparison.Ordinal) ? $"{text}, {error}" : $"{text}, failed: {error}";
         }
 
         private static string FormatHistoryTime(DateTime completedUtc)

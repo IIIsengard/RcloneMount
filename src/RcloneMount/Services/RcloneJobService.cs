@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -37,10 +38,6 @@ namespace RcloneMount.Services
         // future features (bandwidth cap, custom flags) can pile on without changing
         // the shape of this record.
         public IReadOnlyList<string> ExtraArgs { get; init; } = Array.Empty<string>();
-        // Optional temp file the job service should delete once the job ends —
-        // used by the filter editor when it materialises the pattern list to disk.
-        public string? CleanupTempFile { get; init; }
-
         // Check / cryptcheck only. --one-way skips reporting files present on the
         // destination but missing from source (useful for backup verification).
         public bool OneWay { get; init; }
@@ -135,6 +132,10 @@ namespace RcloneMount.Services
         public int Checks;
         public double ElapsedSeconds;
         public int TransferringCount;
+        // The files in flight this second, for the job's card.
+        public IReadOnlyList<(string Name, int Percent)> Transferring = Array.Empty<(string, int)>();
+        public IReadOnlyList<string> Checking = Array.Empty<string>();
+        public int Deletes;
     }
 
     // Spawns a one-shot rclone job (copy/sync/move) with --rc so we can poll
@@ -164,7 +165,7 @@ namespace RcloneMount.Services
         // rclone reports via /core/transferred is streamed into transfers.jsonl with
         // that name in the Job field. Ad-hoc runs pass empty and the per-file rows
         // still land in history, just without a job stamp.
-        public async Task<JobResult> RunAsync(JobSpec spec, IProgress<JobProgress> progress, CancellationToken ct, string jobName = "")
+        public async Task<JobResult> RunAsync(JobSpec spec, IProgress<JobProgress> progress, CancellationToken ct, string jobName = "", RunActivity? activity = null)
         {
             if ((RcloneRemote.DeletedError(spec.SourceRemote) ?? RcloneRemote.DeletedError(spec.DestRemote)
                     ?? RcloneRemote.DriveLetterError(spec.SourceRemote) ?? RcloneRemote.DriveLetterError(spec.DestRemote)) is { } nameError)
@@ -285,9 +286,9 @@ namespace RcloneMount.Services
                         stderrTail.Remove(0, stderrTail.Length - 8_000);
                 }
                 if (!spec.IsCheck)
-                    TryEnqueueHistoryRow(ev.Data, spec, jobName, rowRemote, direction, localSourceRoot, pendingHistory, counts);
+                    TryEnqueueHistoryRow(ev.Data, spec, jobName, rowRemote, direction, localSourceRoot, pendingHistory, counts, activity);
                 if (pendingDryRun is not null)
-                    TryEnqueueDryRunAction(ev.Data, pendingDryRun);
+                    TryEnqueueDryRunAction(ev.Data, pendingDryRun, activity);
             };
 
             // Wire Exited BEFORE Start(). A fast job (e.g. FTP dry-run with nothing
@@ -371,14 +372,6 @@ namespace RcloneMount.Services
             if (exit != 0 && RcloneConfigPassword.IsPasswordError(tail))
                 tail += RcloneConfigPassword.RefreshHint + Environment.NewLine;
 
-            // Best-effort delete of the caller's temp filter file — we own the
-            // deletion (rather than the dialog) because a modeless close mid-run
-            // could otherwise leave it behind.
-            if (!string.IsNullOrEmpty(spec.CleanupTempFile))
-            {
-                try { File.Delete(spec.CleanupTempFile); } catch { }
-            }
-
             // Roll up the check report by line-counting each output file. We keep
             // the dir around so the caller can offer "Open report folder" — a
             // stale dir per run in %TEMP% is a fine trade for direct file access.
@@ -452,7 +445,11 @@ namespace RcloneMount.Services
         {
             using var resp = await Http.PostAsync($"http://127.0.0.1:{port}/core/stats", new StringContent("{}", Encoding.UTF8, "application/json"), ct).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode) return null;
-            var json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            return ParseStats(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+        }
+
+        internal static JobProgress ParseStats(string json)
+        {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             var p = new JobProgress();
@@ -472,19 +469,23 @@ namespace RcloneMount.Services
             if (root.TryGetProperty("transferring", out var tr) && tr.ValueKind == JsonValueKind.Array)
             {
                 p.TransferringCount = tr.GetArrayLength();
+                var moving = new List<(string, int)>();
                 foreach (var t in tr.EnumerateArray())
                 {
                     if (t.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
-                    {
-                        p.CurrentFile = n.GetString();
-                        break;
-                    }
+                        moving.Add((n.GetString()!, (int)ReadLong(t, "percentage")));
                 }
+                p.Transferring = moving;
+                p.CurrentFile = moving.Count > 0 ? moving[0].Item1 : null;
             }
             // "checking" is a parallel array for files being hashed during check
             // ops — treat those as active too so a long check isn't cut short.
             if (root.TryGetProperty("checking", out var ch) && ch.ValueKind == JsonValueKind.Array)
+            {
                 p.TransferringCount += ch.GetArrayLength();
+                p.Checking = ch.EnumerateArray().Where(c => c.ValueKind == JsonValueKind.String).Select(c => c.GetString()!).ToList();
+            }
+            p.Deletes = (int)ReadLong(root, "deletes");
             return p;
         }
 
@@ -509,7 +510,7 @@ namespace RcloneMount.Services
         //   2026/08/26 13:30:07 INFO  : path/name.ext: Moved (server-side)
         // The filename group is non-greedy so trailing ": Copied ..." binds last.
         internal static readonly Regex InfoOpRe = new(
-            @"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} INFO\s+:\s+(?<name>.+?):\s+(?<verb>Copied|Deleted|Moved|Renamed)\b(?:\s+(?<detail>.*))?$",
+            @"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} INFO\s+:\s+(?<name>.+?):\s+(?:Multi-thread )?(?<verb>Copied|Deleted|Moved|Renamed)\b(?:\s+(?<detail>.*))?$",
             RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         // Matches the NOTICE lines rclone prints under `-v --dry-run`:
@@ -529,12 +530,13 @@ namespace RcloneMount.Services
         private static void TryEnqueueHistoryRow(
             string line, JobSpec spec, string jobName,
             string rowRemote, string direction, string? localSourceRoot,
-            ConcurrentQueue<TransferHistoryEntry> queue, OpCounts counts)
+            ConcurrentQueue<TransferHistoryEntry> queue, OpCounts counts, RunActivity? activity)
         {
             var m = InfoOpRe.Match(line);
             if (!m.Success) return;
             var name = m.Groups["name"].Value;
             var verb = m.Groups["verb"].Value;
+            activity?.Done(verb, name);
 
             // Deletions carry no "direction" from the user's POV — mark them with
             // a distinct token so the History renderer can show a different glyph
@@ -583,10 +585,11 @@ namespace RcloneMount.Services
 
         // Same shape as TryEnqueueHistoryRow but for --dry-run's NOTICE lines.
         // Silent on non-matching lines (stats, INFO, unrelated NOTICEs).
-        private static void TryEnqueueDryRunAction(string line, ConcurrentQueue<DryRunAction> queue)
+        private static void TryEnqueueDryRunAction(string line, ConcurrentQueue<DryRunAction> queue, RunActivity? activity)
         {
             var m = DryRunSkipRe.Match(line);
             if (!m.Success) return;
+            activity?.Plan(m.Groups["verb"].Value, m.Groups["name"].Value);
             queue.Enqueue(new DryRunAction(
                 m.Groups["verb"].Value,
                 m.Groups["name"].Value,

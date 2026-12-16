@@ -59,7 +59,7 @@ namespace RcloneMount
             header.Controls.AddRange(new Control[] { title, driveSummary, filterHost, addDriveBtn });
             header.Resize += (_, _) =>
             {
-                addDriveBtn.Location = new Point(header.Width - addDriveBtn.Width, 4);
+                addDriveBtn.Location = new Point(header.Width - SystemInformation.VerticalScrollBarWidth - addDriveBtn.Width, 4);
                 filterHost.Location = new Point(addDriveBtn.Left - 8 - filterHost.Width, 4);
             };
 
@@ -150,10 +150,21 @@ namespace RcloneMount
             driveKeyNotice.Resize += (_, _) => FitNotice();
             driveKeyNotice.TextChanged += (_, _) => FitNotice();
 
+            // Docking ignores margins: the host's padding ends the notice where the cards end.
+            var noticeHost = new Panel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Padding = new Padding(0, 0, SystemInformation.VerticalScrollBarWidth, 0),
+                TabStop = false,
+            };
+            noticeHost.Controls.Add(driveKeyNotice);
+
             page.Controls.Add(driveList);
-            page.Controls.Add(driveKeyNotice);
+            page.Controls.Add(noticeHost);
             page.Controls.Add(header); // docks last-added first: header, notice, list
-            (header.TabIndex, driveKeyNotice.TabIndex, driveList.TabIndex) = (0, 1, 2);
+            (header.TabIndex, noticeHost.TabIndex, driveList.TabIndex) = (0, 1, 2);
         }
 
         // From Width, not ClientSize: the same whether or not the scrollbar shows yet.

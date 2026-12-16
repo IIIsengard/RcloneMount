@@ -115,6 +115,16 @@ public class UiTextTests
             "Refresh account list", "Open rclone config (CLI)", "rclone terminal (run any rclone command)",
         }, footer.Select(b => b.AccessibleName));
         Assert.All(footer, b => Assert.True(b.TabStop, b.AccessibleName));
+        // Words, not icons only; Tab and the eye go the same way, and none is cut at the column's edge.
+        Assert.Equal(new[] { "Refresh", "Config", "Terminal" }, footer.Select(b => b.Text));
+        var host = footer[0].Parent!;
+        host.Parent!.Parent!.PerformLayout();
+        host.PerformLayout();
+        Assert.Equal(255, host.BackColor.A); // a see-through parent paints black corners round each button
+        Assert.All(footer, b => Assert.True(b.Width >= TextRenderer.MeasureText(b.Text, b.Font).Width, b.Text));
+        Assert.All(footer, b => Assert.InRange(b.Right, 1, host.Width));
+        Assert.All(footer, b => Assert.InRange(b.Bottom, 1, host.Height));
+        Assert.Equal(footer, footer.OrderBy(b => b.TabIndex));
     });
 
     [Fact]
@@ -856,11 +866,7 @@ public class UiTextTests
 
     private static TransferDialog SavedJobDialog(TransferJob job, List<string> started) =>
         new(new[] { new RcloneRemote { Name = "r", Type = "mega" } },
-            (spec, _, id) =>
-            {
-                if (spec.CleanupTempFile is { } filterFile) File.Delete(filterFile);
-                started.Add(id);
-            },
+            (_, _, id) => started.Add(id),
             job.SourceRemote, job.SourcePath, saveCallback: _ => { }, existingJob: job);
 
     private static object Of(TransferDialog dialog, string field) =>
@@ -1582,10 +1588,9 @@ public class UiTextTests
 
         var entries = menu.Items.OfType<ToolStripMenuItem>().Where(i => i.Text!.StartsWith("r ") || i.Text.StartsWith("gone ")).ToArray();
         Assert.EndsWith("(Off)", entries[0].Text);
-        Assert.EndsWith("(account not in rclone configuration)", entries[1].Text);
-        Assert.Equal(new[] { "Edit this drive and pick an account", "Connect" },
-            entries[1].DropDownItems.Cast<ToolStripItem>().Select(i => i.Text));
-        Assert.False(entries[1].DropDownItems[0].Enabled);
+        Assert.EndsWith("(Account missing)", entries[1].Text);
+        Assert.Equal(new[] { "Edit drive…" }, entries[1].DropDownItems.Cast<ToolStripItem>().Select(i => i.Text));
+        Assert.True(entries[1].DropDownItems[0].Enabled);
     });
 
     // The app renamed the remote in its own config: a mount that reads another file keeps its name.

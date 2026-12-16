@@ -212,25 +212,31 @@ namespace RcloneMount
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
-                WrapContents = false,
+                WrapContents = true, // large text: onto a second line rather than cut
                 Padding = new Padding(8, 6, 8, 6),
-                BackColor = Color.Transparent
+                BackColor = Theme.SurfaceBase // the buttons paint their corners in it
             };
-            Button Footer(string glyph, string name)
+            var footerFont = new Font(Font.FontFamily, 8.25f);
+            Button Footer(string text, string glyph, string name)
             {
-                var b = MakeIconButton(glyph, name);
-                b.Font = Glyphs.Font(10f);
-                b.Size = new Size(32, 28);
+                var b = new GlyphButton { Text = text, Glyph = glyph, Font = footerFont, BackColor = Theme.SurfaceBase, Margin = new Padding(0, 0, 4, 0) };
+                b.FlatAppearance.BorderSize = 0;
+                b.FlatAppearance.MouseOverBackColor = Theme.RailHoverBg;
+                b.FlatAppearance.MouseDownBackColor = Theme.RailHoverBg;
+                b.Size = new Size(b.FitWidth - 12, Math.Max(28, TextLine(footerFont) + 12)); // narrower than a framed button
+                iconToolTip.SetToolTip(b, name);
+                b.AccessibleName = name;
                 footerFlow.Controls.Add(b);
                 return b;
             }
-            railRefreshBtn = Footer(Glyphs.Refresh, "Refresh account list");
-            railConfigBtn = Footer(Glyphs.Config, "Open rclone config (CLI)");
-            railTerminalBtn = Footer(Glyphs.Terminal, "rclone terminal (run any rclone command)");
+            railRefreshBtn = Footer("Refresh", Glyphs.Refresh, "Refresh account list");
+            railConfigBtn = Footer("Config", Glyphs.Config, "Open rclone config (CLI)");
+            railTerminalBtn = Footer("Terminal", Glyphs.Terminal, "rclone terminal (run any rclone command)");
             railRefreshBtn.Click += async (_, _) => await RefreshRemotesAsync();
             railConfigBtn.Click += BtnConfigureRemotes_Click;
             railTerminalBtn.Click += BtnRcloneTerminal_Click;
-            var footer = new Panel { Dock = DockStyle.Bottom, Height = 42, BackColor = Theme.SurfaceBase };
+            var footerHeight = footerFlow.GetPreferredSize(new Size(RailWidth - 1, 0)).Height + 1; // and the line above
+            var footer = new Panel { Dock = DockStyle.Bottom, Height = footerHeight, BackColor = Theme.SurfaceBase };
             footer.Controls.Add(footerFlow);
             footer.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.BorderSubtle });
 

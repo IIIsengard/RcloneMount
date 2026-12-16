@@ -20,7 +20,7 @@ namespace RcloneMount
         // and hooks the ActivityLog subscription.
         private void BuildLogTab(Panel tabLog)
         {
-            tabLog.Padding = new Padding(6);
+            tabLog.Padding = new Padding(12, 4, 0, 0);
             txtLog = new RichTextBox
             {
                 ReadOnly = true,
@@ -187,10 +187,19 @@ namespace RcloneMount
             tabLog.Controls.Add(txtLog);
             tabLog.Controls.Add(lvErrorGroups);
             tabLog.Controls.Add(logHeader);
+            // The same title, at the same height, as the other pages have. Added last, so it docks first.
+            static int Line(Font font) => TextRenderer.MeasureText("Ag", font).Height;
+            var title = new Label { Text = "Log", AutoSize = true, Font = new Font(Font.FontFamily, 15f, FontStyle.Bold), ForeColor = Theme.TextPrimary };
+            using (var summaryFont = new Font(Font.FontFamily, 8.75f))
+            {
+                var header = new Panel { Dock = DockStyle.Top, Height = Line(title.Font) + 2 + Line(summaryFont) + 12, BackColor = Theme.SurfaceBase };
+                header.Controls.Add(title);
+                tabLog.Controls.Add(header);
+            }
 
             // Seed with any persisted history (last ≤30 days, up to buffer capacity).
             foreach (var e in activityLog.Snapshot())
-                txtLog.AppendText(e.ToString() + Environment.NewLine);
+                WriteLogEntry(e);
             if (txtLog.TextLength > 0)
             {
                 txtLog.SelectionStart = txtLog.TextLength;
@@ -212,13 +221,53 @@ namespace RcloneMount
         private void AppendLogLine(ActivityEntry entry)
         {
             if (txtLog.IsDisposed) return;
-            var line = entry.ToString() + Environment.NewLine;
-            txtLog.AppendText(line);
+            WriteLogEntry(entry);
             if (btnAutoScroll.Checked)
             {
                 txtLog.SelectionStart = txtLog.TextLength;
                 txtLog.ScrollToCaret();
             }
+        }
+
+        private void WriteLogEntry(ActivityEntry entry)
+        {
+            txtLog.Select(txtLog.TextLength, 0);
+            txtLog.SelectionColor = LogColour(entry.Level);
+            txtLog.AppendText(entry + Environment.NewLine);
+        }
+
+        // ERROR and WARN lines also carry the word, so the colour is not the only signal.
+        private static Color LogColour(ActivityLevel level) => level switch
+        {
+            ActivityLevel.Error => Theme.Critical,
+            ActivityLevel.Warn => Theme.Warn,
+            _ => Theme.TextPrimary,
+        };
+
+        private static readonly Regex LineLevel = new(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  (INFO |WARN |ERROR)", RegexOptions.Compiled);
+
+        // A theme switch sets the box's ForeColor, which repaints every line in it: colour them again.
+        private void RecolourLog()
+        {
+            if (txtLog is null || txtLog.IsDisposed) return;
+            var (start, length) = (txtLog.SelectionStart, txtLog.SelectionLength);
+            var level = ActivityLevel.Info;
+            var at = 0;
+            foreach (var line in txtLog.Lines)
+            {
+                // A line without a time is the rest of the entry above it.
+                if (LineLevel.Match(line) is { Success: true } m)
+                    level = m.Groups[1].Value switch { "ERROR" => ActivityLevel.Error, "WARN " => ActivityLevel.Warn, _ => ActivityLevel.Info };
+                if (level != ActivityLevel.Info)
+                {
+                    txtLog.Select(at, line.Length);
+                    txtLog.SelectionColor = LogColour(level);
+                }
+                at += line.Length + 1;
+            }
+            txtLog.Select(start, length);
+            lastGroupSnapshotCount = -1; // the grouped rows keep their old colours until rebuilt
+            RebuildErrorGroups();
         }
 
         // Jumps the log view to the newest entry. Called whenever the Log tab is opened
@@ -338,7 +387,7 @@ namespace RcloneMount
                     var firstText = g.First.ToString("yyyy-MM-dd HH:mm:ss");
                     var lastText  = g.Last.ToString("yyyy-MM-dd HH:mm:ss");
                     var countText = g.Count.ToString();
-                    var color = g.Level == ActivityLevel.Error ? Theme.Critical : Theme.Warn;
+                    var color = LogColour(g.Level);
 
                     if (i < lvErrorGroups.Items.Count)
                     {

@@ -69,27 +69,33 @@ namespace RcloneMount
             {
                 foreach (var m in mounts)
                 {
-                    var mounted = mountService is not null && mountService.IsMounted(m);
-                    var external = !mounted && RcloneMountService.IsDriveMountedExternally(m.DriveLetter);
+                    // The Drives page's words and actions, so the two never disagree.
                     var lost = MountRemoteLost(m);
-                    var state = mounted ? "Connected" : external ? "Connected elsewhere" : "Off";
-                    if (lost) state = (mounted || external ? state + ", " : "") + "account not in rclone configuration";
-                    var label = $"{m.RemoteName} → {m.DriveLetter}  ({state})";
+                    var state = DriveListModel.Describe(m, GetMountStatusEnum(m), lost, 0, 0);
+                    var label = $"{m.RemoteName} → {m.DriveLetter}  ({state.Word})";
                     var sub = new ToolStripMenuItem(label.Replace("&", "&&")); // a lone & is a mnemonic
-                    if (lost)
+                    // Still up on an account that is gone: the word says "Connected", so say what else is wrong.
+                    if (lost && state.Primary != DriveAction.Edit)
                         sub.DropDownItems.Add(new ToolStripMenuItem("Edit this drive and pick an account") { Enabled = false });
 
-                    if (mounted || external)
+                    var mount = m;
+                    void Add(string text, Func<Task> run) => sub.DropDownItems.Add(text, null, async (_, _) => await run());
+                    switch (state.Primary)
                     {
-                        var mount = m;
-                        sub.DropDownItems.Add("Open in Explorer", null, (_, _) => OpenDriveExternally(mount));
-                        sub.DropDownItems.Add("Disconnect", null, async (_, _) => await UnmountFromTrayAsync(mount));
+                        case DriveAction.Open:
+                            sub.DropDownItems.Add("Open in Explorer", null, (_, _) => OpenDriveExternally(mount));
+                            break;
+                        case DriveAction.Reconnect:
+                            Add(DriveListModel.ActionText(state.Primary), () => RunDriveActionAsync(mount, DriveAction.Reconnect));
+                            break;
+                        case DriveAction.Edit:
+                            Add(DriveListModel.ActionText(state.Primary), () => { ShowFromTray(); return RunDriveActionAsync(mount, DriveAction.Edit); });
+                            break;
+                        default: // Connect, Try again
+                            Add(DriveListModel.ActionText(state.Primary), () => MountFromTrayAsync(mount));
+                            break;
                     }
-                    else
-                    {
-                        var mount = m;
-                        sub.DropDownItems.Add("Connect", null, async (_, _) => await MountFromTrayAsync(mount));
-                    }
+                    if (state.Toggle == DriveAction.Disconnect) Add("Disconnect", () => UnmountFromTrayAsync(mount));
                     sub.DropDown.Renderer = trayMenu.Renderer; // a submenu does not take its parent's
                     trayMenu.Items.Add(sub);
                 }

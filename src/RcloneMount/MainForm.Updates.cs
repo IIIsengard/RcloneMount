@@ -67,7 +67,7 @@ namespace RcloneMount
                     {
                         await PrerequisiteInstaller.LaunchWinFspInstallerAsync(asset.Url, progress);
                         MessageBox.Show(
-                            "The WinFsp installer has been launched. Finish it, then click \"Check for update\" on the Prerequisites tab.",
+                            "The WinFsp installer has been launched. Finish it, then click \"Check for update\" on the Settings page.",
                             "Finish WinFsp install", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }

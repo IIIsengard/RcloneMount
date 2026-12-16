@@ -115,14 +115,13 @@ namespace RcloneMount.UI
                 var friendly = ProviderVisuals.FriendlyType(provider);
                 var bannerText = isEdit
                     ? $"{friendly} uses browser sign-in. To re-authorize, close this dialog and click \"Reconnect\" in the header."
-                    : $"{friendly} uses browser sign-in. You don't need to fill anything in — just click \"Save & Sign In\" and complete the browser flow.";
+                    : $"{friendly} uses browser sign-in. Give it a name, click \"Save & sign in\", then finish in your browser.";
                 panelOAuthBanner = new Panel
                 {
                     Location = new Point(12, contentTop),
                     Size = new Size(696, 56),
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                     BackColor = Theme.WarnTint,
-                    BorderStyle = BorderStyle.FixedSingle,
                     Padding = new Padding(10)
                 };
                 var lblBanner = new Label
@@ -148,16 +147,22 @@ namespace RcloneMount.UI
                 Location = new Point(12, fieldsTop),
                 Size = new Size(696, ClientSize.Height - fieldsTop - 52),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom,
-                AutoScroll = true,
-                BorderStyle = BorderStyle.FixedSingle
+                AutoScroll = true
             };
             NativeTheme.ApplyDarkChromeIfDark(panelFields);
+            // A flat combo has no edge of its own, and its fill is the dialog's: give it a hairline.
+            panelFields.Paint += (_, e) =>
+            {
+                using var line = new Pen(Theme.BorderEmphasis);
+                foreach (var combo in panelFields.Controls.OfType<ComboBox>())
+                    e.Graphics.DrawRectangle(line, combo.Left - 1, combo.Top - 1, combo.Width + 1, combo.Height + 1);
+            };
 
-            var okText = RequiresOAuth && !isEdit ? "Save && Sign In" : "Save";
+            var okText = RequiresOAuth && !isEdit ? "Save & sign in" : "Save";
             var okWidth = RequiresOAuth && !isEdit ? 130 : 90;
-            btnOk = new Button { Text = okText, Location = new Point(ClientSize.Width - okWidth - 108, 582), Size = new Size(okWidth, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            btnOk = new GlyphButton { Text = okText, Primary = true, UseMnemonic = false, Location = new Point(ClientSize.Width - okWidth - 108, 582), Size = new Size(okWidth, 30), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
             btnOk.Click += BtnOk_Click;
-            btnCancel = new Button { Text = "Cancel", Location = new Point(ClientSize.Width - 102, 582), Size = new Size(90, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            btnCancel = new GlyphButton { Text = "Cancel", Location = new Point(ClientSize.Width - 102, 582), Size = new Size(90, 30), DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
 
             AcceptButton = btnOk;
             CancelButton = btnCancel;
@@ -166,8 +171,14 @@ namespace RcloneMount.UI
             if (panelOAuthBanner is not null) controls.Insert(2, panelOAuthBanner);
             Controls.AddRange(controls.ToArray());
 
-            DialogTheme.Apply(this);
-            RoundedButtons.Apply(this);
+            DialogTheme.ApplyPanel(this);
+            // A hairline parts the buttons from the fields that scroll above them.
+            ResizeRedraw = true;
+            Paint += (_, e) =>
+            {
+                using var line = new Pen(Theme.BorderSubtle);
+                e.Graphics.DrawLine(line, 0, panelFields.Bottom + 3, ClientSize.Width, panelFields.Bottom + 3);
+            };
 
             currentSubProvider = workingValues.TryGetValue(SubProviderParamName, out var sp) ? sp : DefaultSubProvider();
             RebuildFields();
@@ -200,8 +211,6 @@ namespace RcloneMount.UI
             panelFields.SuspendLayout();
             panelFields.Controls.Clear();
             bindings.Clear();
-
-            panelFields.BackColor = Theme.SurfaceBase;
 
             var showAdvanced = chkShowAdvanced.Checked;
             var y = 10;
@@ -254,12 +263,19 @@ namespace RcloneMount.UI
                     TextAlign = ContentAlignment.TopLeft
                 };
                 if (opt.Required) label.Font = new Font(Font, FontStyle.Bold);
-                panelFields.Controls.Add(label);
 
                 var currentValue = ResolveInitialValue(opt);
                 var control = CreateInput(opt, currentValue, inputX, y, inputWidth);
-                panelFields.Controls.Add(control);
                 bindings[opt.Name] = new FieldBinding(opt, control);
+                // Bound either way, so a field that is not shown is saved exactly as a shown one.
+                if (!showAdvanced && HiddenForSignIn(opt, currentValue))
+                {
+                    label.Dispose();
+                    continue;
+                }
+                // The label goes in first: a screen reader names the field after the control before it.
+                panelFields.Controls.Add(label);
+                panelFields.Controls.Add(control);
 
                 var helpText = opt.Help?.Trim() ?? "";
                 var help = new Label
@@ -295,6 +311,17 @@ namespace RcloneMount.UI
             panelFields.ResumeLayout();
             panelFields.PerformLayout();
         }
+
+        // Empty by design: the sign-in does without them.
+        private static readonly string[] SignInFields = { "client_id", "client_secret", "scope", "service_account_file" };
+
+        // A new browser sign-in account needs only a name: those fields, and ones with a working
+        // default, wait behind "Show advanced options". Any other empty field may be needed (zoho's
+        // region, filefabric's permanent_token), so it stays.
+        private bool HiddenForSignIn(RcloneProviderOption opt, string value) =>
+            RequiresOAuth && !isEdit
+            && !initialValues.ContainsKey(opt.Name)
+            && (value.Length == 0 ? !opt.Required && SignInFields.Contains(opt.Name) : value == opt.DefaultStr);
 
         private string ResolveInitialValue(RcloneProviderOption opt)
         {

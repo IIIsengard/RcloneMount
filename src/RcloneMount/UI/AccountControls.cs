@@ -23,6 +23,9 @@ namespace RcloneMount.UI
 
         public bool Primary { get; set; }
 
+        // Ring on any focus, not only after a key: for the Add drive panel, which has always shown it.
+        public bool RingOnFocus { get; set; }
+
         public GlyphButton()
         {
             FlatStyle = FlatStyle.Flat;
@@ -85,7 +88,7 @@ namespace RcloneMount.UI
             TextRenderer.DrawText(g, Text, Font, new Rectangle(x + icon, 0, Math.Max(0, Width - x - icon), Height), colour,
                 centred | TextFormatFlags.EndEllipsis);
 
-            if (Focused && ShowFocusCues)
+            if (Focused && (ShowFocusCues || RingOnFocus))
             {
                 // Inside a filled button an accent ring would not show: use the text colour there.
                 using var ring = new Pen(filled ? Theme.TextOnAccent : Theme.Accent, 2);

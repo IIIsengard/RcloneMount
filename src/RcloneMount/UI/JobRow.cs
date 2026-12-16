@@ -37,7 +37,6 @@ namespace RcloneMount.UI
             editButton.Text = "Edit";
             editButton.Glyph = Glyphs.Edit;
             moreButton.Text = "⋯";
-            primaryButton.Primary = true;
             primaryButton.Click += (_, _) => { ReturnFocus(); Raise(State.Primary); };
             editButton.Click += (_, _) => { ReturnFocus(); Raise(JobAction.Edit); };
             moreButton.Click += (_, _) => { ReturnFocus(); Raise(JobAction.More); };
