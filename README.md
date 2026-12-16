@@ -35,6 +35,17 @@ The app has screens for the common tasks only. For everything else:
 - **Extra rclone flags** on a saved job adds any rclone flags to that job, for example
   `--bwlimit 10M --exclude "*.tmp"`.
 
+## Permanent delete
+
+A Copy, Sync or Move job can delete files for good instead of putting them in the service's
+recycle bin. Tick **Delete permanently (skip the recycle bin)** in the job window. It is off by
+default, and it only works for services where rclone has an option for it, such as MEGA, Google
+Drive, OneDrive and Backblaze B2. The note under the box says which accounts it applies to.
+
+Before a real run you are asked first, and Enter answers No. A job saved with a schedule is asked
+about once, when you save it. Deleted files cannot be recovered. Jobs with the box ticked say
+"permanent delete" on the Jobs page.
+
 ## Command line
 
 The commands are sent to the running tray app.

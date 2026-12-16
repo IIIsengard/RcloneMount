@@ -21,9 +21,12 @@ changes (e.g. `settings.json` shape changes that need a migration).
   files to the service's recycle bin (MEGA, Google Drive, OneDrive, Backblaze B2 and a few more).
   It is off unless you tick it. The job window says which accounts it applies to and which already
   delete for good or cannot. Before a real run, and when you save it with a schedule, you are asked
-  first, and Enter answers No. Such jobs say "permanent delete" on the Jobs page.
+  first, and Enter answers No. A run started by hand only deletes for good where the question said
+  it would. Such jobs say "permanent delete" on the Jobs page, also to screen readers.
 
 ### Changed
+- **Enter cancels a delete.** In the questions for Remove drive, Remove account, Delete job and
+  Run for real, Enter and the first focus are now on Cancel, so a stray Enter removes nothing.
 - **Accounts page.** Each account says its state in words in the list. Its page shows its drives
   as tiles, the jobs that use it (click one to edit it there), and its settings on request
   (passwords stay hidden).
@@ -54,6 +57,8 @@ changes (e.g. `settings.json` shape changes that need a migration).
   The tray menu follows dark mode, and the tray icon gets a dot while a drive needs attention.
 
 ### Fixed
+- **Test connection** shows the line where rclone says what went wrong, without its time stamp,
+  not the first notice it printed.
 - **Add drive** on an account's page no longer offers a drive letter that another, disconnected drive uses.
 - A file a drive is uploading is no longer shown as being read, with an offer to copy it to this PC.
 - Account settings no longer show cookies, passphrases, access grants, connection strings or
