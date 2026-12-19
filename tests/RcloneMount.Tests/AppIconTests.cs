@@ -55,13 +55,13 @@ public class AppIconTests
     private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
 
     [Fact]
-    public void IconFrames_AreBlueWithAWhiteCloud()
+    public void IconFrames_AreVioletWithAWhiteCloud()
     {
         using var frame = Frame256();
         Assert.Equal(new Size(256, 256), frame.Size);
 
         var tile = frame.GetPixel(128, 20);
-        Assert.True(tile.B > tile.G && tile.G > tile.R, $"tile is not blue: {tile}");
+        Assert.True(tile.B > tile.R && tile.R > tile.G, $"tile is not violet: {tile}");
         Assert.Equal(Color.White.ToArgb(), frame.GetPixel(64, 154).ToArgb());
     }
 

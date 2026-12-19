@@ -441,11 +441,12 @@ namespace RcloneMount
 
             try
             {
-                SetStatus($"Creating account {editor.RemoteName}...");
-                await CreateRemoteAsync(editor.RemoteName, provider.Name, editor.ResultValues);
+                SetStatus($"Creating account {editor.RemoteName} ({provider.Name})...");
+                var values = BundledGoogleKey.Apply(provider.Name, editor.ResultValues, BundledGoogleKey.Current);
+                await CreateRemoteAsync(editor.RemoteName, provider.Name, values);
                 await RefreshRemotesAsync();
                 SetStatus($"Created account {editor.RemoteName}.");
-                if (editor.RequiresOAuth && !await RunOAuthAsync(provider.Name, editor.RemoteName, editor.ResultValues))
+                if (editor.RequiresOAuth && !await RunOAuthAsync(provider.Name, editor.RemoteName, values))
                     return null;
                 return editor.RemoteName;
             }
@@ -989,7 +990,7 @@ namespace RcloneMount
 
             try
             {
-                SetStatus($"Creating account {editor.RemoteName}...");
+                SetStatus($"Creating account {editor.RemoteName} ({provider.Name})...");
                 await CreateRemoteAsync(editor.RemoteName, provider.Name, editor.ResultValues);
                 await RefreshRemotesAsync();
                 SetStatus($"Duplicated {selected.Name} → {editor.RemoteName}.");
@@ -1146,7 +1147,7 @@ namespace RcloneMount
             {
                 MessageBox.Show($"OAuth failed: {dlg.ErrorMessage}\n\nYou can re-run authorization by clicking Reconnect again, or use the CLI fallback.",
                     "OAuth", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                SetStatus($"OAuth failed for {remoteName}.");
+                SetStatusError($"OAuth failed for {remoteName} ({providerType}): {DiagnosticBundle.Reason(dlg.ErrorMessage)}");
             }
             else
             {

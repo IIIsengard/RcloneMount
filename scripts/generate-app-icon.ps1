@@ -1,5 +1,6 @@
-# Regenerates src/RcloneMount/app.ico: a white "transfer cloud" on a blue tile.
-# Blue #4C8DF7 to #1D4ED8; frames of 24 px and under use a simpler drawing. Run manually after a design change;
+# Regenerates src/RcloneMount/app.ico: a white "transfer cloud" on a violet tile.
+# The design is docs/design/icon/colours/4-transfer-violet.svg and, for frames of
+# 24 px and under, 4-transfer-violet-small.svg. Run manually after a design change;
 # the build embeds the resulting file as the exe icon and as a resource.
 #
 # ICO format: 6-byte header + 16-byte directory entry per frame + PNG payloads.
@@ -55,10 +56,10 @@ function New-IconFrame([int]$size) {
     $g.Clear([System.Drawing.Color]::Transparent)
     $g.ScaleTransform($size / $art.Box, $size / $art.Box)
 
-    $deep = Get-Color '#1D4ED8'
+    $violet = Get-Color '#5B21B6'
     $x, $y, $w, $h, $r = $art.Tile
     $rect = New-Object System.Drawing.RectangleF $x, $y, $w, $h
-    $gradient = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (Get-Color '#4C8DF7'), $deep, 90
+    $gradient = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, (Get-Color '#8B5CF6'), $violet, 90
     # Without the flip, antialiased edge pixels wrap round to the other gradient colour.
     $gradient.WrapMode = [System.Drawing.Drawing2D.WrapMode]::TileFlipXY
     $tile = New-RoundedRect $x $y $w $h $r
@@ -77,7 +78,7 @@ function New-IconFrame([int]$size) {
     $pill.Dispose()
     $white.Dispose()
 
-    $ink = New-Object System.Drawing.SolidBrush $deep
+    $ink = New-Object System.Drawing.SolidBrush $violet
     foreach ($arrow in $art.Arrows) {
         $points = for ($i = 0; $i -lt $arrow.Count; $i += 2) {
             New-Object System.Drawing.PointF $arrow[$i], $arrow[($i + 1)]

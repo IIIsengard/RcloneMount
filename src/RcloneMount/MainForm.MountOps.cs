@@ -452,12 +452,16 @@ namespace RcloneMount
             retryCts.Clear();
         }
 
+        // `attempt` counts from 1.
+        internal static int RetryDelayMs(int attempt) => RetryDelaysMs[Math.Clamp(attempt - 1, 0, RetryDelaysMs.Length - 1)];
+
         private async Task RetryLoopAsync(Mount mount, CancellationToken ct)
         {
-            var attempt = 0;
+            var tried = false;
             while (!ct.IsCancellationRequested)
             {
-                var delayMs = RetryDelaysMs[Math.Min(attempt, RetryDelaysMs.Length - 1)];
+                // The mount's count, not this loop's: an rclone that starts and exits again starts a new loop.
+                var delayMs = RetryDelayMs(mount.RetryAttempt + (tried ? 1 : 0));
                 try { await Task.Delay(delayMs, ct); }
                 catch (OperationCanceledException) { return; }
 
@@ -476,7 +480,8 @@ namespace RcloneMount
                     return;
                 }
 
-                if (++attempt > 1) mount.RetryAttempt++; // ScheduleRetry counted the first
+                if (tried) mount.RetryAttempt++; // ScheduleRetry counted the first
+                tried = true;
                 try
                 {
                     // Resolve on every attempt: what was taken last try may be free now,
@@ -490,7 +495,7 @@ namespace RcloneMount
                     }
 
                     if (IsHandleCreated) BeginInvoke(new Action(() =>
-                        SetStatus($"Reconnecting {mount.RemoteName} → {mount.DriveLetter} (attempt {attempt})...")));
+                        SetStatus($"Reconnecting {mount.RemoteName} → {mount.DriveLetter} (attempt {mount.RetryAttempt})...")));
 
                     await StartRcloneAsync(mount);
                     if (await WaitForDriveReadyAsync(mount.DriveLetter, TimeSpan.FromSeconds(15)))

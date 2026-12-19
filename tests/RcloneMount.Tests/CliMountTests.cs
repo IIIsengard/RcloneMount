@@ -237,6 +237,35 @@ public class CliMountTests
         });
     }
 
+    // A log that says only "code 1" cannot be diagnosed: rclone's own reason goes with it, secrets removed.
+    [Fact]
+    public void UnexpectedExit_LogsRclonesReason()
+    {
+        var mount = new Mount { RemoteName = "r", DriveLetter = "C:", AutoMount = true };
+        WithUiThread(mount, (form, rig, pump) =>
+        {
+            Field("lblStatus").SetValue(form, new Label());
+            try
+            {
+                Invoke<object>(form, "MountService_MountExited", rig.Service, new MountExitedEventArgs(mount.Id, 1,
+                    new[] { "2026/12/18 15:47:00 CRITICAL: Failed to create file system: couldn't login" }, false));
+                Application.DoEvents();
+
+                Assert.Contains(rig.Logged, e => e.Message.EndsWith("couldn't login", StringComparison.Ordinal));
+            }
+            finally { Invoke<object>(form, "CancelAllRetries"); }
+        });
+    }
+
+    // Each exit starts a new retry loop: the wait must go on growing, not fall back to 2 s every time.
+    [Theory]
+    [InlineData(1, 2000)]
+    [InlineData(2, 5000)]
+    [InlineData(5, 60000)]
+    [InlineData(40, 60000)]
+    public void RetryDelay_GrowsWithTheMountsOwnCount(int attempt, int delayMs) =>
+        Assert.Equal(delayMs, MainForm.RetryDelayMs(attempt));
+
     // Asking for a mount means "I want it up", also when it cannot start right now.
     [Theory]
     [InlineData("MountAsync")]

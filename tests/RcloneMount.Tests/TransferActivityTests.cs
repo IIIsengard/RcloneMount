@@ -202,6 +202,24 @@ public class TransferActivityTests
         Assert.False(Named(row, "Run for real")!.Visible);
     });
 
+    // Start closes the job dialog, so the run and its preview must come to the user.
+    [Fact]
+    public void Start_ShowsTheTransfersPage() => Sta(() =>
+    {
+        var form = Shell();
+        var queue = IdleQueue();
+        Set(form, "jobQueue", queue);
+        var spec = Preview(queue, TransferOperation.Sync).Spec;
+        using var nav = new Panel();
+        using var content = new Panel();
+        Call(form, "BuildNavigation", nav, content);
+        Call(form, "ShowPage", AppPage.Jobs);
+
+        Call(form, "EnqueueJobRun", spec, "photos", "");
+
+        Assert.Equal(AppPage.Transfers, Get(form, "currentPage"));
+    });
+
     [Fact]
     public void RunForReal_AsksBeforeASyncThatCanDelete() => Sta(() =>
     {

@@ -314,6 +314,7 @@ namespace RcloneMount
         {
             if (jobQueue is null) return;
             jobQueue.Enqueue(spec, displayName, jobId);
+            ShowPage(AppPage.Transfers); // the dialog has closed: progress and the dry-run report are there
         }
 
         // Fired by JobQueueService whenever anything about the runs list

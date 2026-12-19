@@ -9,7 +9,7 @@
     <RootNamespace>RcloneMount</RootNamespace>
     <Product>RcloneMount</Product>
     <AssemblyTitle>RcloneMount</AssemblyTitle>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Company>RcloneMount</Company>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <!-- UI is built in code, never in the WinForms designer, so designer-serialization hints add nothing. -->
@@ -34,5 +34,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <EmbeddedResource Include="app.ico" LogicalName="RcloneMount.app.ico" />
+    <!-- The app's Google key: not committed; see BundledGoogleKey. -->
+    <EmbeddedResource Include="google-client.json" Condition="Exists('google-client.json')" LogicalName="RcloneMount.google-client.json" />
   </ItemGroup>
 </Project>

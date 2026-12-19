@@ -32,3 +32,6 @@ Desktop.ini
 
 # graphify knowledge graph (generated)
 graphify-out/
+
+# The app's Google OAuth key (BundledGoogleKey)
+src/RcloneMount/google-client.json

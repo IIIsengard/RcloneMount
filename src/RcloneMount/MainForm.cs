@@ -417,6 +417,9 @@ namespace RcloneMount
 
             DetectWinFsp();
             await DetectRcloneAsync();
+            activityLog.Info(StartupLine(
+                typeof(MainForm).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? AppVersion,
+                Environment.OSVersion.VersionString, rcloneInfo?.Version, winFspInfo is null ? null : winFspInfo.Version ?? "installed"));
 
             try
             {
@@ -444,6 +447,10 @@ namespace RcloneMount
                     await AutoApplyUpdatesAsync();
             }
         }
+
+        // Which build ran on what: the first thing a bug report has to answer.
+        internal static string StartupLine(string appVersion, string windows, string? rclone, string? winFsp) =>
+            $"RcloneMount {appVersion} · {windows} · rclone {rclone ?? "not found"} · WinFsp {winFsp ?? "not found"}";
 
         private void DetectWinFsp()
         {
@@ -650,7 +657,9 @@ namespace RcloneMount
                 else
                 {
                     lblStatus.Text = $"Drive {label} stopped unexpectedly (code {e.ExitCode}).";
-                    activityLog.Warn($"Drive {label} stopped unexpectedly (code {e.ExitCode}).");
+                    var reason = DriveListModel.OutputReason(e.RecentOutput);
+                    activityLog.Warn($"Drive {label} stopped unexpectedly (code {e.ExitCode})."
+                        + (reason is null ? "" : $" {DiagnosticBundle.RedactLogLine(reason)}"));
                 }
 
                 // UnmountedByUser: a crash that arrives after the user's own unmount needs no remount or popup.

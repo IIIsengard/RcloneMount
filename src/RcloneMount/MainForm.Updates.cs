@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -65,10 +66,7 @@ namespace RcloneMount
                     var asset = latest?.Assets.FirstOrDefault(a => a.Name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase));
                     if (asset is not null)
                     {
-                        await PrerequisiteInstaller.LaunchWinFspInstallerAsync(asset.Url, progress);
-                        MessageBox.Show(
-                            "The WinFsp installer has been launched. Finish it, then click \"Check for update\" on the Settings page.",
-                            "Finish WinFsp install", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        await InstallWinFspAsync(asset.Url, progress);
                     }
                 }
             }
@@ -126,8 +124,8 @@ namespace RcloneMount
                     var asset = latestWinFsp.Assets.FirstOrDefault(a => a.Name.EndsWith(".msi", StringComparison.OrdinalIgnoreCase));
                     if (asset is not null)
                     {
-                        SetStatus("Auto-update: launching WinFsp installer (UAC prompt)...");
-                        await PrerequisiteInstaller.LaunchWinFspInstallerAsync(asset.Url, progress);
+                        SetStatus("Auto-update: installing WinFsp (UAC prompt)...");
+                        if (!await InstallWinFspAsync(asset.Url, progress)) return; // already said why
                     }
                 }
 
@@ -383,6 +381,38 @@ namespace RcloneMount
             }
         }
 
+        // Waits for the installer and says how it ended. False: WinFsp is not ready to use.
+        private async Task<bool> InstallWinFspAsync(string assetUrl, IProgress<string> progress)
+        {
+            var exit = await PrerequisiteInstaller.InstallWinFspAsync(assetUrl, progress);
+            DetectWinFsp();
+            var outcome = PrerequisiteInstaller.Classify(exit);
+            if (outcome == MsiOutcome.Installed && winFspInfo is not null)
+            {
+                SetStatus("WinFsp installed.");
+                return true;
+            }
+            if (outcome == MsiOutcome.RestartNeeded)
+            {
+                SetStatus("WinFsp needs Windows to restart.");
+                if (ConfirmDialog.Show(this, "Restart Windows",
+                        "WinFsp is installed, but Windows must restart before drives can connect.\n\nSave your work first. Restart now?",
+                        "Restart now", "Later") == DialogResult.Yes)
+                    Process.Start("shutdown.exe", "/r /t 0");
+                return false;
+            }
+            var reason = outcome switch
+            {
+                MsiOutcome.Cancelled => "The installation was cancelled.",
+                MsiOutcome.Busy => "Another installation is running. Wait for it to finish, then try again.",
+                _ => $"Windows Installer error {exit}. Restart Windows and try again.\n\nThe details are in:\n{PrerequisiteInstaller.WinFspLogPath}",
+            };
+            SetStatus("WinFsp was not installed.");
+            activityLog.Error($"WinFsp install ended with code {exit}.");
+            MessageBox.Show(this, "WinFsp was not installed.\n\n" + reason, "WinFsp", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return false;
+        }
+
         private async Task InstallWinFspUpdateAsync()
         {
             if (latestWinFsp is null) return;
@@ -390,7 +420,7 @@ namespace RcloneMount
             if (asset is null) return;
 
             var choice = MessageBox.Show(
-                $"Download {asset.Name} ({asset.Size / 1024 / 1024} MB) and launch the installer?\n\n" +
+                $"Download {asset.Name} ({asset.Size / 1024 / 1024} MB) and install it?\n\n" +
                 "Windows will show a UAC prompt.",
                 "Install WinFsp", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (choice != DialogResult.Yes) return;
@@ -399,8 +429,8 @@ namespace RcloneMount
             {
                 btnInstallWinFsp.Enabled = false;
                 var progress = new Progress<string>(SetStatus);
-                await PrerequisiteInstaller.LaunchWinFspInstallerAsync(asset.Url, progress);
-                SetStatus("WinFsp installer launched. Re-detect after installation completes.");
+                await InstallWinFspAsync(asset.Url, progress);
+                await CheckWinFspUpdateAsync(showMessages: false);
             }
             catch (Exception ex)
             {

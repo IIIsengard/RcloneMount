@@ -65,6 +65,18 @@ namespace RcloneMount.Services
         public async Task<IReadOnlyList<string>> ListFoldersAsync(string remoteName, string path, IReadOnlyList<string> driveFlags,
             CancellationToken ct, IEnumerable<string>? backendTypes = null)
         {
+            // Logged here: the pickers and the wizard only show the error, and a bug report needs it.
+            try { return await ListFoldersCoreAsync(remoteName, path, driveFlags, ct, backendTypes); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Warn?.Invoke($"Listing folders of {remoteName} failed: {DiagnosticBundle.Reason(ex.Message)}");
+                throw;
+            }
+        }
+
+        private async Task<IReadOnlyList<string>> ListFoldersCoreAsync(string remoteName, string path, IReadOnlyList<string> driveFlags,
+            CancellationToken ct, IEnumerable<string>? backendTypes)
+        {
             if (RcloneRemote.DriveLetterError(remoteName) is { } nameError)
                 throw new InvalidOperationException(nameError);
 

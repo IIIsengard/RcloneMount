@@ -9,6 +9,21 @@ changes (e.g. `settings.json` shape changes that need a migration).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-19
+
+### Changed
+- The app icon is violet again.
+- The log now starts with the app build, Windows, rclone and WinFsp versions, and records each new
+  account's provider and why a sign-in or a folder listing failed.
+
+### Fixed
+- The app now waits for the WinFsp installer, says when it failed and where the log is, and asks
+  before restarting Windows. Before, a failed install passed without a word.
+- A drive that keeps failing is retried after 2, 5, 15, 30 and then every 60 seconds, instead of
+  every 2 seconds, and the Log page says what rclone reported.
+- Starting a job from its window now opens the Transfers page, where the progress and the dry-run
+  report are. Before, the window closed and nothing seemed to happen.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added

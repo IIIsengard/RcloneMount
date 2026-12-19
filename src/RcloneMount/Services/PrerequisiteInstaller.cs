@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 
 namespace RcloneMount.Services
 {
+    public enum MsiOutcome { Installed, RestartNeeded, Cancelled, Busy, Failed }
+
     public static class PrerequisiteInstaller
     {
         private static readonly HttpClient http = CreateClient();
@@ -82,10 +84,23 @@ namespace RcloneMount.Services
             }
         }
 
-        // Downloads the latest WinFsp MSI and launches msiexec /i "path" /passive.
+        public static string WinFspLogPath => Path.Combine(Path.GetTempPath(), "RcloneMount-winfsp-install.log");
+
+        internal static string[] WinFspMsiArgs(string msiPath, string logPath) =>
+            new[] { "/i", msiPath, "/passive", "/norestart", "/l*v", logPath };
+
+        internal static MsiOutcome Classify(int exitCode) => exitCode switch
+        {
+            0 => MsiOutcome.Installed,
+            3010 or 1641 => MsiOutcome.RestartNeeded,
+            1602 => MsiOutcome.Cancelled,
+            1618 => MsiOutcome.Busy,
+            _ => MsiOutcome.Failed,
+        };
+
+        // Downloads the latest WinFsp MSI, runs it elevated and waits for msiexec's exit code.
         // /passive shows the installer progress but the UAC prompt still appears.
-        // Returns after msiexec is started; caller should let the user finish the install.
-        public static async Task LaunchWinFspInstallerAsync(string assetUrl, IProgress<string>? log = null)
+        public static async Task<int> InstallWinFspAsync(string assetUrl, IProgress<string>? log = null)
         {
             log?.Report("Downloading WinFsp installer...");
             var msiPath = Path.Combine(Path.GetTempPath(), $"winfsp-{Guid.NewGuid():N}.msi");
@@ -108,10 +123,19 @@ namespace RcloneMount.Services
                 UseShellExecute = true,
                 Verb = "runas"
             };
-            psi.ArgumentList.Add("/i");
-            psi.ArgumentList.Add(msiPath);
-            psi.ArgumentList.Add("/passive");
-            Process.Start(psi);
+            foreach (var arg in WinFspMsiArgs(msiPath, WinFspLogPath))
+                psi.ArgumentList.Add(arg);
+            try
+            {
+                using var msi = Process.Start(psi) ?? throw new IOException("Failed to start msiexec.");
+                log?.Report("Installing WinFsp...");
+                await msi.WaitForExitAsync();
+                return msi.ExitCode;
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) // UAC declined
+            {
+                return 1602;
+            }
         }
 
         // Hash for fileName from a SHA256SUMS text ("<hex>  <name>" lines). PGP clear-sign

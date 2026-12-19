@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using RcloneMount.UI;
 
 namespace RcloneMount.Services
 {
@@ -183,6 +184,11 @@ namespace RcloneMount.Services
 
         // Logs written before v1.1 could hold failed-command args with secrets in them.
         // Also what the app shows of rclone's own words.
+        // The line of rclone's output that says what went wrong, fit for the log.
+        internal static string Reason(string? output) =>
+            RedactLogLine(DriveListModel.OutputReason((output ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                ?? "no reason given");
+
         internal static string RedactLogLine(string line)
         {
             line = SecretJsonRegex.Replace(line, "$1[REDACTED]");
